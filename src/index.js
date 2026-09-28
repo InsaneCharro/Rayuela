@@ -1,0 +1,105 @@
+import 'dotenv/config';
+import express from 'express';
+import session from 'express-session';
+import { randomBytes } from 'node:crypto';
+import {createPool} from 'mysql2/promise';
+import createRouter from './routes/router.js';
+
+const app = express();
+const pool = createPool({
+    host: process.env.DB_HOST || 'localhost',
+    user: process.env.DB_USER || 'root',
+    password: process.env.DB_PASSWORD || '',
+    port: Number(process.env.DB_PORT || 3306),
+    database: process.env.DB_NAME || 'ug'
+});
+
+app.set('view engine', 'ejs');
+app.set('views', './src/views');
+
+app.use(express.urlencoded({ extended: false }));
+app.use(express.static('src/public'));
+app.use(session({
+    name: 'mysql_node_session',
+    secret: process.env.SESSION_SECRET || randomBytes(32).toString('hex'),
+    resave: false,
+    saveUninitialized: false,
+    cookie: {
+        httpOnly: true,
+        sameSite: 'lax',
+        secure: process.env.NODE_ENV === 'production',
+        maxAge: 1000 * 60 * 60
+    }
+}));
+app.use(createRouter(pool));
+
+async function initializeDatabase(maxAttempts = 15) {
+    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+        try {
+            await pool.query(`
+                CREATE TABLE IF NOT EXISTS usuarios (
+                    id INT UNSIGNED NOT NULL AUTO_INCREMENT,
+                    nombre VARCHAR(100) NOT NULL,
+                    apellido VARCHAR(100) NOT NULL,
+                    email VARCHAR(255) NOT NULL,
+                    password_hash VARCHAR(255) NOT NULL,
+                    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    PRIMARY KEY (id),
+                    UNIQUE KEY usuarios_email_unique (email)
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+            `);
+
+            const requiredColumns = [
+                ['id', 'id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY FIRST'],
+                ['apellido', 'apellido VARCHAR(100) NULL AFTER nombre'],
+                ['email', 'email VARCHAR(255) NULL AFTER apellido'],
+                ['password_hash', 'password_hash VARCHAR(255) NULL AFTER email'],
+                ['created_at', 'created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP']
+            ];
+
+            for (const [columnName, definition] of requiredColumns) {
+                const [columns] = await pool.execute(
+                    `SELECT 1
+                     FROM information_schema.COLUMNS
+                     WHERE TABLE_SCHEMA = DATABASE()
+                       AND TABLE_NAME = 'usuarios'
+                       AND COLUMN_NAME = ?`,
+                    [columnName]
+                );
+
+                if (columns.length === 0) {
+                    await pool.query(`ALTER TABLE usuarios ADD COLUMN ${definition}`);
+                }
+            }
+
+            const [emailIndexes] = await pool.query(
+                "SHOW INDEX FROM usuarios WHERE Key_name = 'usuarios_email_unique'"
+            );
+
+            if (emailIndexes.length === 0) {
+                await pool.query(
+                    'ALTER TABLE usuarios ADD UNIQUE KEY usuarios_email_unique (email)'
+                );
+            }
+
+            return;
+        } catch (error) {
+            if (attempt === maxAttempts) {
+                throw error;
+            }
+
+            console.log(`MySQL no está listo. Reintento ${attempt}/${maxAttempts}...`);
+            await new Promise((resolve) => setTimeout(resolve, 2000));
+        }
+    }
+}
+
+try {
+    await initializeDatabase();
+    app.listen(3000, () => {
+        console.log('SERVIDOR ACTIVO EN PUERTO', 3000);
+    });
+} catch (error) {
+    console.error('No fue posible inicializar MySQL:', error.message);
+    process.exit(1);
+}

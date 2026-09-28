@@ -1,0 +1,23 @@
+{
+  "name": "mysql---node",
+  "version": "1.0.0",
+  "main": "index.js",
+  "scripts": {
+    "start": "node src/index.js"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "module",
+  "description": "",
+  "dependencies": {
+    "bcryptjs": "^3.0.3",
+    "dot": "^1.1.3",
+    "dotenv": "^17.4.2",
+    "ejs": "^3.1.10",
+    "env": "^0.0.2",
+    "express": "^5.2.1",
+    "express-session": "^1.19.0",
+    "mysql2": "^3.24.3"
+  }
+}

@@ -1,0 +1,67 @@
+<header class="mobile-header d-md-none">
+    <button class="btn mobile-menu-button" type="button" data-bs-toggle="offcanvas" data-bs-target="#mobile-sidebar" aria-controls="mobile-sidebar" aria-label="Abrir menú">
+        <i class="bi bi-list" aria-hidden="true"></i>
+    </button>
+    <a class="mobile-brand text-decoration-none" href="/">
+        <span class="brand-mark brand-mark-sm"><i class="bi bi-database-fill" aria-hidden="true"></i></span>
+        <strong>UserBase</strong>
+    </a>
+    <% if (usuarioActual) { %>
+        <span class="user-avatar user-avatar-sm" aria-label="Usuario: <%= usuarioActual.nombre %>"><%= (usuarioActual.nombre || '?').charAt(0).toUpperCase() %></span>
+    <% } else { %>
+        <a class="btn btn-primary btn-sm" href="/login">Entrar</a>
+    <% } %>
+</header>
+
+<aside class="app-sidebar d-none d-md-block" id="desktop-sidebar">
+    <button class="sidebar-toggle" id="sidebar-toggle" type="button" aria-controls="desktop-sidebar" aria-expanded="true" aria-label="Contraer barra lateral" title="Contraer barra lateral">
+        <i class="bi bi-chevron-left" aria-hidden="true"></i>
+    </button>
+    <%- include('sidebar-nav', { usuarioActual, activePage }) %>
+</aside>
+
+<div class="offcanvas offcanvas-start mobile-sidebar d-md-none" tabindex="-1" id="mobile-sidebar" aria-labelledby="mobile-sidebar-label">
+    <div class="offcanvas-header visually-hidden">
+        <h2 class="offcanvas-title" id="mobile-sidebar-label">Menú principal</h2>
+        <button type="button" class="btn-close" data-bs-dismiss="offcanvas" aria-label="Cerrar"></button>
+    </div>
+    <div class="offcanvas-body">
+        <button type="button" class="sidebar-close" data-bs-dismiss="offcanvas" aria-label="Cerrar menú">
+            <i class="bi bi-x-lg" aria-hidden="true"></i>
+        </button>
+        <%- include('sidebar-nav', { usuarioActual, activePage }) %>
+    </div>
+</div>
+
+<script>
+    (() => {
+        const toggle = document.getElementById('sidebar-toggle');
+        if (!toggle) return;
+
+        const storageKey = 'userbase-sidebar-collapsed';
+        const applyState = (collapsed) => {
+            document.body.classList.toggle('sidebar-collapsed', collapsed);
+            toggle.setAttribute('aria-expanded', String(!collapsed));
+            toggle.setAttribute('aria-label', collapsed ? 'Expandir barra lateral' : 'Contraer barra lateral');
+            toggle.setAttribute('title', collapsed ? 'Expandir barra lateral' : 'Contraer barra lateral');
+        };
+
+        let collapsed = false;
+        try {
+            collapsed = window.localStorage.getItem(storageKey) === 'true';
+        } catch (error) {
+            collapsed = false;
+        }
+        applyState(collapsed);
+
+        toggle.addEventListener('click', () => {
+            const nextState = !document.body.classList.contains('sidebar-collapsed');
+            applyState(nextState);
+            try {
+                window.localStorage.setItem(storageKey, String(nextState));
+            } catch (error) {
+                // La barra sigue funcionando aunque el navegador bloquee el almacenamiento local.
+            }
+        });
+    })();
+</script>

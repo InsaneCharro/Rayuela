@@ -1,0 +1,51 @@
+<div class="sidebar-nav d-flex flex-column h-100">
+    <a class="sidebar-brand d-flex align-items-center gap-3 text-decoration-none" href="/">
+        <span class="brand-mark"><i class="bi bi-database-fill" aria-hidden="true"></i></span>
+        <span>
+            <strong class="d-block">UserBase</strong>
+            <small>Panel de control</small>
+        </span>
+    </a>
+
+    <nav class="mt-4" aria-label="Menú principal">
+        <span class="sidebar-label">MENÚ PRINCIPAL</span>
+        <a class="sidebar-link <%= activePage === 'inicio' ? 'active' : '' %>" href="/" title="Inicio" <%- activePage === 'inicio' ? 'aria-current="page"' : '' %>>
+            <i class="bi bi-grid-1x2-fill" aria-hidden="true"></i>
+            <span>Inicio</span>
+        </a>
+        <a class="sidebar-link <%= activePage === 'usuarios' ? 'active' : '' %>" href="/usuarios" title="Usuarios" <%- activePage === 'usuarios' ? 'aria-current="page"' : '' %>>
+            <i class="bi bi-people-fill" aria-hidden="true"></i>
+            <span>Usuarios</span>
+        </a>
+        <a class="sidebar-link <%= activePage === 'nuevo' ? 'active' : '' %>" href="/usuarios/nuevo" title="Nuevo usuario" <%- activePage === 'nuevo' ? 'aria-current="page"' : '' %>>
+            <i class="bi bi-person-plus-fill" aria-hidden="true"></i>
+            <span>Nuevo usuario</span>
+        </a>
+    </nav>
+
+    <div class="sidebar-account mt-auto">
+        <% if (usuarioActual) { %>
+            <div class="d-flex align-items-center gap-3 mb-3">
+                <span class="user-avatar" aria-hidden="true"><%= (usuarioActual.nombre || '?').charAt(0).toUpperCase() %></span>
+                <div class="min-w-0">
+                    <strong class="d-block text-truncate"><%= usuarioActual.nombre %><%= usuarioActual.apellido ? ` ${usuarioActual.apellido}` : '' %></strong>
+                    <small class="d-block text-truncate"><%= usuarioActual.email %></small>
+                </div>
+            </div>
+            <form action="/logout" method="post">
+                <button class="btn sidebar-logout w-100" type="submit" title="Cerrar sesión">
+                    <i class="bi bi-box-arrow-right" aria-hidden="true"></i>
+                    <span>Cerrar sesión</span>
+                </button>
+            </form>
+        <% } else { %>
+            <p class="sidebar-login-copy mb-3">Inicia sesión para administrar los usuarios del sistema.</p>
+            <div class="d-grid gap-2">
+                <a class="btn btn-light text-primary fw-semibold sidebar-login-button" href="/login" title="Iniciar sesión">
+                    <i class="bi bi-box-arrow-in-right" aria-hidden="true"></i><span>Iniciar sesión</span>
+                </a>
+                <a class="btn sidebar-register sidebar-secondary-action" href="/crear">Crear cuenta</a>
+            </div>
+        <% } %>
+    </div>
+</div>

@@ -1,0 +1,23 @@
+services:
+  mysql:
+    image: mysql:9.0
+    container_name: mysql_9
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-ug}
+    ports:
+      - "3308:3306"
+  app:
+    build: .
+    container_name: nodejs_app
+    environment:
+      DB_HOST: mysql
+      DB_USER: root
+      DB_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+      DB_PORT: 3306
+      DB_NAME: ${MYSQL_DATABASE:-ug}
+      SESSION_SECRET: ${SESSION_SECRET}
+    ports:
+      - "3000:3000"
+    depends_on:
+      - mysql
