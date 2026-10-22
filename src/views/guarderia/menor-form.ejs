@@ -1,0 +1,90 @@
+<%- include('_top') %>
+
+<header class="mb-4">
+    <a class="text-decoration-none small" href="<%= modoEdicion ? `/guarderia/menores/${menor.id}` : '/guarderia' %>"><i class="bi bi-arrow-left me-1" aria-hidden="true"></i><%= modoEdicion ? 'Volver a la ficha' : 'Volver a recepción' %></a>
+    <div class="page-eyebrow mt-3"><%= modoEdicion ? 'Actualizar ficha' : 'Primer paso · Conocer al menor' %></div>
+    <h1 class="page-title"><%= modoEdicion ? 'Editar datos del menor' : 'Registrar menor' %></h1>
+    <p class="page-description"><%= modoEdicion ? 'Revisa la fecha de nacimiento y los datos antes de guardar.' : 'Guardar la ficha no admite al menor. La recepción sólo puede aceptarse desde los 30 días de nacido.' %></p>
+</header>
+
+<section class="content-card p-4 p-md-5">
+    <% if (error) { %><div class="alert alert-danger" role="alert"><%= error %></div><% } %>
+    <% if (modoEdicion && !menor.apellido_paterno) { %><div class="alert alert-info" role="status">Esta ficha conserva los apellidos anteriores como “<%= menor.apellidos %>”. Complétalos en los campos separados para actualizarlos sin adivinar su división.</div><% } %>
+    <form action="<%= modoEdicion ? `/guarderia/menores/${menor.id}/editar` : '/guarderia/menores' %>" method="post">
+        <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+        <div class="row g-3">
+            <div class="col-md-6">
+                <label class="form-label fw-semibold" for="nombre">Nombre del menor *</label>
+                <input class="form-control" id="nombre" name="nombre" value="<%= datos.nombre %>" maxlength="120" required>
+            </div>
+            <div class="col-md-6">
+                <label class="form-label fw-semibold" for="apellido_paterno">Apellido paterno *</label>
+                <input class="form-control" id="apellido_paterno" name="apellido_paterno" value="<%= datos.apellido_paterno || '' %>" maxlength="100" required>
+            </div>
+            <div class="col-md-6">
+                <label class="form-label fw-semibold" for="apellido_materno">Apellido materno <span class="fw-normal text-secondary">(si aplica)</span></label>
+                <input class="form-control" id="apellido_materno" name="apellido_materno" value="<%= datos.apellido_materno || '' %>" maxlength="100">
+            </div>
+            <div class="col-md-6">
+                <label class="form-label fw-semibold" for="fecha_nacimiento">Fecha de nacimiento *</label>
+                <input class="form-control" id="fecha_nacimiento" name="fecha_nacimiento" type="date" value="<%= datos.fecha_nacimiento %>" max="<%= fechaActual %>" data-fecha-actual="<%= fechaActual %>" aria-describedby="edad-calculada" required>
+                <div class="form-text" id="edad-calculada" role="status">Comprueba el día, mes y año. La edad se mostrará aquí.</div>
+            </div>
+        </div>
+
+        <% const domicilioObligatorio = !modoEdicion || Boolean(menor.codigo_postal); %>
+        <hr class="my-4">
+        <h2 class="h5 form-step-title"><span class="form-step-title__number"><i class="bi bi-geo-alt-fill" aria-hidden="true"></i></span>Domicilio del menor</h2>
+        <p class="text-secondary small">Escribe primero el código postal para completar estado y municipio. Después, al escribir la calle, podrás elegir una sugerencia del catálogo de INEGI o capturarla manualmente.</p>
+        <div class="row g-3" id="domicilio-menor" data-obligatorio="<%= domicilioObligatorio ? 'true' : 'false' %>">
+            <div class="col-md-3">
+                <label class="form-label" for="codigo_postal">Código postal *</label>
+                <input class="form-control" id="codigo_postal" name="codigo_postal" value="<%= datos.codigo_postal || '' %>" inputmode="numeric" minlength="5" maxlength="5" pattern="[0-9]{5}" autocomplete="postal-code" aria-describedby="codigo-postal-estado" <%= domicilioObligatorio ? 'required' : '' %>>
+            </div>
+            <div class="col-md-5">
+                <label class="form-label" for="colonia">Colonia *</label>
+                <input class="form-control" id="colonia" name="colonia" value="<%= datos.colonia || '' %>" maxlength="160" list="colonias-cp" autocomplete="address-level3" <%= domicilioObligatorio ? 'required' : '' %>>
+                <datalist id="colonias-cp"></datalist>
+            </div>
+            <div class="col-md-4">
+                <label class="form-label" for="municipio">Municipio *</label>
+                <input class="form-control" id="municipio" name="municipio" value="<%= datos.municipio || '' %>" maxlength="160" autocomplete="address-level2" <%= domicilioObligatorio ? 'required' : '' %>>
+            </div>
+            <div class="col-md-6">
+                <label class="form-label" for="estado">Estado *</label>
+                <input class="form-control" id="estado" name="estado" value="<%= datos.estado || '' %>" maxlength="100" autocomplete="address-level1" <%= domicilioObligatorio ? 'required' : '' %>>
+            </div>
+            <div class="col-12"><div class="form-text mt-0" id="codigo-postal-estado" role="status" aria-live="polite">Al completar 5 dígitos se consultarán las colonias disponibles.</div></div>
+            <div class="col-md-6">
+                <label class="form-label" for="calle">Calle *</label>
+                <input class="form-control" id="calle" name="calle" value="<%= datos.calle || '' %>" maxlength="160" list="calles-sugeridas" autocomplete="off" aria-describedby="calle-estado" <%= domicilioObligatorio ? 'required' : '' %>>
+                <datalist id="calles-sugeridas"></datalist>
+                <div class="form-text" id="calle-estado" role="status" aria-live="polite">Completa el código postal y escribe al menos 2 letras para ver sugerencias. También puedes escribir la calle manualmente.</div>
+            </div>
+            <div class="col-md-3">
+                <label class="form-label" for="numero_exterior">Número exterior *</label>
+                <input class="form-control" id="numero_exterior" name="numero_exterior" value="<%= datos.numero_exterior || '' %>" maxlength="20" <%= domicilioObligatorio ? 'required' : '' %>>
+            </div>
+            <div class="col-md-3">
+                <label class="form-label" for="numero_interior">Número interior <span class="text-secondary">(si aplica)</span></label>
+                <input class="form-control" id="numero_interior" name="numero_interior" value="<%= datos.numero_interior || '' %>" maxlength="20">
+            </div>
+        </div>
+
+        <hr class="my-4">
+        <h2 class="h5 form-step-title"><span class="form-step-title__number"><i class="bi bi-people-fill" aria-hidden="true"></i></span>Personas autorizadas para recogerlo</h2>
+        <p class="text-secondary small">Registra por separado a cada persona autorizada para recogerlo. Si agregas una persona, completa nombre, apellido paterno y teléfono de 10 dígitos; para el tercer familiar, indica también el parentesco. Cualquier familiar, allegado o conocido puede llevarlo a recepción.</p>
+        <div class="authorized-person-list">
+            <%- include('_authorized-person-fields', { key: 'madre', label: 'Mamá', displayColumn: 'madre_autorizada' }) %>
+            <%- include('_authorized-person-fields', { key: 'padre', label: 'Papá', displayColumn: 'padre_autorizado' }) %>
+            <%- include('_authorized-person-fields', { key: 'tercero', label: 'Tercer familiar', displayColumn: 'tercero_autorizado' }) %>
+        </div>
+        <div class="form-actions mt-4">
+            <button class="btn btn-primary px-4" type="submit"><%= modoEdicion ? 'Guardar cambios' : 'Guardar ficha' %></button>
+            <a class="btn btn-outline-secondary" href="<%= modoEdicion ? `/guarderia/menores/${menor.id}` : '/guarderia' %>">Cancelar</a>
+        </div>
+    </form>
+</section>
+
+<script src="/js/guarderia-menor.js" defer></script>
+<%- include('_bottom') %>

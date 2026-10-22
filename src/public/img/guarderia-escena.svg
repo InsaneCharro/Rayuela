@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 520 360" role="img" aria-labelledby="title desc">
+  <title id="title">Una guardería alegre</title>
+  <desc id="desc">Una casita, sol, nubes, plantas y bloques de juego en tonos suaves.</desc>
+  <ellipse cx="270" cy="331" rx="235" ry="22" fill="#d7e7d8"/>
+  <circle cx="416" cy="65" r="39" fill="#ffd981"/>
+  <g stroke="#ffd981" stroke-width="6" stroke-linecap="round">
+    <path d="M416 8v-7M416 129v-7M359 65h-7M480 65h-7M376 25l-5-5M457 106l-5-5M376 106l-5 5M457 25l-5 5"/>
+  </g>
+  <g fill="#fff" opacity=".94">
+    <path d="M52 104c0-14 12-25 27-25 5-17 20-29 39-29 18 0 32 10 38 25 14-1 26 9 26 23 0 13-11 23-25 23H77c-14 0-25-7-25-17z"/>
+    <path d="M330 138c0-10 9-18 19-18 4-13 16-21 30-21 13 0 24 7 28 18 11-1 20 7 20 17 0 10-9 17-19 17h-59c-11 0-19-5-19-13z"/>
+  </g>
+  <path d="M91 181 255 55l166 126v134H91z" fill="#fffdf8" stroke="#e9d7b6" stroke-width="4"/>
+  <path d="M70 187 255 44l185 143" fill="none" stroke="#ed987f" stroke-width="23" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M120 165 255 61l136 104" fill="none" stroke="#f5b99d" stroke-width="6" stroke-linecap="round"/>
+  <rect x="111" y="195" width="93" height="82" rx="16" fill="#cbe9e7"/>
+  <path d="M157 195v82M111 237h93" stroke="#fffdf8" stroke-width="8"/>
+  <rect x="309" y="195" width="93" height="82" rx="16" fill="#cbe9e7"/>
+  <path d="M355 195v82M309 237h93" stroke="#fffdf8" stroke-width="8"/>
+  <path d="M221 315v-89c0-19 15-34 34-34s34 15 34 34v89" fill="#79b9a8"/>
+  <path d="M225 315v-89c0-17 13-30 30-30s30 13 30 30v89" fill="none" stroke="#4a9485" stroke-width="4"/>
+  <circle cx="271" cy="257" r="4" fill="#fff9e8"/>
+  <path d="M76 311c-21-27-29-57-18-83 22 11 34 35 33 64 5-23 20-40 41-47 3 26-5 48-23 66z" fill="#84b98b"/>
+  <path d="M435 311c-17-22-21-47-13-67 17 8 27 28 27 51 5-18 17-31 33-36 2 20-5 37-20 52z" fill="#84b98b"/>
+  <rect x="45" y="293" width="56" height="34" rx="9" fill="#edb498"/>
+  <rect x="418" y="295" width="57" height="32" rx="9" fill="#edb498"/>
+  <g transform="translate(137 278)">
+    <rect x="0" y="18" width="35" height="35" rx="7" fill="#ffd981"/>
+    <rect x="38" y="3" width="35" height="50" rx="7" fill="#f5aaa2"/>
+    <rect x="76" y="25" width="35" height="28" rx="7" fill="#a9d6db"/>
+    <path d="M8 36h19m-9-9v18M49 25h13m-13 9h13M85 37l8-7 8 7" fill="none" stroke="#fffdf8" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+  <g transform="translate(334 281)">
+    <circle cx="19" cy="27" r="19" fill="#ffd981"/>
+    <circle cx="16" cy="22" r="2" fill="#725a4b"/>
+    <circle cx="26" cy="22" r="2" fill="#725a4b"/>
+    <path d="M15 31c4 4 9 4 13 0" fill="none" stroke="#725a4b" stroke-width="2" stroke-linecap="round"/>
+  </g>
+</svg>

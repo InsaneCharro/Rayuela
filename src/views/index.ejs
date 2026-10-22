@@ -3,128 +3,85 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title><%= title %> | MySQL y Node.js</title>
+    <title><%= title %> | Guardería</title>
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet" integrity="sha384-QWTKZyjpPEjISv5WaRU9OFeRpok6YctnYmDr5pNlyT2bRjXh0JMhjY6hW+ALEwIH" crossorigin="anonymous">
     <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
     <link href="/css/app.css" rel="stylesheet">
 </head>
 <body class="app-body">
     <%- include('partials/sidebar', { usuarioActual: usuario, activePage: 'inicio' }) %>
-
     <div class="app-main">
-        <% if (usuario) { %>
-            <main class="app-content">
-                <header class="mb-4">
-                    <div class="page-eyebrow">Panel de control</div>
-                    <h1 class="page-title">Hola, <%= usuario.nombre %></h1>
-                    <p class="page-description">Administra la información de los usuarios desde un solo lugar.</p>
-                </header>
+        <main class="app-content">
+            <header class="mb-4">
+                <div class="page-eyebrow"><%= usuario ? 'Tu espacio de trabajo' : 'Bienvenido a la guardería' %></div>
+                <h1 class="page-title"><%= usuario ? `¡Hola, ${usuario.nombre}!` : 'Cuidamos cada llegada' %></h1>
+                <p class="page-description"><%= usuario ? 'Todo listo para acompañar una nueva jornada en recepción.' : 'Un espacio claro y amable para registrar la llegada de cada menor.' %></p>
+            </header>
 
-                <section class="dashboard-hero mb-4">
-                    <span class="badge rounded-pill bg-white text-primary mb-3">Sistema activo</span>
-                    <h2 class="display-6 fw-bold mb-3">Gestión de usuarios sencilla y centralizada.</h2>
-                    <p class="mb-4">Consulta los registros existentes, actualiza sus datos o da de alta nuevas cuentas desde el módulo de usuarios.</p>
+            <section class="dashboard-hero mb-4" aria-labelledby="hero-heading">
+                <div class="dashboard-hero__copy">
+                    <span class="soft-pill mb-3"><i class="bi bi-sun-fill" aria-hidden="true"></i> <%= usuario ? 'Una nueva jornada comienza' : 'Bienvenidos a nuestro espacio' %></span>
+                    <h2 id="hero-heading" class="mb-3"><%= usuario ? 'Cada pequeño merece una gran bienvenida.' : 'Una bienvenida cálida para cada pequeño.' %></h2>
+                    <p class="mb-4"><%= usuario ? 'Consulta sus datos, revisa lo que necesita y registra su llegada en un solo lugar.' : 'Acompañamos la recepción con información ordenada, cuidado y atención a cada detalle.' %></p>
                     <div class="d-flex flex-wrap gap-2">
-                        <a class="btn btn-light text-primary fw-semibold" href="/usuarios">
-                            <i class="bi bi-people-fill me-2" aria-hidden="true"></i>Ver usuarios
-                        </a>
-                        <a class="btn btn-outline-light fw-semibold" href="/usuarios/nuevo">
-                            <i class="bi bi-person-plus-fill me-2" aria-hidden="true"></i>Nuevo usuario
-                        </a>
+                        <% if (usuario) { %>
+                            <a class="btn btn-primary px-4" href="/guarderia"><i class="bi bi-clipboard-heart me-2" aria-hidden="true"></i>Ir a recepción</a>
+                            <a class="btn btn-light px-4" href="/guarderia/menores/nuevo">Registrar menor</a>
+                        <% } else { %>
+                            <a class="btn btn-primary px-4" href="/login">Iniciar sesión</a>
+                            <a class="btn btn-light px-4" href="/crear">Crear cuenta</a>
+                        <% } %>
                     </div>
-                </section>
+                </div>
+                <img class="dashboard-hero__art" src="/img/guarderia-escena.svg" alt="" aria-hidden="true">
+            </section>
 
-                <section class="row g-3" aria-label="Resumen del sistema">
-                    <div class="col-md-4">
-                        <div class="dashboard-card h-100 p-4">
-                            <span class="stat-icon mb-3"><i class="bi bi-database-check" aria-hidden="true"></i></span>
-                            <h2 class="h5 fw-bold">MySQL conectado</h2>
-                            <p class="text-secondary small mb-0">Los datos se almacenan de forma persistente en la base de datos.</p>
-                        </div>
+            <section class="mb-3" aria-label="Actividades principales">
+                <div class="section-heading">
+                    <div><span class="section-kicker">Paso a paso</span><h2 class="h4">Una recepción con todo en orden</h2></div>
+                </div>
+                <div class="row g-3">
+                    <div class="col-lg-4">
+                        <article class="dashboard-card h-100 p-4 d-flex flex-column">
+                            <span class="stat-icon coral mb-3"><i class="bi bi-person-hearts" aria-hidden="true"></i></span>
+                            <h3 class="h5 fw-bold">1. Conoce al menor</h3>
+                            <p class="text-secondary small mb-3">Registra su ficha y las personas autorizadas para recogerlo.</p>
+                            <% if (usuario) { %><a class="dashboard-card__link" href="/guarderia/menores/nuevo">Registrar menor <i class="bi bi-arrow-right" aria-hidden="true"></i></a><% } %>
+                        </article>
                     </div>
-                    <div class="col-md-4">
-                        <div class="dashboard-card h-100 p-4">
-                            <span class="stat-icon mb-3"><i class="bi bi-shield-lock" aria-hidden="true"></i></span>
-                            <h2 class="h5 fw-bold">Acceso protegido</h2>
-                            <p class="text-secondary small mb-0">La administración requiere una sesión válida en el sistema.</p>
-                        </div>
+                    <div class="col-lg-4">
+                        <article class="dashboard-card h-100 p-4 d-flex flex-column">
+                            <span class="stat-icon yellow mb-3"><i class="bi bi-basket2-fill" aria-hidden="true"></i></span>
+                            <h3 class="h5 fw-bold">2. Revisa sus pendientes</h3>
+                            <p class="text-secondary small mb-3">Consulta los materiales necesarios y resuelve avisos desde su ficha.</p>
+                            <% if (usuario) { %><a class="dashboard-card__link" href="/guarderia">Ver menores <i class="bi bi-arrow-right" aria-hidden="true"></i></a><% } %>
+                        </article>
                     </div>
-                    <div class="col-md-4">
-                        <div class="dashboard-card h-100 p-4">
-                            <span class="stat-icon mb-3"><i class="bi bi-pencil-square" aria-hidden="true"></i></span>
-                            <h2 class="h5 fw-bold">CRUD completo</h2>
-                            <p class="text-secondary small mb-0">Crea, consulta, edita y elimina usuarios desde la interfaz.</p>
-                        </div>
+                    <div class="col-lg-4">
+                        <article class="dashboard-card h-100 p-4 d-flex flex-column">
+                            <span class="stat-icon mb-3"><i class="bi bi-clipboard2-heart-fill" aria-hidden="true"></i></span>
+                            <h3 class="h5 fw-bold">3. Registra la llegada</h3>
+                            <p class="text-secondary small mb-3">Documenta a quien lo trae, la revisión física y el resultado.</p>
+                            <% if (usuario) { %><a class="dashboard-card__link" href="/guarderia">Abrir recepción <i class="bi bi-arrow-right" aria-hidden="true"></i></a><% } %>
+                        </article>
                     </div>
-                </section>
-            </main>
-        <% } else { %>
-            <main class="app-content">
-                <header class="mb-4">
-                    <div class="page-eyebrow">Plataforma de administración</div>
-                    <h1 class="page-title">Bienvenido a UserBase</h1>
-                    <p class="page-description">Gestiona de manera sencilla los usuarios registrados en el sistema.</p>
-                </header>
-
-                <section class="dashboard-hero mb-4">
-                    <span class="badge rounded-pill bg-white text-primary mb-3">Aplicación activa</span>
-                    <h2 class="display-6 fw-bold mb-3">Todos tus usuarios, en un solo lugar.</h2>
-                    <p class="mb-4">Inicia sesión para consultar registros, crear nuevas cuentas, actualizar información y administrar usuarios desde el panel.</p>
-                    <div class="d-flex flex-wrap gap-2">
-                        <a class="btn btn-light text-primary fw-semibold" href="/login">
-                            <i class="bi bi-box-arrow-in-right me-2" aria-hidden="true"></i>Iniciar sesión
-                        </a>
-                        <a class="btn btn-outline-light fw-semibold" href="/crear">
-                            <i class="bi bi-person-plus me-2" aria-hidden="true"></i>Crear una cuenta
-                        </a>
-                    </div>
-                </section>
-
-                <section class="row g-3" aria-label="Características de la plataforma">
-                    <div class="col-md-4">
-                        <div class="dashboard-card h-100 p-4">
-                            <span class="stat-icon mb-3"><i class="bi bi-people" aria-hidden="true"></i></span>
-                            <h2 class="h5 fw-bold">Gestión centralizada</h2>
-                            <p class="text-secondary small mb-0">Consulta y administra los usuarios registrados desde una sola interfaz.</p>
-                        </div>
-                    </div>
-                    <div class="col-md-4">
-                        <div class="dashboard-card h-100 p-4">
-                            <span class="stat-icon mb-3"><i class="bi bi-shield-check" aria-hidden="true"></i></span>
-                            <h2 class="h5 fw-bold">Acceso seguro</h2>
-                            <p class="text-secondary small mb-0">Las operaciones del CRUD permanecen protegidas mediante sesión.</p>
-                        </div>
-                    </div>
-                    <div class="col-md-4">
-                        <div class="dashboard-card h-100 p-4">
-                            <span class="stat-icon mb-3"><i class="bi bi-phone" aria-hidden="true"></i></span>
-                            <h2 class="h5 fw-bold">Diseño adaptable</h2>
-                            <p class="text-secondary small mb-0">La navegación funciona en computadoras, tabletas y teléfonos.</p>
-                        </div>
-                    </div>
-                </section>
-            </main>
-        <% } %>
+                </div>
+            </section>
+        </main>
     </div>
 
     <% if (loginExitoso && usuario) { %>
         <div class="toast-container position-fixed top-0 end-0 p-3" style="z-index: 1080;">
             <div id="login-toast" class="toast border-0 shadow" role="status" aria-live="polite" aria-atomic="true" data-bs-delay="6000">
-                <div class="toast-header text-bg-success border-0">
-                    <strong class="me-auto">Inicio de sesión exitoso</strong>
-                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="toast" aria-label="Cerrar aviso"></button>
-                </div>
+                <div class="toast-header text-bg-success border-0"><strong class="me-auto">Inicio de sesión exitoso</strong><button type="button" class="btn-close btn-close-white" data-bs-dismiss="toast" aria-label="Cerrar aviso"></button></div>
                 <div class="toast-body">¡Bienvenido, <%= usuario.nombre %>!</div>
             </div>
         </div>
     <% } %>
-
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js" integrity="sha384-YvpcrYf0tY3lHB60NNkmXc5s9fDVZLESaAA55NDzOxhy9GkcIdslK1eN7N6jIeHz" crossorigin="anonymous"></script>
     <script>
         const loginToast = document.getElementById('login-toast');
-        if (loginToast && window.bootstrap) {
-            bootstrap.Toast.getOrCreateInstance(loginToast).show();
-        }
+        if (loginToast && window.bootstrap) bootstrap.Toast.getOrCreateInstance(loginToast).show();
     </script>
 </body>
 </html>

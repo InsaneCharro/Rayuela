@@ -1,0 +1,857 @@
+import { Router } from 'express';
+import sharp from 'sharp';
+import {
+    ageInDays,
+    evaluateReception,
+    MEDICATION_HOURS,
+    MEDICATION_MINUTES,
+    MEDICATION_PRESENTATIONS,
+    MEDICATION_UNITS,
+    localOperationTime,
+    receptionForm,
+    resolveReceptionCarrier,
+    resolvePendingItems,
+    validateReceptionForm
+} from '../guarderia/rules.js';
+import {
+    AUTHORIZED_COLUMNS, authorizedName, authorizedValues, emptyAuthorizedPeople,
+    readAuthorizedPeople, validateAuthorizedPeople
+} from '../guarderia/authorized-people.js';
+import { ADDRESS_COLUMNS, addressValues, emptyAddress, readAddress, validateAddress } from '../guarderia/address.js';
+import { upperText } from '../guarderia/text.js';
+import { createStreetCatalog } from '../guarderia/streets.js';
+import { isPdf, photoMime, receiveFile, uploadOfficialId, uploadPhoto, uploadReceptionEvidence } from '../guarderia/uploads.js';
+
+const EMPTY_CHILD = {
+    nombre: '', apellido_paterno: '', apellido_materno: '', fecha_nacimiento: '',
+    ...emptyAuthorizedPeople(), ...emptyAddress()
+};
+const CHILD_COLUMNS = [
+    'nombre', 'apellidos', 'apellido_paterno', 'apellido_materno', 'fecha_nacimiento',
+    ...AUTHORIZED_COLUMNS, ...ADDRESS_COLUMNS
+];
+
+function parseId(value) {
+    return /^\d+$/.test(String(value)) && Number.isSafeInteger(Number(value)) && Number(value) > 0
+        ? Number(value) : null;
+}
+
+function readText(value, max) {
+    return upperText(value, max);
+}
+
+function emptyToNull(value) {
+    return value || null;
+}
+
+function childForm(body = {}) {
+    return {
+        nombre: readText(body.nombre, 120),
+        apellido_paterno: readText(body.apellido_paterno, 100),
+        apellido_materno: readText(body.apellido_materno, 100),
+        fecha_nacimiento: readText(body.fecha_nacimiento, 10),
+        ...readAuthorizedPeople(body),
+        ...readAddress(body)
+    };
+}
+
+function validateChildForm(datos, today, { requireAddress = true } = {}) {
+    if (!datos.nombre || !datos.apellido_paterno || !datos.fecha_nacimiento) {
+        return 'Completa nombre, apellido paterno y fecha de nacimiento.';
+    }
+    const personError = validateAuthorizedPeople(datos);
+    if (personError) return personError;
+    const addressError = validateAddress(datos, { required: requireAddress });
+    if (addressError) return addressError;
+    const age = ageInDays(datos.fecha_nacimiento, today);
+    return age === null || age < 0
+        ? 'Ingresa una fecha de nacimiento válida que no sea futura.' : null;
+}
+
+function fullSurnames(datos) {
+    return [datos.apellido_paterno, datos.apellido_materno].filter(Boolean).join(' ');
+}
+
+function parseReasons(value) {
+    if (Array.isArray(value)) return value;
+    try {
+        const parsed = JSON.parse(value || '[]');
+        return Array.isArray(parsed) ? parsed : [];
+    } catch {
+        return [];
+    }
+}
+
+async function loadChild(db, id) {
+    const [rows] = await db.execute(`
+        SELECT id, nombre, apellidos, apellido_paterno, apellido_materno,
+               DATE_FORMAT(fecha_nacimiento, '%Y-%m-%d') AS fecha_nacimiento,
+               ${AUTHORIZED_COLUMNS.join(', ')}, ${ADDRESS_COLUMNS.join(', ')},
+               (foto_mime IS NOT NULL) AS tiene_foto, created_at
+        FROM menores WHERE id = ? LIMIT 1
+    `, [id]);
+    return rows[0] || null;
+}
+
+async function loadPending(db, id) {
+    const [rows] = await db.execute(`
+        SELECT id, descripcion, bloqueante, created_at
+        FROM pendientes_menor
+        WHERE menor_id = ? AND resuelto = FALSE
+        ORDER BY bloqueante DESC, id DESC
+    `, [id]);
+    return rows;
+}
+
+async function loadHistory(db, id, requestedPage = 1) {
+    const pageSize = 20;
+    const [counts] = await db.execute('SELECT COUNT(*) AS total FROM recepciones WHERE menor_id = ?', [id]);
+    const totalPages = Math.max(1, Math.ceil(counts[0].total / pageSize));
+    const page = Math.min(requestedPage, totalPages);
+    const [rows] = await db.execute(`
+        SELECT id, DATE_FORMAT(fecha_operativa, '%Y-%m-%d') AS fecha_operativa,
+               TIME_FORMAT(hora_operativa, '%H:%i') AS hora_operativa,
+               estado, portador_nombre, portador_relacion, gafete_invitado,
+               lesion, lesion_descripcion, lesion_origen, enfermo, receta_presentada,
+               medico_nombre, medico_cedula,
+               DATE_FORMAT(fecha_revision, '%Y-%m-%d') AS fecha_revision,
+               DATE_FORMAT(receta_vigente_hasta, '%Y-%m-%d') AS receta_vigente_hasta,
+               autoriza_convivencia, tratamiento, medicamento_nombre,
+               medicamento_dosis, medicamento_horario, medicamento_cantidad,
+               medicamento_dosis_cantidad, medicamento_dosis_unidad,
+               medicamento_cantidad_numero, medicamento_presentacion,
+               DATE_FORMAT(medicamento_inicio, '%Y-%m-%d') AS medicamento_inicio,
+               DATE_FORMAT(medicamento_fin, '%Y-%m-%d') AS medicamento_fin,
+               medicamento_entregado, dosificador_entregado,
+               restriccion_alimenticia,
+               DATE_FORMAT(restriccion_inicio, '%Y-%m-%d') AS restriccion_inicio,
+               DATE_FORMAT(restriccion_fin, '%Y-%m-%d') AS restriccion_fin,
+               motivos_json, llegada_tardia, motivo_atraso,
+               (SELECT COUNT(*) FROM recepcion_recetas_pdf p WHERE p.recepcion_id = recepciones.id) AS tiene_pdf,
+               (SELECT COUNT(*) FROM recepcion_lesiones_archivos a WHERE a.recepcion_id = recepciones.id) AS tiene_lesion_archivo
+        FROM recepciones WHERE menor_id = ? ORDER BY id DESC LIMIT ? OFFSET ?
+    `, [id, pageSize, (page - 1) * pageSize]);
+    return {
+        items: rows.map((row) => ({ ...row, motivos: parseReasons(row.motivos_json) })),
+        page, totalPages, total: counts[0].total
+    };
+}
+
+async function loadLastInjury(db, id) {
+    const [rows] = await db.execute(`
+        SELECT DATE_FORMAT(fecha_operativa, '%Y-%m-%d') AS fecha_operativa,
+               lesion_descripcion, lesion_origen
+        FROM recepciones
+        WHERE menor_id = ? AND lesion = TRUE
+        ORDER BY id DESC LIMIT 1
+    `, [id]);
+    return rows[0] || null;
+}
+
+async function loadRecentPrescription(db, id, date) {
+    const [rows] = await db.execute(`
+        SELECT medico_nombre, medico_cedula,
+               DATE_FORMAT(fecha_revision, '%Y-%m-%d') AS fecha_revision,
+               DATE_FORMAT(receta_vigente_hasta, '%Y-%m-%d') AS receta_vigente_hasta,
+               tratamiento, medicamento_nombre, medicamento_dosis,
+               medicamento_dosis_cantidad, medicamento_dosis_unidad,
+               medicamento_horario, medicamento_cantidad,
+               medicamento_cantidad_numero, medicamento_presentacion,
+               DATE_FORMAT(medicamento_inicio, '%Y-%m-%d') AS medicamento_inicio,
+               DATE_FORMAT(medicamento_fin, '%Y-%m-%d') AS medicamento_fin,
+               restriccion_alimenticia,
+               DATE_FORMAT(restriccion_inicio, '%Y-%m-%d') AS restriccion_inicio,
+               DATE_FORMAT(restriccion_fin, '%Y-%m-%d') AS restriccion_fin
+        FROM recepciones
+        WHERE menor_id = ? AND estado = 'aceptado' AND receta_presentada = TRUE
+          AND receta_vigente_hasta >= ?
+        ORDER BY id DESC LIMIT 1
+    `, [id, date]);
+    return rows[0] || null;
+}
+
+async function loadReceptionContext(db, id, date) {
+    const [pendientes, ultimaLesion, recetaPrevia] = await Promise.all([
+        loadPending(db, id), loadLastInjury(db, id), loadRecentPrescription(db, id, date)
+    ]);
+    return { pendientes, ultimaLesion, recetaPrevia };
+}
+
+export default function createGuarderiaRouter(pool, requireCsrf, { now = () => new Date() } = {}) {
+    const router = Router();
+    const streets = createStreetCatalog(pool);
+    const testLateEntryEnabled = process.env.NODE_ENV !== 'production';
+    router.use((req, res, next) => {
+        res.locals.medicamentoUnidades = MEDICATION_UNITS;
+        res.locals.medicamentoPresentaciones = MEDICATION_PRESENTATIONS;
+        res.locals.medicamentoHoras = MEDICATION_HOURS;
+        res.locals.medicamentoMinutos = MEDICATION_MINUTES;
+        res.locals.puedeEntradaTardiaPrueba = testLateEntryEnabled
+            && req.session.usuario?.rol === 'administrador';
+        next();
+    });
+
+    function requireAdmin(req, res, next) {
+        return req.session.usuario?.rol === 'administrador'
+            ? next() : res.status(403).send('Se requiere permiso de administrador.');
+    }
+
+    router.get('/', async (req, res) => {
+        try {
+            const [menores] = await pool.query(`
+                SELECT id, nombre, apellidos, (foto_mime IS NOT NULL) AS tiene_foto,
+                       DATE_FORMAT(fecha_nacimiento, '%Y-%m-%d') AS fecha_nacimiento
+                FROM menores ORDER BY id DESC LIMIT 100
+            `);
+            const [recientes] = await pool.query(`
+                SELECT r.id, r.menor_id, r.estado,
+                       DATE_FORMAT(r.fecha_operativa, '%Y-%m-%d') AS fecha_operativa,
+                       TIME_FORMAT(r.hora_operativa, '%H:%i') AS hora_operativa,
+                       r.portador_nombre, m.nombre, m.apellidos
+                FROM recepciones r JOIN menores m ON m.id = r.menor_id
+                ORDER BY r.id DESC LIMIT 10
+            `);
+            const flash = req.session.flash || null;
+            delete req.session.flash;
+            return res.render('guarderia/index', {
+                title: 'Recepción de guardería', activePage: 'guarderia',
+                menores, recientes, flash, usuarioActual: req.session.usuario,
+                fechaActual: localOperationTime(now()).date
+            });
+        } catch (error) {
+            console.error('Error al cargar guardería:', error);
+            return res.status(500).send('No fue posible cargar la recepción.');
+        }
+    });
+
+    router.get('/codigos-postales/:codigo', async (req, res) => {
+        const codigo = req.params.codigo;
+        if (!/^\d{5}$/.test(codigo)) {
+            return res.status(400).json({ error: 'El código postal debe tener 5 dígitos.' });
+        }
+        try {
+            const [rows] = await pool.execute(`
+                SELECT DISTINCT colonia, municipio, estado
+                FROM codigos_postales WHERE codigo_postal = ?
+                ORDER BY colonia, municipio, estado
+            `, [codigo]);
+            return res.json({ codigoPostal: codigo, opciones: rows });
+        } catch (error) {
+            console.error('Error al consultar código postal:', error);
+            return res.status(500).json({ error: 'No fue posible consultar el código postal.' });
+        }
+    });
+
+    router.get('/calles', async (req, res) => {
+        const { estado, municipio, q } = req.query;
+        if (typeof estado !== 'string' || typeof municipio !== 'string' || typeof q !== 'string'
+            || estado.length > 100 || municipio.length > 160 || q.length > 100
+            || !estado.trim() || !municipio.trim() || q.trim().length < 2) {
+            return res.status(400).json({ error: 'Indica estado, municipio y al menos 2 letras de la calle.' });
+        }
+        try {
+            const opciones = await streets.suggest(estado, municipio, q);
+            return opciones === null
+                ? res.status(404).json({ error: 'Municipio sin coincidencia en el catálogo de vialidades.' })
+                : res.json({ opciones });
+        } catch (error) {
+            console.error('Error al consultar vialidades de INEGI:', error);
+            return res.status(503).json({ error: 'Las sugerencias de calles no están disponibles.' });
+        }
+    });
+
+    router.get('/menores/nuevo', (req, res) => res.render('guarderia/menor-form', {
+        title: 'Registrar menor', activePage: 'guarderia',
+        usuarioActual: req.session.usuario, datos: EMPTY_CHILD, error: null,
+        modoEdicion: false, menor: null, fechaActual: localOperationTime(now()).date
+    }));
+
+    router.post('/menores', requireCsrf, async (req, res) => {
+        const datos = childForm(req.body);
+        const today = localOperationTime(now()).date;
+        const error = validateChildForm(datos, today);
+        if (error) {
+            return res.status(400).render('guarderia/menor-form', {
+                title: 'Registrar menor', activePage: 'guarderia',
+                usuarioActual: req.session.usuario, datos, error,
+                modoEdicion: false, menor: null, fechaActual: today
+            });
+        }
+        try {
+            const [result] = await pool.execute(`
+                INSERT INTO menores (${CHILD_COLUMNS.join(', ')})
+                VALUES (${CHILD_COLUMNS.map(() => '?').join(', ')})
+            `, [
+                datos.nombre, fullSurnames(datos), datos.apellido_paterno,
+                emptyToNull(datos.apellido_materno), datos.fecha_nacimiento,
+                ...authorizedValues(datos), ...addressValues(datos)
+            ]);
+            req.session.flash = { type: 'success', message: 'Ficha guardada. Esto no admite al menor: la edad se valida al registrar cada intento de recepción.' };
+            return res.redirect(`/guarderia/menores/${result.insertId}`);
+        } catch (dbError) {
+            console.error('Error al registrar menor:', dbError);
+            return res.status(500).render('guarderia/menor-form', {
+                title: 'Registrar menor', activePage: 'guarderia',
+                usuarioActual: req.session.usuario, datos,
+                error: 'No fue posible registrar al menor.',
+                modoEdicion: false, menor: null, fechaActual: today
+            });
+        }
+    });
+
+    router.get('/menores/:id/editar', async (req, res) => {
+        const id = parseId(req.params.id);
+        if (!id) return res.status(404).send('Menor no encontrado.');
+        try {
+            const menor = await loadChild(pool, id);
+            if (!menor) return res.status(404).send('Menor no encontrado.');
+            return res.render('guarderia/menor-form', {
+                title: 'Editar ficha', activePage: 'guarderia',
+                usuarioActual: req.session.usuario, datos: menor, menor,
+                error: null, modoEdicion: true, fechaActual: localOperationTime(now()).date
+            });
+        } catch (error) {
+            console.error('Error al consultar ficha para edición:', error);
+            return res.status(500).send('No fue posible consultar la ficha.');
+        }
+    });
+
+    router.post('/menores/:id/editar', requireCsrf, async (req, res) => {
+        const id = parseId(req.params.id);
+        if (!id) return res.status(404).send('Menor no encontrado.');
+        const datos = childForm(req.body);
+        const fechaActual = localOperationTime(now()).date;
+        try {
+            const menor = await loadChild(pool, id);
+            if (!menor) return res.status(404).send('Menor no encontrado.');
+            const validationError = validateChildForm(datos, fechaActual, {
+                requireAddress: Boolean(menor.codigo_postal)
+            });
+            if (validationError) {
+                return res.status(400).render('guarderia/menor-form', {
+                    title: 'Editar ficha', activePage: 'guarderia',
+                    usuarioActual: req.session.usuario, datos, menor,
+                    error: validationError, modoEdicion: true, fechaActual
+                });
+            }
+            const connection = await pool.getConnection();
+            try {
+                await connection.beginTransaction();
+                await connection.execute(`
+                    UPDATE menores SET ${CHILD_COLUMNS.map((column) => `${column} = ?`).join(', ')}
+                    WHERE id = ?
+                `, [
+                    datos.nombre, fullSurnames(datos), datos.apellido_paterno,
+                    emptyToNull(datos.apellido_materno), datos.fecha_nacimiento,
+                    ...authorizedValues(datos, menor), ...addressValues(datos), id
+                ]);
+                const changedPeople = ['madre', 'padre', 'tercero'].filter((key) => {
+                    const previousName = upperText(menor[key === 'madre' ? 'madre_autorizada' : `${key}_autorizado`], 160);
+                    const enteredName = authorizedName(datos, key);
+                    const keepLegacy = !enteredName && !datos[`${key}_eliminar`] && !menor[`${key}_nombre`];
+                    return previousName && (enteredName || (keepLegacy ? previousName : '')) !== previousName;
+                });
+                if (changedPeople.length) {
+                    await connection.execute(`
+                        DELETE FROM identificaciones_autorizados WHERE menor_id = ?
+                          AND persona IN (${changedPeople.map(() => '?').join(', ')})
+                    `, [id, ...changedPeople]);
+                }
+                await connection.commit();
+            } catch (error) {
+                await connection.rollback();
+                throw error;
+            } finally {
+                connection.release();
+            }
+            req.session.flash = { type: 'success', message: 'Ficha del menor actualizada.' };
+            return res.redirect(`/guarderia/menores/${id}`);
+        } catch (error) {
+            console.error('Error al actualizar ficha:', error);
+            return res.status(500).send('No fue posible actualizar la ficha.');
+        }
+    });
+
+    router.get('/menores/:id/foto', async (req, res) => {
+        const id = parseId(req.params.id);
+        if (!id) return res.status(404).send('Foto no encontrada.');
+        try {
+            const [rows] = await pool.execute(
+                'SELECT foto_contenido, foto_mime FROM menores WHERE id = ? LIMIT 1', [id]
+            );
+            if (!rows[0]?.foto_contenido) return res.status(404).send('Foto no encontrada.');
+            res.set('X-Content-Type-Options', 'nosniff');
+            res.set('Cache-Control', 'private, no-store');
+            return res.type(rows[0].foto_mime).send(rows[0].foto_contenido);
+        } catch (error) {
+            console.error('Error al cargar foto:', error);
+            return res.status(500).send('No fue posible cargar la foto.');
+        }
+    });
+
+    router.post('/menores/:id/foto', requireAdmin, receiveFile(uploadPhoto, 'Foto'), requireCsrf, async (req, res) => {
+        const id = parseId(req.params.id);
+        if (!id) return res.status(404).send('Menor no encontrado.');
+        const mime = photoMime(req.file?.buffer);
+        if (!mime) return res.status(400).send('Selecciona una imagen JPG, PNG o WebP válida (máximo 3 MB).');
+        let normalized;
+        try {
+            normalized = await sharp(req.file.buffer, { limitInputPixels: 25_000_000 })
+                .rotate()
+                .resize(512, 512, { fit: 'inside', withoutEnlargement: true })
+                .webp({ quality: 82 })
+                .toBuffer();
+        } catch {
+            return res.status(400).send('La imagen no se pudo abrir. Selecciona una foto JPG, PNG o WebP válida.');
+        }
+        try {
+            const [result] = await pool.execute(
+                'UPDATE menores SET foto_contenido = ?, foto_mime = ? WHERE id = ?',
+                [normalized, 'image/webp', id]
+            );
+            if (!result.affectedRows) return res.status(404).send('Menor no encontrado.');
+            req.session.flash = { type: 'success', message: 'Foto del menor actualizada.' };
+            return res.redirect(`/guarderia/menores/${id}`);
+        } catch (error) {
+            console.error('Error al guardar foto:', error);
+            return res.status(500).send('No fue posible guardar la foto.');
+        }
+    });
+
+    router.post('/menores/:id/foto/eliminar', requireAdmin, requireCsrf, async (req, res) => {
+        const id = parseId(req.params.id);
+        if (!id) return res.status(404).send('Menor no encontrado.');
+        try {
+            const [result] = await pool.execute(
+                'UPDATE menores SET foto_contenido = NULL, foto_mime = NULL WHERE id = ?', [id]
+            );
+            if (!result.affectedRows) return res.status(404).send('Menor no encontrado.');
+            req.session.flash = { type: 'success', message: 'Foto del menor eliminada.' };
+            return res.redirect(`/guarderia/menores/${id}`);
+        } catch (error) {
+            console.error('Error al eliminar foto:', error);
+            return res.status(500).send('No fue posible eliminar la foto.');
+        }
+    });
+
+    router.get('/menores/:id/identificaciones/:persona', requireAdmin, async (req, res) => {
+        const id = parseId(req.params.id);
+        const persona = req.params.persona;
+        if (!id || !['madre', 'padre', 'tercero'].includes(persona)) return res.status(404).send('Identificación no encontrada.');
+        try {
+            const [rows] = await pool.execute(`
+                SELECT i.contenido FROM identificaciones_autorizados i
+                JOIN menores m ON m.id = i.menor_id
+                WHERE i.menor_id = ? AND i.persona = ?
+                  AND CASE i.persona
+                      WHEN 'madre' THEN m.madre_autorizada
+                      WHEN 'padre' THEN m.padre_autorizado
+                      ELSE m.tercero_autorizado END IS NOT NULL
+                LIMIT 1
+            `, [id, persona]);
+            if (!rows.length) return res.status(404).send('Identificación no encontrada.');
+            res.set('X-Content-Type-Options', 'nosniff');
+            res.set('Cache-Control', 'private, no-store');
+            res.set('Content-Disposition', `attachment; filename="IDENTIFICACION_${persona.toUpperCase()}_${id}.pdf"`);
+            return res.type('application/pdf').send(rows[0].contenido);
+        } catch (error) {
+            console.error('Error al descargar identificación:', error);
+            return res.status(500).send('No fue posible descargar la identificación.');
+        }
+    });
+
+    router.post('/menores/:id/identificaciones/:persona', requireAdmin,
+        receiveFile(uploadOfficialId, 'Identificación PDF'), requireCsrf, async (req, res) => {
+            const id = parseId(req.params.id);
+            const persona = req.params.persona;
+            if (!id || !['madre', 'padre', 'tercero'].includes(persona)) return res.status(404).send('Persona no encontrada.');
+            if (!isPdf(req.file?.buffer)) return res.status(400).send('Selecciona una identificación en PDF válida (máximo 5 MB).');
+            try {
+                const menor = await loadChild(pool, id);
+                const authorizedField = persona === 'madre' ? 'madre_autorizada' : `${persona}_autorizado`;
+                if (!menor || !menor[authorizedField]) return res.status(404).send('Persona no registrada en la ficha.');
+                await pool.execute(`
+                    INSERT INTO identificaciones_autorizados (menor_id, persona, contenido, registrado_por)
+                    VALUES (?, ?, ?, ?)
+                    ON DUPLICATE KEY UPDATE contenido = VALUES(contenido),
+                        registrado_por = VALUES(registrado_por), updated_at = CURRENT_TIMESTAMP
+                `, [id, persona, req.file.buffer, req.session.usuario.id]);
+                req.session.flash = { type: 'success', message: 'Identificación oficial guardada.' };
+                return res.redirect(`/guarderia/menores/${id}`);
+            } catch (error) {
+                console.error('Error al guardar identificación:', error);
+                return res.status(500).send('No fue posible guardar la identificación.');
+            }
+        });
+
+    router.post('/menores/:id/identificaciones/:persona/eliminar', requireAdmin, requireCsrf, async (req, res) => {
+        const id = parseId(req.params.id);
+        const persona = req.params.persona;
+        if (!id || !['madre', 'padre', 'tercero'].includes(persona)) return res.status(404).send('Identificación no encontrada.');
+        try {
+            await pool.execute('DELETE FROM identificaciones_autorizados WHERE menor_id = ? AND persona = ?', [id, persona]);
+            req.session.flash = { type: 'success', message: 'Identificación oficial eliminada.' };
+            return res.redirect(`/guarderia/menores/${id}`);
+        } catch (error) {
+            console.error('Error al eliminar identificación:', error);
+            return res.status(500).send('No fue posible eliminar la identificación.');
+        }
+    });
+
+    router.get('/menores/:id/recepciones/:receptionId/lesion', async (req, res) => {
+        const id = parseId(req.params.id);
+        const receptionId = parseId(req.params.receptionId);
+        if (!id || !receptionId) return res.status(404).send('Evidencia no encontrada.');
+        try {
+            const [rows] = await pool.execute(`
+                SELECT a.contenido, a.mime FROM recepcion_lesiones_archivos a
+                JOIN recepciones r ON r.id = a.recepcion_id
+                WHERE r.menor_id = ? AND r.id = ? LIMIT 1
+            `, [id, receptionId]);
+            if (!rows.length) return res.status(404).send('Evidencia no encontrada.');
+            const extension = rows[0].mime === 'application/pdf' ? 'pdf' : 'webp';
+            res.set('X-Content-Type-Options', 'nosniff');
+            res.set('Cache-Control', 'private, no-store');
+            res.set('Content-Disposition', `attachment; filename="LESION_MENOR_${id}_${receptionId}.${extension}"`);
+            return res.type(rows[0].mime).send(rows[0].contenido);
+        } catch (error) {
+            console.error('Error al descargar evidencia de lesión:', error);
+            return res.status(500).send('No fue posible descargar la evidencia.');
+        }
+    });
+
+    router.get('/menores/:id/recepciones/:receptionId/receta', async (req, res) => {
+        const id = parseId(req.params.id);
+        const receptionId = parseId(req.params.receptionId);
+        if (!id || !receptionId) return res.status(404).send('Receta no encontrada.');
+        try {
+            const [rows] = await pool.execute(`
+                SELECT p.contenido FROM recepcion_recetas_pdf p
+                JOIN recepciones r ON r.id = p.recepcion_id
+                WHERE r.menor_id = ? AND r.id = ? LIMIT 1
+            `, [id, receptionId]);
+            if (!rows.length) return res.status(404).send('Receta no encontrada.');
+            res.set('X-Content-Type-Options', 'nosniff');
+            res.set('Cache-Control', 'private, no-store');
+            res.set('Content-Disposition', `attachment; filename="RECETA_MENOR_${id}_${receptionId}.pdf"`);
+            return res.type('application/pdf').send(rows[0].contenido);
+        } catch (error) {
+            console.error('Error al descargar receta:', error);
+            return res.status(500).send('No fue posible descargar la receta.');
+        }
+    });
+
+    router.get('/menores/:id', async (req, res) => {
+        const id = parseId(req.params.id);
+        if (!id) return res.status(404).send('Menor no encontrado.');
+        try {
+            const menor = await loadChild(pool, id);
+            if (!menor) return res.status(404).send('Menor no encontrado.');
+            const [pendientes, history, identifications] = await Promise.all([
+                loadPending(pool, id),
+                loadHistory(pool, id, parseId(req.query.pagina) || 1),
+                pool.execute('SELECT persona FROM identificaciones_autorizados WHERE menor_id = ?', [id])
+            ]);
+            const flash = req.session.flash || null;
+            delete req.session.flash;
+            return res.render('guarderia/menor', {
+                title: `${menor.nombre} ${menor.apellidos}`, activePage: 'guarderia',
+                usuarioActual: req.session.usuario, menor, pendientes,
+                identificaciones: new Set(identifications[0].map((row) => row.persona)),
+                historial: history.items, historiaPaginacion: history, flash,
+                edadDias: ageInDays(menor.fecha_nacimiento, localOperationTime(now()).date)
+            });
+        } catch (error) {
+            console.error('Error al consultar menor:', error);
+            return res.status(500).send('No fue posible consultar al menor.');
+        }
+    });
+
+    router.post('/menores/:id/pendientes', requireCsrf, async (req, res) => {
+        const id = parseId(req.params.id);
+        if (!id) return res.status(404).send('Menor no encontrado.');
+        const descripcion = readText(req.body.descripcion, 255);
+        if (!descripcion) return res.status(400).send('Describe el material pendiente.');
+        try {
+            const menor = await loadChild(pool, id);
+            if (!menor) return res.status(404).send('Menor no encontrado.');
+            await pool.execute(`
+                INSERT INTO pendientes_menor (menor_id, descripcion, bloqueante)
+                VALUES (?, ?, ?)
+            `, [id, descripcion, req.body.bloqueante === 'on']);
+            req.session.flash = { type: 'success', message: 'Pendiente agregado al menor.' };
+            return res.redirect(`/guarderia/menores/${id}`);
+        } catch (error) {
+            console.error('Error al guardar pendiente:', error);
+            return res.status(500).send('No fue posible guardar el pendiente.');
+        }
+    });
+
+    router.post('/menores/:id/pendientes/:pendingId/resolver', requireCsrf, async (req, res) => {
+        const id = parseId(req.params.id);
+        const pendingId = parseId(req.params.pendingId);
+        if (!id || !pendingId) return res.status(404).send('Pendiente no encontrado.');
+        try {
+            const [result] = await pool.execute(`
+                UPDATE pendientes_menor SET resuelto = TRUE, resolved_at = CURRENT_TIMESTAMP
+                WHERE id = ? AND menor_id = ? AND resuelto = FALSE
+            `, [pendingId, id]);
+            req.session.flash = result.affectedRows
+                ? { type: 'success', message: 'Pendiente resuelto.' }
+                : { type: 'warning', message: 'El pendiente ya no estaba activo.' };
+            return res.redirect(`/guarderia/menores/${id}`);
+        } catch (error) {
+            console.error('Error al resolver pendiente:', error);
+            return res.status(500).send('No fue posible resolver el pendiente.');
+        }
+    });
+
+    router.get('/menores/:id/recepciones/nueva', async (req, res) => {
+        const id = parseId(req.params.id);
+        if (!id) return res.status(404).send('Menor no encontrado.');
+        try {
+            const menor = await loadChild(pool, id);
+            if (!menor) return res.status(404).send('Menor no encontrado.');
+            const operacion = localOperationTime(now());
+            const context = await loadReceptionContext(pool, id, operacion.date);
+            return res.render('guarderia/recepcion-form', {
+                title: 'Nueva recepción', activePage: 'guarderia',
+                usuarioActual: req.session.usuario, menor, ...context,
+                operacion, datos: receptionForm(), error: null,
+                modoSimulacion: false, resultado: null
+            });
+        } catch (error) {
+            console.error('Error al preparar recepción:', error);
+            return res.status(500).send('No fue posible preparar la recepción.');
+        }
+    });
+
+    router.get('/menores/:id/simular', async (req, res) => {
+        const id = parseId(req.params.id);
+        if (!id) return res.status(404).send('Menor no encontrado.');
+        try {
+            const menor = await loadChild(pool, id);
+            if (!menor) return res.status(404).send('Menor no encontrado.');
+            const operacion = { ...localOperationTime(now()), time: '08:30:00' };
+            const context = await loadReceptionContext(pool, id, operacion.date);
+            return res.render('guarderia/recepcion-form', {
+                title: 'Simular recepción', activePage: 'guarderia',
+                usuarioActual: req.session.usuario, menor, ...context,
+                operacion, datos: receptionForm(), error: null,
+                modoSimulacion: true, resultado: null
+            });
+        } catch (error) {
+            console.error('Error al preparar simulación:', error);
+            return res.status(500).send('No fue posible preparar la simulación.');
+        }
+    });
+
+    router.post('/menores/:id/simular', requireCsrf, async (req, res) => {
+        const id = parseId(req.params.id);
+        if (!id) return res.status(404).send('Menor no encontrado.');
+        let datos = receptionForm(req.body);
+        const date = readText(req.body.fecha_simulada, 10);
+        const clockTime = readText(req.body.hora_simulada, 5);
+        const operacion = { date, time: `${clockTime}:00` };
+        const validDateTime = ageInDays(date, date) !== null
+            && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(clockTime);
+        try {
+            const menor = await loadChild(pool, id);
+            if (!menor) return res.status(404).send('Menor no encontrado.');
+            const resolved = resolveReceptionCarrier(datos, menor);
+            datos = resolved.form;
+            const context = await loadReceptionContext(pool, id,
+                validDateTime ? date : localOperationTime(now()).date);
+            const materialSelection = resolvePendingItems(datos, context.pendientes);
+            let error = resolved.error || validateReceptionForm(datos) || materialSelection.error;
+            if (!error && !validDateTime) {
+                error = 'Indica una fecha y hora válidas para la simulación.';
+            }
+            let resultado = null;
+            if (!error) {
+                const [acceptedRows] = await pool.execute(`
+                    SELECT id FROM recepciones
+                    WHERE menor_id = ? AND fecha_operativa = ? AND estado = 'aceptado'
+                    LIMIT 1
+                `, [id, date]);
+                resultado = evaluateReception({
+                    birthDate: menor.fecha_nacimiento,
+                    operationDate: date,
+                    operationTime: operacion.time,
+                    blockingItems: materialSelection.blockingItems,
+                    acceptedToday: acceptedRows.length > 0,
+                    form: datos
+                });
+            }
+            return res.status(error ? 400 : 200).render('guarderia/recepcion-form', {
+                title: 'Simular recepción', activePage: 'guarderia',
+                usuarioActual: req.session.usuario, menor, ...context,
+                operacion, datos, error, modoSimulacion: true, resultado
+            });
+        } catch (dbError) {
+            console.error('Error al simular recepción:', dbError);
+            return res.status(500).send('No fue posible simular la recepción.');
+        }
+    });
+
+    router.post('/menores/:id/recepciones', receiveFile(uploadReceptionEvidence, 'Evidencia'), requireCsrf, async (req, res) => {
+        const id = parseId(req.params.id);
+        if (!id) return res.status(404).send('Menor no encontrado.');
+        const prescriptionFile = req.files?.receta_pdf?.[0];
+        const injuryFile = req.files?.lesion_evidencia?.[0];
+        if (prescriptionFile && !isPdf(prescriptionFile.buffer)) {
+            return res.status(400).send('La receta debe ser un archivo PDF válido (máximo 5 MB).');
+        }
+        const submitted = receptionForm(req.body);
+        if (injuryFile && !submitted.lesion) {
+            return res.status(400).send('Marca la lesión antes de adjuntar su evidencia.');
+        }
+        let injuryEvidence = null;
+        if (injuryFile) {
+            if (isPdf(injuryFile.buffer)) {
+                injuryEvidence = { content: injuryFile.buffer, mime: 'application/pdf' };
+            } else if (photoMime(injuryFile.buffer)) {
+                try {
+                    injuryEvidence = {
+                        content: await sharp(injuryFile.buffer, { limitInputPixels: 25_000_000 })
+                            .rotate().resize(1400, 1400, { fit: 'inside', withoutEnlargement: true })
+                            .webp({ quality: 85 }).toBuffer(),
+                        mime: 'image/webp'
+                    };
+                } catch {
+                    return res.status(400).send('La evidencia de lesión no es una imagen válida.');
+                }
+            } else {
+                return res.status(400).send('La evidencia de lesión debe ser una imagen JPG, PNG, WebP o PDF válido.');
+            }
+        }
+        if (submitted.permitir_tarde_prueba && (!testLateEntryEnabled || req.session.usuario.rol !== 'administrador')) {
+            return res.status(403).send('El ingreso tardío de prueba requiere permiso de administrador.');
+        }
+        const connection = await pool.getConnection();
+        try {
+            await connection.beginTransaction();
+            // Bloquea la ficha antes de leer los nombres registrados.
+            const [lockedRows] = await connection.execute('SELECT id FROM menores WHERE id = ? FOR UPDATE', [id]);
+            if (!lockedRows.length) {
+                await connection.rollback();
+                return res.status(404).send('Menor no encontrado.');
+            }
+            const menor = await loadChild(connection, id);
+            const resolved = resolveReceptionCarrier(submitted, menor);
+            const datos = resolved.form;
+            const [pendingRows] = await connection.execute(`
+                SELECT id, descripcion, bloqueante FROM pendientes_menor
+                WHERE menor_id = ? AND resuelto = FALSE FOR UPDATE
+            `, [id]);
+            const materialSelection = resolvePendingItems(datos, pendingRows);
+            const formError = resolved.error || validateReceptionForm(datos) || materialSelection.error;
+            if (formError) {
+                await connection.rollback();
+                const operacion = localOperationTime(now());
+                const context = await loadReceptionContext(pool, id, operacion.date);
+                return res.status(400).render('guarderia/recepcion-form', {
+                    title: 'Nueva recepción', activePage: 'guarderia',
+                    usuarioActual: req.session.usuario, menor, ...context,
+                    operacion, datos, error: formError,
+                    modoSimulacion: false, resultado: null
+                });
+            }
+            // Serializa los intentos de un mismo menor para evitar dos entradas aceptadas el mismo día.
+            const operacion = localOperationTime(now());
+            const [acceptedRows] = await connection.execute(`
+                SELECT id FROM recepciones
+                WHERE menor_id = ? AND fecha_operativa = ? AND estado = 'aceptado'
+                LIMIT 1
+            `, [id, operacion.date]);
+            const decision = evaluateReception({
+                birthDate: menor.fecha_nacimiento,
+                operationDate: operacion.date,
+                operationTime: operacion.time,
+                blockingItems: materialSelection.blockingItems,
+                acceptedToday: acceptedRows.length > 0,
+                form: datos,
+                allowLateForTesting: submitted.permitir_tarde_prueba && testLateEntryEnabled
+            });
+
+            const llegadaTardia = decision.accepted && operacion.time > '09:00:00'
+                && submitted.permitir_tarde_prueba;
+            const [inserted] = await connection.execute(`
+                INSERT INTO recepciones (
+                    menor_id, fecha_operativa, hora_operativa, estado,
+                    portador_nombre, portador_relacion, gafete_invitado,
+                    lesion, lesion_descripcion, lesion_origen, enfermo, receta_presentada,
+                    medico_nombre, medico_cedula, fecha_revision, receta_vigente_hasta,
+                    autoriza_convivencia, tratamiento, medicamento_nombre,
+                    medicamento_dosis, medicamento_horario, medicamento_cantidad,
+                    medicamento_dosis_cantidad, medicamento_dosis_unidad,
+                    medicamento_cantidad_numero, medicamento_presentacion,
+                    medicamento_inicio, medicamento_fin, medicamento_entregado,
+                    dosificador_entregado, restriccion_alimenticia, restriccion_inicio,
+                    restriccion_fin, motivos_json, registrado_por,
+                    llegada_tardia, motivo_atraso
+                ) VALUES (${Array(37).fill('?').join(', ')})
+            `, [
+                id, operacion.date, operacion.time,
+                decision.accepted ? 'aceptado' : 'rechazado',
+                datos.portador_nombre, datos.portador_relacion, emptyToNull(datos.gafete_invitado),
+                datos.lesion, emptyToNull(datos.lesion_descripcion), emptyToNull(datos.lesion_origen),
+                datos.enfermo, datos.receta_presentada,
+                emptyToNull(datos.medico_nombre), emptyToNull(datos.medico_cedula),
+                emptyToNull(datos.fecha_revision), emptyToNull(datos.receta_vigente_hasta),
+                datos.autoriza_convivencia, emptyToNull(datos.tratamiento),
+                emptyToNull(datos.medicamento_nombre),
+                datos.medicamento_dosis_cantidad && datos.medicamento_dosis_unidad
+                    ? `${datos.medicamento_dosis_cantidad} ${datos.medicamento_dosis_unidad}` : null,
+                emptyToNull(datos.medicamento_horario),
+                datos.medicamento_cantidad_numero && datos.medicamento_presentacion
+                    ? `${datos.medicamento_cantidad_numero} ${datos.medicamento_presentacion}` : null,
+                emptyToNull(datos.medicamento_dosis_cantidad), emptyToNull(datos.medicamento_dosis_unidad),
+                emptyToNull(datos.medicamento_cantidad_numero), emptyToNull(datos.medicamento_presentacion),
+                emptyToNull(datos.medicamento_inicio), emptyToNull(datos.medicamento_fin),
+                datos.medicamento_entregado, datos.dosificador_entregado,
+                emptyToNull(datos.restriccion_alimenticia),
+                emptyToNull(datos.restriccion_inicio), emptyToNull(datos.restriccion_fin),
+                JSON.stringify(decision.reasons.map((reason) => upperText(reason))), req.session.usuario.id,
+                llegadaTardia, llegadaTardia ? datos.motivo_atraso : null
+            ]);
+            if (prescriptionFile) {
+                await connection.execute(
+                    'INSERT INTO recepcion_recetas_pdf (recepcion_id, contenido) VALUES (?, ?)',
+                    [inserted.insertId, prescriptionFile.buffer]
+                );
+            }
+            if (injuryEvidence) {
+                await connection.execute(
+                    'INSERT INTO recepcion_lesiones_archivos (recepcion_id, contenido, mime) VALUES (?, ?, ?)',
+                    [inserted.insertId, injuryEvidence.content, injuryEvidence.mime]
+                );
+            }
+            if (materialSelection.deliveredIds.length) {
+                const [updated] = await connection.execute(`
+                    UPDATE pendientes_menor SET resuelto = TRUE, resolved_at = CURRENT_TIMESTAMP
+                    WHERE menor_id = ? AND resuelto = FALSE
+                      AND id IN (${materialSelection.deliveredIds.map(() => '?').join(', ')})
+                `, [id, ...materialSelection.deliveredIds]);
+                if (updated.affectedRows !== materialSelection.deliveredIds.length) {
+                    throw new Error('Los materiales pendientes cambiaron durante la recepción.');
+                }
+            }
+            await connection.commit();
+            req.session.flash = decision.accepted
+                ? { type: 'success', message: llegadaTardia
+                    ? 'Recepción aceptada con etiqueta de atraso de prueba y motivo registrado.'
+                    : 'Recepción aceptada y registrada.' }
+                : { type: 'warning', message: `Recepción rechazada: ${decision.reasons.join(' ')}` };
+            return res.redirect(`/guarderia/menores/${id}`);
+        } catch (error) {
+            await connection.rollback();
+            console.error('Error al guardar recepción:', error);
+            return res.status(500).send('No fue posible guardar la recepción.');
+        } finally {
+            connection.release();
+        }
+    });
+
+    return router;
+}

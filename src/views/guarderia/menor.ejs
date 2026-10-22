@@ -1,0 +1,184 @@
+<%- include('_top') %>
+
+<header class="d-flex flex-wrap align-items-start justify-content-between gap-3 mb-4">
+    <div>
+        <a class="text-decoration-none small" href="/guarderia"><i class="bi bi-arrow-left me-1" aria-hidden="true"></i>Volver a recepción</a>
+        <div class="page-eyebrow mt-3">Ficha del menor · ID #<%= menor.id %></div>
+        <h1 class="page-title"><%= menor.nombre %> <%= menor.apellidos %></h1>
+        <p class="page-description">Nacimiento: <%= menor.fecha_nacimiento %> · <%= edadDias %> días de vida</p>
+    </div>
+    <div class="child-profile-actions">
+        <div class="child-photo-panel">
+            <div class="child-profile-photo">
+                <% if (menor.tiene_foto) { %><img src="/guarderia/menores/<%= menor.id %>/foto" alt="Foto de <%= menor.nombre %> <%= menor.apellidos %>"><% } else { %><i class="bi bi-person-heart" aria-hidden="true"></i><span class="visually-hidden">Sin foto</span><% } %>
+            </div>
+            <div class="child-photo-panel__body">
+                <strong>Foto del menor</strong>
+                <small class="d-block text-secondary"><%= menor.tiene_foto ? 'Imagen registrada' : 'Sin imagen todavía' %></small>
+                <% if (usuarioActual.rol === 'administrador') { %>
+                    <form class="mt-2" action="/guarderia/menores/<%= menor.id %>/foto" method="post" enctype="multipart/form-data">
+                        <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+                        <label class="visually-hidden" for="foto_menor">Seleccionar foto</label>
+                        <input class="form-control form-control-sm" id="foto_menor" name="foto" type="file" accept="image/jpeg,image/png,image/webp" required>
+                        <button class="btn btn-sm btn-outline-primary mt-2" type="submit"><%= menor.tiene_foto ? 'Cambiar foto' : 'Subir foto' %></button>
+                    </form>
+                    <% if (menor.tiene_foto) { %><form action="/guarderia/menores/<%= menor.id %>/foto/eliminar" method="post" class="mt-1"><input type="hidden" name="_csrf" value="<%= csrfToken %>"><button class="btn btn-sm btn-link text-danger p-0" type="submit">Eliminar foto</button></form><% } %>
+                    <small class="d-block text-secondary mt-1">JPG, PNG o WebP · hasta 3 MB</small>
+                <% } %>
+            </div>
+        </div>
+        <div class="d-flex flex-wrap justify-content-end gap-2">
+            <a class="btn btn-outline-primary" href="/guarderia/menores/<%= menor.id %>/editar"><i class="bi bi-pencil me-2" aria-hidden="true"></i>Editar ficha</a>
+            <a class="btn btn-outline-primary" href="/guarderia/menores/<%= menor.id %>/simular"><i class="bi bi-play-circle me-2" aria-hidden="true"></i>Simular reglas</a>
+            <a class="btn btn-primary px-4" href="/guarderia/menores/<%= menor.id %>/recepciones/nueva"><i class="bi bi-clipboard-check me-2" aria-hidden="true"></i>Evaluar recepción</a>
+        </div>
+    </div>
+</header>
+
+<% if (flash) { %><div class="alert alert-<%= flash.type %>" role="status"><%= flash.message %></div><% } %>
+<% if (edadDias < 30) { %>
+    <div class="alert alert-warning" role="status"><strong>El menor tiene <%= edadDias %> días de nacido.</strong> Su ficha está registrada, pero ninguna recepción puede aceptarse antes de cumplir 30 días.</div>
+<% } else { %>
+    <p class="text-secondary small">La ficha registrada no equivale a una recepción aceptada. Cada intento se evalúa por separado.</p>
+<% } %>
+
+<section class="content-card p-4 mb-4" aria-labelledby="domicilio-heading">
+    <h2 class="h5 form-step-title" id="domicilio-heading"><span class="form-step-title__number"><i class="bi bi-geo-alt-fill" aria-hidden="true"></i></span>Domicilio del menor</h2>
+    <% if (menor.calle) { %>
+        <address class="mb-0 mt-3">
+            <strong><%= menor.calle %> #<%= menor.numero_exterior %><% if (menor.numero_interior) { %>, INT. <%= menor.numero_interior %><% } %></strong><br>
+            <%= menor.colonia %>, C.P. <%= menor.codigo_postal %><br>
+            <%= menor.municipio %>, <%= menor.estado %>
+        </address>
+    <% } else { %>
+        <p class="text-secondary small mb-0">Domicilio aún no registrado. Puedes agregarlo al editar la ficha.</p>
+    <% } %>
+</section>
+
+<div class="row g-4 mb-4">
+    <section class="col-lg-5" aria-labelledby="autorizados-heading">
+        <div class="content-card h-100 p-4">
+            <h2 class="h5 form-step-title" id="autorizados-heading"><span class="form-step-title__number"><i class="bi bi-people-fill" aria-hidden="true"></i></span>Autorizados para recogerlo</h2>
+            <dl class="row mb-0 mt-3">
+                <dt class="col-4 text-secondary">Mamá</dt><dd class="col-8"><%= menor.madre_autorizada || 'Sin registrar' %><% if (menor.madre_telefono) { %><small class="d-block text-secondary">Tel. <%= menor.madre_telefono %></small><% } %></dd>
+                <dt class="col-4 text-secondary">Papá</dt><dd class="col-8"><%= menor.padre_autorizado || 'Sin registrar' %><% if (menor.padre_telefono) { %><small class="d-block text-secondary">Tel. <%= menor.padre_telefono %></small><% } %></dd>
+                <dt class="col-4 text-secondary">Tercero</dt><dd class="col-8"><%= menor.tercero_autorizado || 'Sin registrar' %><% if (menor.tercero_parentesco) { %><small class="d-block text-secondary"><%= menor.tercero_parentesco %></small><% } %><% if (menor.tercero_telefono) { %><small class="d-block text-secondary">Tel. <%= menor.tercero_telefono %></small><% } %></dd>
+            </dl>
+            <p class="text-secondary small mb-0">Estas personas están autorizadas para recogerlo. El proceso de salida se implementará después.</p>
+            <% if (usuarioActual.rol === 'administrador') { %>
+                <hr class="my-3">
+                <h3 class="h6 fw-bold">Identificaciones oficiales</h3>
+                <p class="text-secondary small">PDF opcional por persona registrada. Sólo el administrador puede consultar estos archivos.</p>
+                <% for (const persona of [
+                    { key: 'madre', label: 'Mamá', nombre: menor.madre_autorizada },
+                    { key: 'padre', label: 'Papá', nombre: menor.padre_autorizado },
+                    { key: 'tercero', label: 'Tercer familiar', nombre: menor.tercero_autorizado }
+                ]) { if (!persona.nombre) continue; %>
+                    <div class="identity-document-row mb-3">
+                        <div class="d-flex justify-content-between align-items-center gap-2 mb-2">
+                            <strong class="small"><%= persona.label %></strong>
+                            <% if (identificaciones.has(persona.key)) { %><a class="small" href="/guarderia/menores/<%= menor.id %>/identificaciones/<%= persona.key %>">Descargar PDF</a><% } else { %><small class="text-secondary">Sin documento</small><% } %>
+                        </div>
+                        <form action="/guarderia/menores/<%= menor.id %>/identificaciones/<%= persona.key %>" method="post" enctype="multipart/form-data">
+                            <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+                            <label class="visually-hidden" for="id_<%= persona.key %>">Identificación de <%= persona.label %></label>
+                            <input class="form-control form-control-sm" id="id_<%= persona.key %>" name="identificacion_pdf" type="file" accept="application/pdf,.pdf" required>
+                            <button class="btn btn-sm btn-outline-primary mt-2" type="submit"><%= identificaciones.has(persona.key) ? 'Reemplazar PDF' : 'Subir PDF' %></button>
+                        </form>
+                        <% if (identificaciones.has(persona.key)) { %><form action="/guarderia/menores/<%= menor.id %>/identificaciones/<%= persona.key %>/eliminar" method="post" class="mt-1"><input type="hidden" name="_csrf" value="<%= csrfToken %>"><button class="btn btn-sm btn-link text-danger p-0" type="submit">Eliminar identificación</button></form><% } %>
+                    </div>
+                <% } %>
+                <small class="text-secondary">Máximo 5 MB por PDF.</small>
+            <% } %>
+        </div>
+    </section>
+
+    <section class="col-lg-7" aria-labelledby="pendientes-heading">
+        <div class="content-card h-100 p-4">
+            <h2 class="h5 form-step-title" id="pendientes-heading"><span class="form-step-title__number"><i class="bi bi-basket2-fill" aria-hidden="true"></i></span>Materiales y pendientes</h2>
+            <p class="text-secondary small">Un aviso permite anticipar faltantes. Un pendiente marcado como necesario impide la recepción hasta que se resuelva.</p>
+            <form class="row g-2 align-items-end mb-3" action="/guarderia/menores/<%= menor.id %>/pendientes" method="post">
+                <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+                <div class="col-md-7">
+                    <label class="form-label" for="descripcion">Artículo o requerimiento</label>
+                    <input class="form-control" id="descripcion" name="descripcion" maxlength="255" placeholder="Ej. pañales para hoy" required>
+                </div>
+                <div class="col-md-3">
+                    <div class="form-check mb-2">
+                        <input class="form-check-input" type="checkbox" id="bloqueante" name="bloqueante">
+                        <label class="form-check-label" for="bloqueante">Necesario hoy</label>
+                    </div>
+                </div>
+                <div class="col-md-2"><button class="btn btn-outline-primary w-100" type="submit">Agregar</button></div>
+            </form>
+            <% if (pendientes.length) { %>
+                <ul class="list-group list-group-flush">
+                    <% for (const pendiente of pendientes) { %>
+                        <li class="list-group-item px-0 d-flex align-items-center justify-content-between gap-2">
+                            <span><span class="badge text-bg-<%= pendiente.bloqueante ? 'warning' : 'info' %> me-2"><%= pendiente.bloqueante ? 'Necesario hoy' : 'Aviso' %></span><%= pendiente.descripcion %></span>
+                            <form action="/guarderia/menores/<%= menor.id %>/pendientes/<%= pendiente.id %>/resolver" method="post">
+                                <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+                                <button class="btn btn-sm btn-outline-success" type="submit">Resolver</button>
+                            </form>
+                        </li>
+                    <% } %>
+                </ul>
+            <% } else { %>
+                <p class="text-secondary small mb-0">No hay pendientes activos.</p>
+            <% } %>
+        </div>
+    </section>
+</div>
+
+<section class="content-card p-4" aria-labelledby="historial-heading">
+    <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3"><h2 class="h5 fw-bold mb-0" id="historial-heading">Historial de recepción</h2><span class="text-secondary small"><%= historiaPaginacion.total %> intentos registrados</span></div>
+    <% if (historial.length) { %>
+        <div class="table-responsive">
+            <table class="table table-modern align-middle mb-0">
+                <thead><tr><th>Fecha</th><th>Resultado</th><th>Quién lo llevó</th><th>Detalles</th></tr></thead>
+                <tbody>
+                    <% for (const intento of historial) { %>
+                        <tr>
+                            <td class="text-nowrap"><%= intento.fecha_operativa %> · <%= intento.hora_operativa %></td>
+                            <td><span class="badge text-bg-<%= intento.estado === 'aceptado' ? 'success' : 'warning' %>"><%= intento.estado %></span><% if (intento.llegada_tardia) { %><span class="badge text-bg-danger ms-1">ATRASO · PRUEBA</span><% } %><% if (intento.motivos.length) { %><small class="d-block text-secondary mt-1"><%= intento.motivos[0] %><%= intento.motivos.length > 1 ? ` (+${intento.motivos.length - 1})` : '' %></small><% } %></td>
+                            <td><%= intento.portador_nombre %><br><small class="text-secondary"><%= intento.portador_relacion %><%= intento.gafete_invitado ? ` · gafete ${intento.gafete_invitado}` : '' %></small></td>
+                            <td>
+                                <% if (intento.motivos.length || intento.lesion || intento.enfermo || intento.medico_nombre || intento.llegada_tardia || intento.tiene_pdf || intento.tiene_lesion_archivo) { %>
+                                    <details>
+                                        <summary>Ver registro</summary>
+                                        <% if (intento.motivos.length) { %><ul class="small mt-2 mb-1"><% for (const motivo of intento.motivos) { %><li><%= motivo %></li><% } %></ul><% } %>
+                                        <% if (intento.lesion) { %><p class="small mb-1"><strong>Lesión:</strong> <%= intento.lesion_descripcion %>. <strong>Explicación:</strong> <%= intento.lesion_origen %></p><% } %>
+                                        <% if (intento.tiene_lesion_archivo) { %><p class="small mb-1"><a href="/guarderia/menores/<%= menor.id %>/recepciones/<%= intento.id %>/lesion">Descargar evidencia de lesión</a></p><% } %>
+                                        <% if (intento.llegada_tardia) { %><p class="small mb-1"><strong>Motivo del atraso:</strong> <%= intento.motivo_atraso %></p><% } %>
+                                        <% if (intento.tiene_pdf) { %><p class="small mb-1"><a href="/guarderia/menores/<%= menor.id %>/recepciones/<%= intento.id %>/receta">Descargar receta médica (PDF)</a></p><% } %>
+                                        <% if (intento.medico_nombre) { %>
+                                            <p class="small mb-1"><strong>Receta:</strong> presentada <%= intento.receta_presentada ? 'sí' : 'no' %> · <%= intento.medico_nombre %> · cédula <%= intento.medico_cedula %> · revisado <%= intento.fecha_revision %> · vigente hasta <%= intento.receta_vigente_hasta %> · convivencia general <%= intento.autoriza_convivencia ? 'autorizada' : 'sin autorización' %>.</p>
+                                            <p class="small mb-1"><strong>Tratamiento:</strong> <%= intento.tratamiento %></p>
+                                        <% } %>
+                                        <% if (intento.medicamento_nombre) { %>
+                                            <p class="small mb-1"><strong>Medicamento:</strong> <%= intento.medicamento_nombre %> · dosis <%= intento.medicamento_dosis %> · horario <%= intento.medicamento_horario %> · cantidad <%= intento.medicamento_cantidad %> · <%= intento.medicamento_inicio %> a <%= intento.medicamento_fin %> · entregado <%= intento.medicamento_entregado ? 'sí' : 'no' %> · dosificador <%= intento.dosificador_entregado ? 'sí' : 'no' %>.</p>
+                                        <% } %>
+                                        <% if (intento.restriccion_alimenticia) { %>
+                                            <p class="small mb-1"><strong>Restricción alimenticia:</strong> <%= intento.restriccion_alimenticia %> · <%= intento.restriccion_inicio %> a <%= intento.restriccion_fin %>.</p>
+                                        <% } %>
+                                    </details>
+                                <% } else { %><span class="text-secondary small">Sin incidencias</span><% } %>
+                            </td>
+                        </tr>
+                    <% } %>
+                </tbody>
+            </table>
+        </div>
+        <% if (historiaPaginacion.totalPages > 1) { %>
+            <nav class="d-flex align-items-center justify-content-between gap-2 mt-3" aria-label="Páginas del historial">
+                <% if (historiaPaginacion.page > 1) { %><a class="btn btn-sm btn-outline-primary" href="?pagina=<%= historiaPaginacion.page - 1 %>#historial-heading">Anterior</a><% } else { %><span></span><% } %>
+                <span class="text-secondary small">Página <%= historiaPaginacion.page %> de <%= historiaPaginacion.totalPages %></span>
+                <% if (historiaPaginacion.page < historiaPaginacion.totalPages) { %><a class="btn btn-sm btn-outline-primary" href="?pagina=<%= historiaPaginacion.page + 1 %>#historial-heading">Siguiente</a><% } else { %><span></span><% } %>
+            </nav>
+        <% } %>
+    <% } else { %>
+        <p class="text-secondary mb-0">Aún no hay intentos de recepción para este menor.</p>
+    <% } %>
+</section>
+
+<%- include('_bottom') %>

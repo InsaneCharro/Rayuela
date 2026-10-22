@@ -1,0 +1,84 @@
+<%- include('_top') %>
+
+<header class="d-flex flex-wrap align-items-end justify-content-between gap-3 mb-4">
+    <div>
+        <div class="page-eyebrow">Recepción · <%= fechaActual %></div>
+        <h1 class="page-title">Bienvenidos a la guardería</h1>
+        <p class="page-description">Encuentra a cada menor, revisa su ficha y registra su llegada.</p>
+    </div>
+    <a class="btn btn-primary px-4" href="/guarderia/menores/nuevo"><i class="bi bi-person-plus me-2" aria-hidden="true"></i>Registrar menor</a>
+</header>
+
+<% if (flash) { %><div class="alert alert-<%= flash.type %>" role="status"><%= flash.message %></div><% } %>
+
+<section class="row g-3 mb-4" aria-label="Resumen de recepción">
+    <div class="col-md-4"><div class="content-card nursery-summary h-100"><span class="stat-icon coral"><i class="bi bi-person-hearts" aria-hidden="true"></i></span><div><strong><%= menores.length %></strong><small>fichas en la lista</small></div></div></div>
+    <div class="col-md-4"><div class="content-card nursery-summary h-100"><span class="stat-icon"><i class="bi bi-clipboard2-check-fill" aria-hidden="true"></i></span><div><strong><%= recientes.length %></strong><small>recepciones recientes</small></div></div></div>
+    <div class="col-md-4"><div class="content-card nursery-summary h-100"><span class="stat-icon yellow"><i class="bi bi-check-circle-fill" aria-hidden="true"></i></span><div><strong><%= recientes.filter((item) => item.estado === 'aceptado').length %></strong><small>aceptadas entre las recientes</small></div></div></div>
+</section>
+
+<section class="content-card p-4 mb-4" aria-labelledby="menores-heading">
+    <div class="section-heading">
+        <div><span class="section-kicker">Para comenzar</span><h2 class="h4" id="menores-heading">Menores registrados</h2></div>
+        <span class="soft-pill"><i class="bi bi-stars" aria-hidden="true"></i> Selecciona una ficha para recibir</span>
+    </div>
+    <% if (menores.length) { %>
+        <div class="table-responsive d-none d-md-block">
+            <table class="table table-modern align-middle mb-0">
+                <thead><tr><th>Menor</th><th>Fecha de nacimiento</th><th class="text-end">Acciones</th></tr></thead>
+                <tbody>
+                    <% for (const menor of menores) { %>
+                        <tr>
+                            <td><div class="d-flex align-items-center gap-3"><span class="child-avatar"><% if (menor.tiene_foto) { %><img src="/guarderia/menores/<%= menor.id %>/foto" alt="" loading="lazy"><% } else { %><i class="bi bi-person-heart" aria-hidden="true"></i><% } %></span><div><strong class="d-block"><%= menor.nombre %> <%= menor.apellidos %></strong><small class="text-secondary">Ficha #<%= menor.id %></small></div></div></td>
+                            <td><%= menor.fecha_nacimiento %></td>
+                            <td class="text-end text-nowrap"><a class="btn btn-sm btn-outline-primary me-1" href="/guarderia/menores/<%= menor.id %>">Ver ficha</a><a class="btn btn-sm btn-primary" href="/guarderia/menores/<%= menor.id %>/recepciones/nueva">Evaluar recepción <i class="bi bi-arrow-right ms-1" aria-hidden="true"></i></a></td>
+                        </tr>
+                    <% } %>
+                </tbody>
+            </table>
+        </div>
+        <div class="d-md-none d-grid gap-3">
+            <% for (const menor of menores) { %>
+                <article class="child-mobile-card">
+                    <div class="d-flex align-items-center gap-3 mb-3"><span class="child-avatar"><% if (menor.tiene_foto) { %><img src="/guarderia/menores/<%= menor.id %>/foto" alt="" loading="lazy"><% } else { %><i class="bi bi-person-heart" aria-hidden="true"></i><% } %></span><div><strong class="d-block"><%= menor.nombre %> <%= menor.apellidos %></strong><small class="text-secondary">Ficha #<%= menor.id %> · Nacimiento: <%= menor.fecha_nacimiento %></small></div></div>
+                    <div class="d-flex gap-2"><a class="btn btn-sm btn-outline-primary flex-fill" href="/guarderia/menores/<%= menor.id %>">Ver ficha</a><a class="btn btn-sm btn-primary flex-fill" href="/guarderia/menores/<%= menor.id %>/recepciones/nueva">Evaluar <i class="bi bi-arrow-right ms-1" aria-hidden="true"></i></a></div>
+                </article>
+            <% } %>
+        </div>
+    <% } else { %>
+        <div class="empty-state"><i class="bi bi-balloon-heart" aria-hidden="true"></i><div><strong class="d-block mb-1">Tu lista está lista para comenzar</strong><p class="mb-2">Registra la primera ficha para poder documentar su llegada.</p><a href="/guarderia/menores/nuevo">Registrar primer menor <i class="bi bi-arrow-right" aria-hidden="true"></i></a></div></div>
+    <% } %>
+</section>
+
+<section class="content-card p-4" aria-labelledby="recientes-heading">
+    <div class="section-heading"><div><span class="section-kicker">Actividad</span><h2 class="h4" id="recientes-heading">Últimas recepciones</h2></div></div>
+    <% if (recientes.length) { %>
+        <div class="table-responsive d-none d-md-block">
+            <table class="table table-modern align-middle mb-0">
+                <thead><tr><th>Fecha y hora</th><th>Menor</th><th>Persona que lo llevó</th><th>Resultado</th></tr></thead>
+                <tbody>
+                    <% for (const intento of recientes) { %>
+                        <tr>
+                            <td class="text-nowrap"><%= intento.fecha_operativa %><br><small class="text-secondary"><%= intento.hora_operativa %> h</small></td>
+                            <td><a class="fw-semibold text-decoration-none" href="/guarderia/menores/<%= intento.menor_id %>"><%= intento.nombre %> <%= intento.apellidos %></a></td>
+                            <td><%= intento.portador_nombre %></td>
+                            <td><span class="status-pill <%= intento.estado === 'aceptado' ? 'accepted' : 'rejected' %>"><i class="bi bi-<%= intento.estado === 'aceptado' ? 'check-circle-fill' : 'exclamation-circle-fill' %>" aria-hidden="true"></i><%= intento.estado === 'aceptado' ? 'Aceptada' : 'Rechazada' %></span></td>
+                        </tr>
+                    <% } %>
+                </tbody>
+            </table>
+        </div>
+        <div class="d-md-none d-grid gap-3">
+            <% for (const intento of recientes) { %>
+                <article class="child-mobile-card">
+                    <div class="d-flex justify-content-between align-items-start gap-2 mb-2"><a class="fw-semibold text-decoration-none" href="/guarderia/menores/<%= intento.menor_id %>"><%= intento.nombre %> <%= intento.apellidos %></a><span class="status-pill <%= intento.estado === 'aceptado' ? 'accepted' : 'rejected' %>"><%= intento.estado === 'aceptado' ? 'Aceptada' : 'Rechazada' %></span></div>
+                    <small class="text-secondary"><%= intento.fecha_operativa %> · <%= intento.hora_operativa %> h<br>Lo llevó: <%= intento.portador_nombre %></small>
+                </article>
+            <% } %>
+        </div>
+    <% } else { %>
+        <div class="empty-state"><i class="bi bi-clock-history" aria-hidden="true"></i><div><strong class="d-block mb-1">Aún no hay llegadas registradas</strong><p>Cuando recibas a un menor, el movimiento aparecerá aquí.</p></div></div>
+    <% } %>
+</section>
+
+<%- include('_bottom') %>

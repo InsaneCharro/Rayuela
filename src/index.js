@@ -4,6 +4,7 @@ import session from 'express-session';
 import { randomBytes } from 'node:crypto';
 import {createPool} from 'mysql2/promise';
 import createRouter from './routes/router.js';
+import { initializeGuarderiaTables } from './guarderia/schema.js';
 
 const app = express();
 const pool = createPool({
@@ -43,6 +44,7 @@ async function initializeDatabase(maxAttempts = 15) {
                     apellido VARCHAR(100) NOT NULL,
                     email VARCHAR(255) NOT NULL,
                     password_hash VARCHAR(255) NOT NULL,
+                    rol ENUM('administrador', 'operador') NOT NULL DEFAULT 'operador',
                     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
                     PRIMARY KEY (id),
                     UNIQUE KEY usuarios_email_unique (email)
@@ -54,7 +56,8 @@ async function initializeDatabase(maxAttempts = 15) {
                 ['apellido', 'apellido VARCHAR(100) NULL AFTER nombre'],
                 ['email', 'email VARCHAR(255) NULL AFTER apellido'],
                 ['password_hash', 'password_hash VARCHAR(255) NULL AFTER email'],
-                ['created_at', 'created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP']
+                ['created_at', 'created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP'],
+                ['rol', "rol ENUM('administrador', 'operador') NOT NULL DEFAULT 'operador'"]
             ];
 
             for (const [columnName, definition] of requiredColumns) {
@@ -82,6 +85,14 @@ async function initializeDatabase(maxAttempts = 15) {
                 );
             }
 
+            if (process.env.ADMIN_EMAIL) {
+                await pool.execute(
+                    "UPDATE usuarios SET rol = 'administrador' WHERE email = ?",
+                    [process.env.ADMIN_EMAIL.trim().toLowerCase()]
+                );
+            }
+
+            await initializeGuarderiaTables(pool);
             return;
         } catch (error) {
             if (attempt === maxAttempts) {

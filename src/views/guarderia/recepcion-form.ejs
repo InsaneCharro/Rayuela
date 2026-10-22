@@ -1,0 +1,245 @@
+<%- include('_top') %>
+
+<header class="mb-4">
+    <a class="text-decoration-none small" href="/guarderia/menores/<%= menor.id %>"><i class="bi bi-arrow-left me-1" aria-hidden="true"></i>Volver a la ficha</a>
+    <div class="page-eyebrow mt-3"><%= modoSimulacion ? 'Simulación' : 'Recepción' %> · ID #<%= menor.id %></div>
+    <h1 class="page-title"><%= modoSimulacion ? 'Simular admisión de' : 'Evaluar recepción de' %> <%= menor.nombre %> <%= menor.apellidos %></h1>
+    <p class="page-description"><%= modoSimulacion ? 'Elige una fecha y hora para explicar las reglas durante la revisión. La simulación no guarda un intento.' : 'Fecha y hora de la guardería:' %> <% if (!modoSimulacion) { %><strong><%= operacion.date %> · <%= operacion.time %></strong>. El sistema registra cada intento y aplica las reglas al guardar.<% } %></p>
+</header>
+
+<% if (error) { %><div class="alert alert-danger" role="alert"><%= error %></div><% } %>
+<% if (resultado) { %>
+    <div class="alert alert-<%= resultado.accepted ? 'success' : 'warning' %>" role="status">
+        <strong>Resultado simulado: <%= resultado.accepted ? 'se aceptaría la recepción' : 'se rechazaría la recepción' %>.</strong>
+        <% if (resultado.reasons.length) { %><ul class="mb-0 mt-2"><% for (const motivo of resultado.reasons) { %><li><%= motivo %></li><% } %></ul><% } %>
+    </div>
+<% } %>
+<form action="<%= modoSimulacion ? `/guarderia/menores/${menor.id}/simular` : `/guarderia/menores/${menor.id}/recepciones` %>" method="post" <%- modoSimulacion ? '' : 'enctype="multipart/form-data"' %> data-fecha-operativa="<%= operacion.date %>">
+    <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+
+    <% if (modoSimulacion) { %>
+        <section class="content-card p-4 mb-4" aria-labelledby="simulacion-heading">
+            <h2 class="h5 fw-bold mb-3" id="simulacion-heading">Fecha y hora simuladas</h2>
+            <div class="row g-3">
+                <div class="col-md-6"><label class="form-label" for="fecha_simulada">Fecha</label><input class="form-control" id="fecha_simulada" name="fecha_simulada" type="date" value="<%= operacion.date %>" required></div>
+                <div class="col-md-6"><label class="form-label" for="hora_simulada">Hora</label><input class="form-control" id="hora_simulada" name="hora_simulada" type="time" value="<%= operacion.time.slice(0, 5) %>" required></div>
+            </div>
+        </section>
+    <% } %>
+
+    <% if (!modoSimulacion && puedeEntradaTardiaPrueba) { %>
+        <section class="content-card p-4 mb-4" aria-labelledby="atraso-heading">
+            <h2 class="h5 form-step-title" id="atraso-heading"><span class="form-step-title__number"><i class="bi bi-clock-history" aria-hidden="true"></i></span>Ingreso fuera de horario · prueba</h2>
+            <div class="form-check form-switch mb-2">
+                <input class="form-check-input" type="checkbox" role="switch" id="permitir_tarde_prueba" name="permitir_tarde_prueba" <%= datos.permitir_tarde_prueba ? 'checked' : '' %>>
+                <label class="form-check-label" for="permitir_tarde_prueba">Permitir recepción después de las 09:00</label>
+            </div>
+            <div id="motivo-atraso-wrap">
+                <label class="form-label" for="motivo_atraso">Motivo del atraso *</label>
+                <textarea class="form-control" id="motivo_atraso" name="motivo_atraso" rows="2" maxlength="500"><%= datos.motivo_atraso %></textarea>
+            </div>
+            <p class="text-secondary small mb-0 mt-2">Sólo omite la regla de hora posterior a las 09:00. Las demás reglas siguen vigentes.</p>
+        </section>
+    <% } %>
+
+    <% if (pendientes.length) { %>
+        <section class="content-card p-4 mb-4" aria-labelledby="materiales-heading">
+            <h2 class="h5 form-step-title" id="materiales-heading"><span class="form-step-title__number"><i class="bi bi-basket2-fill" aria-hidden="true"></i></span>Materiales pendientes</h2>
+            <p class="text-secondary small mb-3">Marca lo que entregaron ahora. Un artículo necesario para hoy que siga pendiente impedirá la admisión. <% if (modoSimulacion) { %>En la simulación no se modifican los pendientes.<% } else { %>Los artículos marcados quedarán resueltos al registrar el intento, aunque se rechace por otro motivo.<% } %></p>
+            <div class="material-check-list">
+                <% for (const pendiente of pendientes) { %>
+                    <label class="material-check-row" for="pendiente_<%= pendiente.id %>">
+                        <input class="form-check-input" id="pendiente_<%= pendiente.id %>" name="pendientes_entregados" type="checkbox" value="<%= pendiente.id %>" <%= datos.pendientes_entregados.includes(String(pendiente.id)) ? 'checked' : '' %>>
+                        <span class="flex-grow-1"><strong><%= pendiente.descripcion %></strong><small class="d-block text-secondary"><%= pendiente.bloqueante ? 'Necesario para recibirlo hoy' : 'Aviso preventivo' %></small></span>
+                        <span class="badge text-bg-<%= pendiente.bloqueante ? 'warning' : 'info' %>"><%= pendiente.bloqueante ? 'Necesario' : 'Aviso' %></span>
+                    </label>
+                <% } %>
+            </div>
+        </section>
+    <% } %>
+
+    <section class="content-card p-4 mb-4" aria-labelledby="portador-heading">
+        <h2 class="h5 form-step-title" id="portador-heading"><span class="form-step-title__number">1</span>Persona que lo lleva</h2>
+        <p class="text-secondary small">Elige a quien lo trae. Mamá, papá y el tercer familiar aparecen si están en la ficha; cualquier otra persona también puede llevarlo.</p>
+        <% const portadoresRegistrados = [
+            { codigo: 'madre', etiqueta: 'Mamá', nombre: menor.madre_autorizada, icono: 'person-heart' },
+            { codigo: 'padre', etiqueta: 'Papá', nombre: menor.padre_autorizado, icono: 'person-heart' },
+            { codigo: 'tercero', etiqueta: 'Tercer familiar', nombre: menor.tercero_autorizado, icono: 'people' }
+        ].filter((item) => item.nombre); %>
+        <% const seleccionPortador = datos.portador_opcion || (portadoresRegistrados.length ? '' : 'otro'); %>
+        <fieldset>
+            <legend class="visually-hidden">Selecciona quién lleva al menor</legend>
+            <div class="row g-2 mb-3">
+                <% for (const portador of portadoresRegistrados) { %>
+                    <div class="col-sm-6 col-xl-3">
+                        <input class="btn-check carrier-input" type="radio" name="portador_opcion" id="portador_<%= portador.codigo %>" value="<%= portador.codigo %>" <%= seleccionPortador === portador.codigo ? 'checked' : '' %> required>
+                        <label class="carrier-option" for="portador_<%= portador.codigo %>"><i class="bi bi-<%= portador.icono %>" aria-hidden="true"></i><span><strong><%= portador.etiqueta %></strong><small><%= portador.nombre %></small></span></label>
+                    </div>
+                <% } %>
+                <div class="col-sm-6 col-xl-3">
+                    <input class="btn-check carrier-input" type="radio" name="portador_opcion" id="portador_otro" value="otro" <%= seleccionPortador === 'otro' ? 'checked' : '' %> required>
+                    <label class="carrier-option" for="portador_otro"><i class="bi bi-person-plus" aria-hidden="true"></i><span><strong>Otra persona</strong><small>Capturar nombre y relación</small></span></label>
+                </div>
+            </div>
+        </fieldset>
+        <div id="portador-manual" class="carrier-manual">
+            <p class="small text-secondary mb-3">Registra el nombre de quien lo trae en cada visita. Si utiliza gafete de invitado, selecciónalo también.</p>
+            <div class="row g-3">
+                <div class="col-xl-5">
+                    <label class="form-label" for="portador_nombre">Nombre completo *</label>
+                    <input class="form-control" id="portador_nombre" name="portador_nombre" value="<%= seleccionPortador === 'otro' ? datos.portador_nombre : '' %>" maxlength="160" <%= seleccionPortador === 'otro' ? 'required' : '' %>>
+                </div>
+                <div class="col-xl-4">
+                    <label class="form-label" for="portador_relacion">Relación con el menor *</label>
+                    <input class="form-control" id="portador_relacion" name="portador_relacion" value="<%= seleccionPortador === 'otro' ? datos.portador_relacion : '' %>" maxlength="100" placeholder="Ej. hermano, vecino" <%= seleccionPortador === 'otro' ? 'required' : '' %>>
+                </div>
+                <div class="col-xl-3">
+                    <label class="form-label" for="gafete_invitado">Gafete de invitado, si aplica</label>
+                    <select class="form-select" id="gafete_invitado" name="gafete_invitado">
+                        <option value="">Sin gafete de invitado</option>
+                        <% for (const codigo of ['INV-1', 'INV-2', 'INV-3']) { %>
+                            <option value="<%= codigo %>" <%= datos.gafete_invitado === codigo ? 'selected' : '' %>><%= codigo %></option>
+                        <% } %>
+                    </select>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <section class="content-card p-4 mb-4" aria-labelledby="revision-heading">
+        <h2 class="h5 form-step-title" id="revision-heading"><span class="form-step-title__number">2</span>Revisión física</h2>
+        <p class="text-secondary small">Realiza una inspección breve. Para menores de un año, el profesor menciona revisarlos en el cunero, en pañal y en presencia de quien lo lleva.</p>
+        <% if (ultimaLesion) { %>
+            <div class="alert alert-info small">
+                <strong>Lesión registrada anteriormente (<%= ultimaLesion.fecha_operativa %>):</strong>
+                <%= ultimaLesion.lesion_descripcion %>. Explicación: <%= ultimaLesion.lesion_origen %>.
+                Compara su estado actual y registra cualquier cambio.
+            </div>
+        <% } %>
+        <div class="form-check mb-3">
+            <input class="form-check-input" id="lesion" name="lesion" type="checkbox" <%= datos.lesion ? 'checked' : '' %>>
+            <label class="form-check-label" for="lesion">Se observó golpe, raspadura, moretón u otra lesión</label>
+        </div>
+        <div class="row g-3" id="lesion-detalle">
+            <div class="col-md-6">
+                <label class="form-label" for="lesion_descripcion">Descripción de la lesión *</label>
+                <textarea class="form-control" id="lesion_descripcion" name="lesion_descripcion" rows="3" maxlength="2000"><%= datos.lesion_descripcion %></textarea>
+            </div>
+            <div class="col-md-6">
+                <label class="form-label" for="lesion_origen">Explicación de quien lo lleva *</label>
+                <textarea class="form-control" id="lesion_origen" name="lesion_origen" rows="3" maxlength="2000"><%= datos.lesion_origen %></textarea>
+            </div>
+            <% if (!modoSimulacion) { %>
+                <div class="col-12">
+                    <label class="form-label" for="lesion_evidencia">Evidencia de la lesión <span class="text-secondary fw-normal">(si existe)</span></label>
+                    <input class="form-control" id="lesion_evidencia" name="lesion_evidencia" type="file" accept="image/jpeg,image/png,image/webp,application/pdf,.pdf">
+                    <div class="form-text">Foto JPG, PNG o WebP, o PDF. Máximo 5 MB. Quedará vinculada a este intento.</div>
+                </div>
+            <% } %>
+        </div>
+    </section>
+
+    <section class="content-card p-4 mb-4" aria-labelledby="salud-heading">
+        <h2 class="h5 form-step-title" id="salud-heading"><span class="form-step-title__number">3</span>Salud y receta médica</h2>
+        <div class="form-check mb-3">
+            <input class="form-check-input" id="enfermo" name="enfermo" type="checkbox" <%= datos.enfermo ? 'checked' : '' %>>
+            <label class="form-check-label" for="enfermo">El menor presenta enfermedad o síntomas</label>
+        </div>
+        <% const medicinaActiva = ['medicamento_nombre', 'medicamento_dosis_cantidad', 'medicamento_dosis_unidad', 'medicamento_horario', 'medicamento_cantidad_numero', 'medicamento_presentacion', 'medicamento_inicio', 'medicamento_fin', 'medicamento_entregado', 'dosificador_entregado'].some((campo) => datos[campo]); %>
+        <% const dietaActiva = ['restriccion_alimenticia', 'restriccion_inicio', 'restriccion_fin'].some((campo) => datos[campo]); %>
+        <% const saludAbierta = datos.enfermo || datos.receta_presentada || datos.medico_nombre || datos.medico_cedula || datos.fecha_revision || datos.receta_vigente_hasta || datos.autoriza_convivencia || datos.tratamiento || medicinaActiva || dietaActiva; %>
+        <details id="salud-detalle" class="reception-details" <%= saludAbierta ? 'open' : '' %>>
+            <summary>Agregar receta, medicamento o restricción alimenticia</summary>
+            <div class="pt-3">
+        <% if (recetaPrevia) { %>
+            <div class="alert alert-info small d-flex flex-wrap align-items-center justify-content-between gap-2">
+                <span><strong>Hay una receta vigente registrada hasta <%= recetaPrevia.receta_vigente_hasta %>.</strong> Puedes copiar sus datos; verifica la receta y la entrega de medicamento en esta visita.</span>
+                <button class="btn btn-sm btn-outline-primary" id="reutilizar-receta" type="button" data-receta="<%= JSON.stringify(recetaPrevia) %>">Copiar datos vigentes</button>
+                <span id="receta-copiada" class="visually-hidden" role="status"></span>
+            </div>
+        <% } %>
+        <p class="text-secondary small">Si hay enfermedad, medicamento o restricción alimenticia, captura la receta vigente. Cuando el menor está enfermo, la receta debe autorizar expresamente que conviva con el grupo general.</p>
+        <div class="form-check mb-3">
+            <input class="form-check-input" id="receta_presentada" name="receta_presentada" type="checkbox" <%= datos.receta_presentada ? 'checked' : '' %>>
+            <label class="form-check-label" for="receta_presentada">Se presentó la receta médica y se verificaron sus datos</label>
+        </div>
+        <% if (!modoSimulacion) { %>
+            <div class="mb-3">
+                <label class="form-label" for="receta_pdf">Receta médica en PDF</label>
+                <input class="form-control" id="receta_pdf" name="receta_pdf" type="file" accept="application/pdf,.pdf">
+                <div class="form-text">Evidencia opcional para esta recepción. Máximo 5 MB; quedará disponible en el historial del menor.</div>
+            </div>
+        <% } %>
+        <div class="row g-3">
+            <div class="col-md-6">
+                <label class="form-label" for="medico_nombre">Nombre del médico</label>
+                <input class="form-control" id="medico_nombre" name="medico_nombre" value="<%= datos.medico_nombre %>" maxlength="160">
+            </div>
+            <div class="col-md-6">
+                <label class="form-label" for="medico_cedula">Cédula profesional</label>
+                <input class="form-control" id="medico_cedula" name="medico_cedula" value="<%= datos.medico_cedula %>" maxlength="80">
+            </div>
+            <div class="col-md-6">
+                <label class="form-label" for="fecha_revision">Fecha de revisión</label>
+                <input class="form-control" id="fecha_revision" name="fecha_revision" type="date" value="<%= datos.fecha_revision %>">
+            </div>
+            <div class="col-md-6">
+                <label class="form-label" for="receta_vigente_hasta">Receta vigente hasta</label>
+                <input class="form-control" id="receta_vigente_hasta" name="receta_vigente_hasta" type="date" value="<%= datos.receta_vigente_hasta %>">
+            </div>
+            <div class="col-12">
+                <div class="form-check">
+                    <input class="form-check-input" id="autoriza_convivencia" name="autoriza_convivencia" type="checkbox" <%= datos.autoriza_convivencia ? 'checked' : '' %>>
+                    <label class="form-check-label" for="autoriza_convivencia">La receta indica que puede ingresar a la población general</label>
+                </div>
+            </div>
+            <div class="col-12">
+                <label class="form-label" for="tratamiento">Tratamiento indicado</label>
+                <textarea class="form-control" id="tratamiento" name="tratamiento" rows="2" maxlength="2000"><%= datos.tratamiento %></textarea>
+            </div>
+        </div>
+
+        <details id="medicamento-detalle" class="reception-subdetails mt-4" <%= medicinaActiva ? 'open' : '' %>>
+        <summary>Medicamento, si aplica</summary>
+        <div class="pt-3">
+        <div class="row g-3">
+            <div class="col-md-6"><label class="form-label" for="medicamento_nombre">Nombre</label><input class="form-control" id="medicamento_nombre" name="medicamento_nombre" value="<%= datos.medicamento_nombre %>" maxlength="160"></div>
+            <div class="col-md-3"><label class="form-label" for="medicamento_dosis_cantidad">Cantidad por dosis</label><input class="form-control" id="medicamento_dosis_cantidad" name="medicamento_dosis_cantidad" type="number" min="0.001" max="999999" step="0.001" value="<%= datos.medicamento_dosis_cantidad %>" placeholder="Ej. 5"></div>
+            <div class="col-md-3"><label class="form-label" for="medicamento_dosis_unidad">Unidad</label><select class="form-select" id="medicamento_dosis_unidad" name="medicamento_dosis_unidad"><option value="">Seleccionar</option><% for (const unidad of medicamentoUnidades) { %><option value="<%= unidad %>" <%= datos.medicamento_dosis_unidad === unidad ? 'selected' : '' %>><%= unidad === 'ML' ? 'ml' : unidad.toLocaleLowerCase('es-MX') %></option><% } %></select></div>
+            <div class="col-12"><span class="form-label d-block mb-1">Horario de administración</span><p class="text-secondary small mb-0">Selecciona hora y minuto exactos según la receta, hasta tres horarios.</p></div>
+            <% for (let index = 1; index <= 3; index += 1) { %>
+                <div class="col-md-4"><label class="form-label" for="medicamento_hora_<%= index %>_hh"><%= index === 1 ? 'Primer horario' : index === 2 ? 'Segundo horario (si aplica)' : 'Tercer horario (si aplica)' %></label><div class="d-flex align-items-center gap-1"><select class="form-select" id="medicamento_hora_<%= index %>_hh" name="medicamento_hora_<%= index %>_hh" aria-label="Hora del horario <%= index %>"><option value="">Hora</option><% for (const hora of medicamentoHoras) { %><option value="<%= hora %>" <%= datos.medicamento_hora_partes[index - 1].hour === hora ? 'selected' : '' %>><%= hora %></option><% } %></select><span aria-hidden="true">:</span><select class="form-select" id="medicamento_hora_<%= index %>_mm" name="medicamento_hora_<%= index %>_mm" aria-label="Minuto del horario <%= index %>"><option value="">Minuto</option><% for (const minuto of medicamentoMinutos) { %><option value="<%= minuto %>" <%= datos.medicamento_hora_partes[index - 1].minute === minuto ? 'selected' : '' %>><%= minuto %></option><% } %></select></div></div>
+            <% } %>
+            <div class="col-md-6"><label class="form-label" for="medicamento_cantidad_numero">Cantidad entregada</label><input class="form-control" id="medicamento_cantidad_numero" name="medicamento_cantidad_numero" type="number" min="0.001" max="999999" step="0.001" value="<%= datos.medicamento_cantidad_numero %>" placeholder="Ej. 1"></div>
+            <div class="col-md-6"><label class="form-label" for="medicamento_presentacion">Presentación entregada</label><select class="form-select" id="medicamento_presentacion" name="medicamento_presentacion"><option value="">Seleccionar presentación</option><% for (const presentacion of medicamentoPresentaciones) { %><option value="<%= presentacion %>" <%= datos.medicamento_presentacion === presentacion ? 'selected' : '' %>><%= presentacion.toLocaleLowerCase('es-MX') %></option><% } %></select></div>
+            <div class="col-md-6"><label class="form-label" for="medicamento_inicio">Inicio del tratamiento</label><input class="form-control" id="medicamento_inicio" name="medicamento_inicio" type="date" value="<%= datos.medicamento_inicio %>"></div>
+            <div class="col-md-6"><label class="form-label" for="medicamento_fin">Fin del tratamiento</label><input class="form-control" id="medicamento_fin" name="medicamento_fin" type="date" value="<%= datos.medicamento_fin %>"></div>
+            <div class="col-md-6"><div class="form-check"><input class="form-check-input" id="medicamento_entregado" name="medicamento_entregado" type="checkbox" <%= datos.medicamento_entregado ? 'checked' : '' %>><label class="form-check-label" for="medicamento_entregado">Se entregó el medicamento</label></div></div>
+            <div class="col-md-6"><div class="form-check"><input class="form-check-input" id="dosificador_entregado" name="dosificador_entregado" type="checkbox" <%= datos.dosificador_entregado ? 'checked' : '' %>><label class="form-check-label" for="dosificador_entregado">Se entregó dosificador</label></div></div>
+        </div>
+        </div>
+        </details>
+
+        <details id="dieta-detalle" class="reception-subdetails mt-3" <%= dietaActiva ? 'open' : '' %>>
+        <summary>Restricción alimenticia, si aplica</summary>
+        <div class="pt-3">
+        <div class="row g-3">
+            <div class="col-12"><label class="form-label" for="restriccion_alimenticia">Indicación de la receta</label><textarea class="form-control" id="restriccion_alimenticia" name="restriccion_alimenticia" rows="2" maxlength="1000"><%= datos.restriccion_alimenticia %></textarea></div>
+            <div class="col-md-6"><label class="form-label" for="restriccion_inicio">Desde</label><input class="form-control" id="restriccion_inicio" name="restriccion_inicio" type="date" value="<%= datos.restriccion_inicio %>"></div>
+            <div class="col-md-6"><label class="form-label" for="restriccion_fin">Hasta</label><input class="form-control" id="restriccion_fin" name="restriccion_fin" type="date" value="<%= datos.restriccion_fin %>"></div>
+        </div>
+        </div>
+        </details>
+            </div>
+        </details>
+    </section>
+
+    <div class="form-actions mb-4">
+        <button class="btn btn-primary px-4" type="submit"><%= modoSimulacion ? 'Evaluar sin guardar' : 'Registrar intento de recepción' %></button>
+        <% if (modoSimulacion) { %><a class="btn btn-outline-primary" href="/guarderia/menores/<%= menor.id %>/recepciones/nueva">Ir a recepción real</a><% } %>
+        <a class="btn btn-outline-secondary" href="/guarderia/menores/<%= menor.id %>">Cancelar</a>
+    </div>
+</form>
+
+<script src="/js/guarderia-recepcion.js" defer></script>
+<%- include('_bottom') %>

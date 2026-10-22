@@ -1,7 +1,56 @@
 import { Router } from 'express';
 import bcrypt from 'bcryptjs';
+import { randomBytes, timingSafeEqual } from 'node:crypto';
+import createGuarderiaRouter from './guarderia.js';
+import { upperText } from '../guarderia/text.js';
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const CSRF_TOKEN_PATTERN = /^[a-f0-9]{64}$/;
+
+function createCsrfToken() {
+    return randomBytes(32).toString('hex');
+}
+
+function setCsrfToken(req, res, token = createCsrfToken()) {
+    req.session.csrfToken = token;
+    res.locals.csrfToken = token;
+    return token;
+}
+
+function attachCsrfToken(req, res, next) {
+    const storedToken = req.session.csrfToken;
+
+    if (typeof storedToken === 'string' && CSRF_TOKEN_PATTERN.test(storedToken)) {
+        res.locals.csrfToken = storedToken;
+    } else {
+        setCsrfToken(req, res);
+    }
+
+    return next();
+}
+
+function requireCsrf(req, res, next) {
+    const storedToken = req.session.csrfToken;
+    const submittedToken = req.body?._csrf;
+
+    if (
+        typeof storedToken !== 'string'
+        || typeof submittedToken !== 'string'
+        || !CSRF_TOKEN_PATTERN.test(storedToken)
+        || !CSRF_TOKEN_PATTERN.test(submittedToken)
+    ) {
+        return res.status(403).send('Solicitud rechazada: token CSRF inválido o ausente. Recarga la página e inténtalo de nuevo.');
+    }
+
+    const storedBuffer = Buffer.from(storedToken, 'hex');
+    const submittedBuffer = Buffer.from(submittedToken, 'hex');
+
+    if (!timingSafeEqual(storedBuffer, submittedBuffer)) {
+        return res.status(403).send('Solicitud rechazada: token CSRF inválido o ausente. Recarga la página e inténtalo de nuevo.');
+    }
+
+    return next();
+}
 
 function requireAuth(req, res, next) {
     if (!req.session.usuario) {
@@ -14,8 +63,8 @@ function requireAuth(req, res, next) {
 
 function getFormData(body) {
     return {
-        nombre: typeof body.nombre === 'string' ? body.nombre.trim() : '',
-        apellido: typeof body.apellido === 'string' ? body.apellido.trim() : '',
+        nombre: upperText(body.nombre),
+        apellido: upperText(body.apellido),
         email: typeof body.email === 'string' ? body.email.trim().toLowerCase() : ''
     };
 }
@@ -47,6 +96,8 @@ function parseUserId(value) {
 export default function createRouter(pool) {
     const router = Router();
 
+    router.use(attachCsrfToken);
+
     router.get('/', (req, res) => {
         const loginExitoso = req.session.loginExitoso === true;
         delete req.session.loginExitoso;
@@ -72,7 +123,7 @@ export default function createRouter(pool) {
         });
     });
 
-    router.post('/login', async (req, res) => {
+    router.post('/login', requireCsrf, async (req, res) => {
         const email = typeof req.body.email === 'string' ? req.body.email.trim().toLowerCase() : '';
         const password = typeof req.body.password === 'string' ? req.body.password : '';
         let sessionRegenerada = false;
@@ -89,7 +140,7 @@ export default function createRouter(pool) {
 
         try {
             const [usuarios] = await pool.execute(
-                `SELECT id, nombre, apellido, email, password_hash
+                `SELECT id, nombre, apellido, email, password_hash, rol
                  FROM usuarios
                  WHERE email = ?
                  LIMIT 1`,
@@ -114,12 +165,14 @@ export default function createRouter(pool) {
                 req.session.regenerate((error) => error ? reject(error) : resolve());
             });
             sessionRegenerada = true;
+            setCsrfToken(req, res);
 
             req.session.usuario = {
                 id: usuario.id,
                 nombre: usuario.nombre,
                 apellido: usuario.apellido,
-                email: usuario.email
+                email: usuario.email,
+                rol: usuario.rol
             };
             req.session.loginExitoso = true;
 
@@ -144,7 +197,7 @@ export default function createRouter(pool) {
         }
     });
 
-    router.post('/logout', async (req, res) => {
+    router.post('/logout', requireCsrf, async (req, res) => {
         await new Promise((resolve, reject) => {
             req.session.destroy((error) => error ? reject(error) : resolve());
         });
@@ -162,7 +215,7 @@ export default function createRouter(pool) {
 
     router.get('/registrar', (req, res) => res.redirect('/crear'));
 
-    router.post('/crear', async (req, res) => {
+    router.post('/crear', requireCsrf, async (req, res) => {
         const datos = getFormData(req.body);
         const { nombre, apellido, email } = datos;
         const password = typeof req.body.password === 'string' ? req.body.password : '';
@@ -252,7 +305,7 @@ export default function createRouter(pool) {
         });
     });
 
-    router.post('/usuarios', requireAuth, async (req, res) => {
+    router.post('/usuarios', requireAuth, requireCsrf, async (req, res) => {
         const datos = getFormData(req.body);
         const password = typeof req.body.password === 'string' ? req.body.password : '';
         const validationError = validateUser(datos, password);
@@ -330,7 +383,7 @@ export default function createRouter(pool) {
         }
     });
 
-    router.post('/usuarios/:id/editar', requireAuth, async (req, res) => {
+    router.post('/usuarios/:id/editar', requireAuth, requireCsrf, async (req, res) => {
         const id = parseUserId(req.params.id);
         if (!id) {
             return res.status(404).send('Usuario no encontrado.');
@@ -397,7 +450,7 @@ export default function createRouter(pool) {
         }
     });
 
-    router.post('/usuarios/:id/eliminar', requireAuth, async (req, res) => {
+    router.post('/usuarios/:id/eliminar', requireAuth, requireCsrf, async (req, res) => {
         const id = parseUserId(req.params.id);
         if (!id) {
             return res.status(404).send('Usuario no encontrado.');
@@ -426,6 +479,18 @@ export default function createRouter(pool) {
             return res.redirect('/usuarios');
         }
     });
+
+    router.use('/guarderia', requireAuth, async (req, res, next) => {
+        try {
+            const [rows] = await pool.execute('SELECT rol FROM usuarios WHERE id = ? LIMIT 1', [req.session.usuario.id]);
+            if (!rows.length) return res.redirect('/login');
+            req.session.usuario.rol = rows[0].rol;
+            res.locals.usuarioActual = req.session.usuario;
+            return next();
+        } catch (error) {
+            return next(error);
+        }
+    }, createGuarderiaRouter(pool, requireCsrf));
 
     router.get('/api', (req, res) => {
         res.json('Hola desde la API');

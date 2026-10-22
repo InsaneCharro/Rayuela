@@ -4,3 +4,7 @@ npm-debug.log
 .gitignore
 .env
 README.md
+tmp/
+output/
+*.docx
+*.m4a

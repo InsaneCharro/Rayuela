@@ -1,6 +1,6 @@
-# UserBase — CRUD con Node.js y MySQL
+# Guardería — recepción con Node.js y MySQL
 
-Aplicación web para administrar usuarios mediante un CRUD completo. Incluye registro, inicio de sesión, contraseñas cifradas y un panel adaptable con barra lateral retráctil.
+Aplicación web para registrar menores y documentar su recepción. Conserva el módulo de usuarios existente con registro, inicio de sesión y contraseñas cifradas.
 
 ## Tecnologías
 
@@ -18,6 +18,23 @@ Aplicación web para administrar usuarios mediante un CRUD completo. Incluye reg
 - Validación de formularios y correos únicos.
 - Rutas administrativas protegidas por sesión.
 - Barra lateral retráctil y navegación adaptable a móviles.
+- Alta, consulta y edición de menores con apellidos separados, domicilio y datos individuales de las personas autorizadas para recogerlos.
+- Teléfonos de contacto de exactamente 10 dígitos y parentesco del tercer familiar mediante una lista.
+- Los textos capturados se guardan en mayúsculas; correos, contraseñas, fechas, códigos y teléfonos conservan su formato funcional.
+- Búsqueda local del código postal para completar municipio y estado y sugerir las colonias correspondientes.
+- En la recepción, selección rápida de mamá, papá o tercer familiar cuando estén registrados; para otra persona se captura nombre, relación y, si aplica, gafete de invitado.
+- Pendientes de materiales que pueden funcionar como aviso o impedir la recepción.
+- Revisión de lesiones y consulta de la última lesión registrada.
+- Validación de edad, horario, receta, medicamento y restricciones alimenticias.
+- Dosis con cantidad y unidad separadas. Foto del menor en la ficha y receta PDF como evidencia de cada recepción.
+- Medicamento con cantidad entregada y presentación seleccionables, y hasta tres horarios con hora y minuto exactos elegidos de listas.
+- Evidencia opcional de lesiones en imagen o PDF vinculada al intento de recepción. La lista de menores muestra miniaturas cuando hay foto.
+- Identificaciones oficiales en PDF opcionales para mamá, papá y tercer familiar, con carga y consulta reservadas al administrador.
+- Ingreso después de las 09:00 mediante un interruptor de prueba exclusivo del administrador, con motivo y etiqueta de atraso en el historial.
+- Historial de intentos aceptados y rechazados con motivos.
+- Simulador de reglas con fecha y hora elegidas para la revisión; muestra el resultado sin guardar una recepción.
+
+Las historias de usuario y sprints hasta la revisión del 16 de octubre están en [PLAN_GUARDERIA.md](PLAN_GUARDERIA.md). La salida y la gestión ordinaria de retrasos siguen documentadas para una etapa posterior.
 
 ## Ejecución con Docker
 
@@ -27,7 +44,7 @@ Aplicación web para administrar usuarios mediante un CRUD completo. Incluye reg
    cp .env.example .env
    ```
 
-2. Define contraseñas seguras en `.env`.
+2. Define contraseñas seguras y el correo de la cuenta administradora en `ADMIN_EMAIL` dentro de `.env`. Esa cuenta debe existir; al iniciar se le asigna el rol de administrador.
 
 3. Construye e inicia los servicios:
 
@@ -48,11 +65,37 @@ npm install
 npm start
 ```
 
-La tabla `usuarios` se crea automáticamente al iniciar la aplicación.
+Las tablas y columnas necesarias se crean automáticamente al iniciar la aplicación. El módulo de recepción está en `/guarderia` y requiere iniciar sesión. Las fotos y los PDF se guardan en MySQL. La foto de perfil admite hasta 3 MB; los PDF y evidencias de lesión, hasta 5 MB por archivo. La carga y eliminación de fotos, así como toda consulta o gestión de identificaciones, requiere el rol administrador. La excepción de horario de prueba también exige ese rol y desaparece en `NODE_ENV=production`. Si cambia el nombre de una persona autorizada, su identificación anterior se elimina para evitar asociarla a otra persona.
+
+Las fichas creadas antes de separar los apellidos conservan el texto original. Desde **Editar ficha** se pueden completar los campos paterno y materno sin que el sistema adivine cómo dividirlos.
+
+### Catálogo de códigos postales
+
+El autocompletado usa el [Catálogo Nacional de Códigos Postales de Correos de México](https://www.correosdemexico.gob.mx/SSLServicios/ConsultaCP/CodigoPostal_Exportar.aspx). Para instalarlo o actualizarlo en otra instancia, descarga la opción **Todos → TXT**, descomprime el archivo y ejecuta:
+
+```bash
+node scripts/import-codigos-postales.mjs ruta/CPdescarga.txt
+```
+
+El script reemplaza el catálogo en MySQL de forma transaccional. El archivo descargado no se incluye en el proyecto porque Correos de México limita su distribución. Si un código no aparece en el catálogo, el formulario permite completar el domicilio manualmente. Una colonia debe elegirse cuando el código postal tiene varias opciones.
+
+### Sugerencias de calles
+
+Después de completar estado y municipio, el campo **Calle** ofrece sugerencias al escribir al menos dos letras. Se consultan las vialidades del municipio mediante el [Catálogo Único de Claves Geoestadísticas del INEGI](https://www.inegi.org.mx/servicios/catalogoUnico.html). La primera consulta de un municipio grande puede tardar varios segundos; el resultado se conserva en la tabla `vialidades_cache` para las siguientes búsquedas, incluso después de reiniciar la aplicación. Si la vialidad no aparece o el servicio no responde, se puede capturar manualmente. Las sugerencias no verifican que la calle corresponda a la colonia o al código postal elegido.
+
+## Verificación
+
+```bash
+npm test
+npm run smoke:guarderia
+```
+
+`npm test` verifica las reglas de admisión con fechas y horarios fijos. La prueba `smoke:guarderia` requiere la aplicación, MySQL y el catálogo postal cargado; crea una cuenta y un menor temporales, prueba el flujo web y elimina esos datos al terminar.
 
 ## Seguridad
 
 - Las contraseñas se almacenan mediante hashes bcrypt.
+- Los formularios que modifican datos incluyen un token CSRF ligado a la sesión.
 - Las credenciales y secretos se cargan desde variables de entorno.
 - El archivo `.env` está excluido del repositorio.
 - Para producción se debe usar un almacén persistente de sesiones y HTTPS.

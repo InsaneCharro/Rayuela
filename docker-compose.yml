@@ -17,6 +17,7 @@ services:
       DB_PORT: 3306
       DB_NAME: ${MYSQL_DATABASE:-ug}
       SESSION_SECRET: ${SESSION_SECRET}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-}
     ports:
       - "3000:3000"
     depends_on:
