@@ -7,6 +7,8 @@ services:
       MYSQL_DATABASE: ${MYSQL_DATABASE:-ug}
     ports:
       - "3308:3306"
+    volumes:
+      - mysql_data:/var/lib/mysql
   app:
     build: .
     container_name: nodejs_app
@@ -22,3 +24,6 @@ services:
       - "3000:3000"
     depends_on:
       - mysql
+
+volumes:
+  mysql_data:

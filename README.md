@@ -1,6 +1,6 @@
 # Guardería — recepción con Node.js y MySQL
 
-Aplicación web para registrar menores y documentar su recepción. Conserva el módulo de usuarios existente con registro, inicio de sesión y contraseñas cifradas.
+Aplicación web para registrar menores y documentar su recepción. Las cuentas del personal las crea el administrador y las contraseñas se guardan con hash.
 
 ## Tecnologías
 
@@ -12,11 +12,11 @@ Aplicación web para registrar menores y documentar su recepción. Conserva el m
 
 ## Funcionalidades
 
-- Registro e inicio de sesión.
+- Inicio de sesión para cuentas creadas por el administrador; el registro público está cerrado.
 - Listado de usuarios.
 - Alta, edición y eliminación de usuarios.
 - Validación de formularios y correos únicos.
-- Rutas administrativas protegidas por sesión.
+- Rutas de usuarios, fotos e identificaciones reservadas al administrador; operadores pueden trabajar con fichas, recepciones, recetas y evidencias.
 - Barra lateral retráctil y navegación adaptable a móviles.
 - Alta, consulta y edición de menores con apellidos separados, domicilio y datos individuales de las personas autorizadas para recogerlos.
 - Teléfonos de contacto de exactamente 10 dígitos y parentesco del tercer familiar mediante una lista.
@@ -34,7 +34,7 @@ Aplicación web para registrar menores y documentar su recepción. Conserva el m
 - Historial de intentos aceptados y rechazados con motivos.
 - Simulador de reglas con fecha y hora elegidas para la revisión; muestra el resultado sin guardar una recepción.
 
-Las historias de usuario y sprints hasta la revisión del 16 de octubre están en [PLAN_GUARDERIA.md](PLAN_GUARDERIA.md). La salida y la gestión ordinaria de retrasos siguen documentadas para una etapa posterior.
+Las historias de usuario y el calendario actualizado están en [PLAN_GUARDERIA_2026-10-26.md](PLAN_GUARDERIA_2026-10-26.md). La salida y la gestión ordinaria de retrasos siguen documentadas para una etapa posterior.
 
 ## Ejecución con Docker
 
@@ -44,7 +44,7 @@ Las historias de usuario y sprints hasta la revisión del 16 de octubre están e
    cp .env.example .env
    ```
 
-2. Define contraseñas seguras y el correo de la cuenta administradora en `ADMIN_EMAIL` dentro de `.env`. Esa cuenta debe existir; al iniciar se le asigna el rol de administrador.
+2. Define contraseñas seguras y el correo de la cuenta administradora en `ADMIN_EMAIL` dentro de `.env`.
 
 3. Construye e inicia los servicios:
 
@@ -52,9 +52,11 @@ Las historias de usuario y sprints hasta la revisión del 16 de octubre están e
    docker compose up -d --build
    ```
 
-4. Abre `http://localhost:3000`.
+4. Si la base de datos es nueva y no tiene usuarios, crea la primera cuenta administradora con `docker compose exec -T app node scripts/bootstrap-admin.mjs`. El comando muestra una contraseña aleatoria una sola vez; guárdala y cámbiala al iniciar sesión. Si ya existen usuarios, el comando no modifica nada. Las cuentas adicionales se crean desde **Usuarios** con una sesión administradora.
 
-MySQL queda disponible en el puerto local `3308` y la aplicación en el puerto `3000`.
+5. Abre `http://localhost:3000`.
+
+MySQL queda disponible en el puerto local `3308` y la aplicación en el puerto `3000`. Los datos de MySQL se guardan en el volumen con nombre `mysql_data`; conserva también copias de seguridad fuera de Docker y comprueba su restauración.
 
 ## Ejecución sin Docker
 
@@ -65,7 +67,7 @@ npm install
 npm start
 ```
 
-Las tablas y columnas necesarias se crean automáticamente al iniciar la aplicación. El módulo de recepción está en `/guarderia` y requiere iniciar sesión. Las fotos y los PDF se guardan en MySQL. La foto de perfil admite hasta 3 MB; los PDF y evidencias de lesión, hasta 5 MB por archivo. La carga y eliminación de fotos, así como toda consulta o gestión de identificaciones, requiere el rol administrador. La excepción de horario de prueba también exige ese rol y desaparece en `NODE_ENV=production`. Si cambia el nombre de una persona autorizada, su identificación anterior se elimina para evitar asociarla a otra persona.
+Las tablas y columnas necesarias se crean automáticamente al iniciar la aplicación. El módulo de recepción está en `/guarderia` y requiere iniciar sesión. Las fotos y los PDF se guardan en MySQL. La foto de perfil admite hasta 3 MB; los PDF y evidencias de lesión, hasta 5 MB por archivo. La carga y eliminación de fotos, así como toda consulta o gestión de identificaciones, requiere el rol administrador. El operador puede registrar o editar menores, documentar recepciones y consultar recetas y evidencias. La excepción de horario de prueba también exige administrador y desaparece en `NODE_ENV=production`. Si cambia el nombre de una persona autorizada, su identificación anterior se elimina para evitar asociarla a otra persona.
 
 Las fichas creadas antes de separar los apellidos conservan el texto original. Desde **Editar ficha** se pueden completar los campos paterno y materno sin que el sistema adivine cómo dividirlos.
 
@@ -98,4 +100,5 @@ npm run smoke:guarderia
 - Los formularios que modifican datos incluyen un token CSRF ligado a la sesión.
 - Las credenciales y secretos se cargan desde variables de entorno.
 - El archivo `.env` está excluido del repositorio.
+- Las cuentas nuevas sólo se crean desde una sesión administradora. Las rutas de usuarios y `/base` también verifican ese rol en el servidor.
 - Para producción se debe usar un almacén persistente de sesiones y HTTPS.

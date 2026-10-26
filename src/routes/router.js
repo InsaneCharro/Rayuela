@@ -52,13 +52,9 @@ function requireCsrf(req, res, next) {
     return next();
 }
 
-function requireAuth(req, res, next) {
-    if (!req.session.usuario) {
-        return res.redirect('/login');
-    }
-
-    res.locals.usuarioActual = req.session.usuario;
-    return next();
+function requireAdmin(req, res, next) {
+    return req.session.usuario?.rol === 'administrador'
+        ? next() : res.status(403).send('Se requiere permiso de administrador.');
 }
 
 function getFormData(body) {
@@ -95,6 +91,25 @@ function parseUserId(value) {
 
 export default function createRouter(pool) {
     const router = Router();
+
+    async function requireAuth(req, res, next) {
+        if (!req.session.usuario) return res.redirect('/login');
+        try {
+            const [rows] = await pool.execute(
+                'SELECT id, nombre, apellido, email, rol FROM usuarios WHERE id = ? LIMIT 1',
+                [req.session.usuario.id]
+            );
+            if (!rows.length) {
+                delete req.session.usuario;
+                return res.redirect('/login');
+            }
+            req.session.usuario = rows[0];
+            res.locals.usuarioActual = rows[0];
+            return next();
+        } catch (error) {
+            return next(error);
+        }
+    }
 
     router.use(attachCsrfToken);
 
@@ -205,65 +220,11 @@ export default function createRouter(pool) {
         return res.redirect('/login');
     });
 
-    router.get('/crear', (req, res) => {
-        res.render('crear', {
-            title: 'Crear cuenta',
-            error: null,
-            datos: { nombre: '', apellido: '', email: '' }
-        });
-    });
+    router.get('/crear', (req, res) => res.redirect('/login'));
+    router.get('/registrar', (req, res) => res.redirect('/login'));
+    router.post('/crear', (req, res) => res.status(403).send('El registro de cuentas está reservado al administrador.'));
 
-    router.get('/registrar', (req, res) => res.redirect('/crear'));
-
-    router.post('/crear', requireCsrf, async (req, res) => {
-        const datos = getFormData(req.body);
-        const { nombre, apellido, email } = datos;
-        const password = typeof req.body.password === 'string' ? req.body.password : '';
-
-        if (!nombre || !apellido || !email || !password || req.body.terminos !== 'on') {
-            return res.status(400).render('crear', {
-                title: 'Crear cuenta',
-                error: 'Completa todos los campos y acepta los términos y condiciones.',
-                datos
-            });
-        }
-
-        const validationError = validateUser(datos, password);
-        if (validationError) {
-            return res.status(400).render('crear', {
-                title: 'Crear cuenta',
-                error: validationError,
-                datos
-            });
-        }
-
-        try {
-            const passwordHash = await bcrypt.hash(password, 12);
-            await pool.execute(
-                'INSERT INTO usuarios (nombre, apellido, email, password_hash) VALUES (?, ?, ?, ?)',
-                [nombre, apellido, email, passwordHash]
-            );
-
-            return res.redirect('/login?registro=exitoso');
-        } catch (error) {
-            if (error.code === 'ER_DUP_ENTRY') {
-                return res.status(409).render('crear', {
-                    title: 'Crear cuenta',
-                    error: 'Ya existe una cuenta registrada con ese correo electrónico.',
-                    datos
-                });
-            }
-
-            console.error('Error al guardar el usuario:', error);
-            return res.status(500).render('crear', {
-                title: 'Crear cuenta',
-                error: 'No fue posible crear la cuenta. Inténtalo de nuevo.',
-                datos
-            });
-        }
-    });
-
-    router.get('/usuarios', requireAuth, async (req, res) => {
+    router.get('/usuarios', requireAuth, requireAdmin, async (req, res) => {
         try {
             const [usuarios] = await pool.query(
                 'SELECT id, nombre, apellido, email, created_at FROM usuarios ORDER BY id DESC'
@@ -293,7 +254,7 @@ export default function createRouter(pool) {
         }
     });
 
-    router.get('/usuarios/nuevo', requireAuth, (req, res) => {
+    router.get('/usuarios/nuevo', requireAuth, requireAdmin, (req, res) => {
         res.render('usuario-form', {
             title: 'Nuevo usuario',
             heading: 'Dar de alta usuario',
@@ -305,7 +266,7 @@ export default function createRouter(pool) {
         });
     });
 
-    router.post('/usuarios', requireAuth, requireCsrf, async (req, res) => {
+    router.post('/usuarios', requireAuth, requireAdmin, requireCsrf, async (req, res) => {
         const datos = getFormData(req.body);
         const password = typeof req.body.password === 'string' ? req.body.password : '';
         const validationError = validateUser(datos, password);
@@ -351,7 +312,7 @@ export default function createRouter(pool) {
         }
     });
 
-    router.get('/usuarios/:id/editar', requireAuth, async (req, res) => {
+    router.get('/usuarios/:id/editar', requireAuth, requireAdmin, async (req, res) => {
         const id = parseUserId(req.params.id);
         if (!id) {
             return res.status(404).send('Usuario no encontrado.');
@@ -383,7 +344,7 @@ export default function createRouter(pool) {
         }
     });
 
-    router.post('/usuarios/:id/editar', requireAuth, requireCsrf, async (req, res) => {
+    router.post('/usuarios/:id/editar', requireAuth, requireAdmin, requireCsrf, async (req, res) => {
         const id = parseUserId(req.params.id);
         if (!id) {
             return res.status(404).send('Usuario no encontrado.');
@@ -450,13 +411,21 @@ export default function createRouter(pool) {
         }
     });
 
-    router.post('/usuarios/:id/eliminar', requireAuth, requireCsrf, async (req, res) => {
+    router.post('/usuarios/:id/eliminar', requireAuth, requireAdmin, requireCsrf, async (req, res) => {
         const id = parseUserId(req.params.id);
         if (!id) {
             return res.status(404).send('Usuario no encontrado.');
         }
 
         try {
+            const [[target]] = await pool.execute('SELECT rol FROM usuarios WHERE id = ? LIMIT 1', [id]);
+            if (target?.rol === 'administrador') {
+                const [[count]] = await pool.query("SELECT COUNT(*) AS total FROM usuarios WHERE rol = 'administrador'");
+                if (count.total <= 1) {
+                    req.session.flash = { type: 'warning', message: 'No se puede eliminar la última cuenta administradora.' };
+                    return res.redirect('/usuarios');
+                }
+            }
             const [result] = await pool.execute('DELETE FROM usuarios WHERE id = ?', [id]);
             if (result.affectedRows === 0) {
                 req.session.flash = { type: 'warning', message: 'El usuario ya no existe.' };
@@ -480,23 +449,13 @@ export default function createRouter(pool) {
         }
     });
 
-    router.use('/guarderia', requireAuth, async (req, res, next) => {
-        try {
-            const [rows] = await pool.execute('SELECT rol FROM usuarios WHERE id = ? LIMIT 1', [req.session.usuario.id]);
-            if (!rows.length) return res.redirect('/login');
-            req.session.usuario.rol = rows[0].rol;
-            res.locals.usuarioActual = req.session.usuario;
-            return next();
-        } catch (error) {
-            return next(error);
-        }
-    }, createGuarderiaRouter(pool, requireCsrf));
+    router.use('/guarderia', requireAuth, createGuarderiaRouter(pool, requireCsrf));
 
     router.get('/api', (req, res) => {
         res.json('Hola desde la API');
     });
 
-    router.get('/base', requireAuth, async (req, res) => {
+    router.get('/base', requireAuth, requireAdmin, async (req, res) => {
         const [usuarios] = await pool.query(
             'SELECT id, nombre, apellido, email, created_at FROM usuarios ORDER BY id DESC'
         );

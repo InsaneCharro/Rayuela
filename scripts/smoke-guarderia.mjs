@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import mysql from 'mysql2/promise';
 import sharp from 'sharp';
+import bcrypt from 'bcryptjs';
 import { localOperationTime } from '../src/guarderia/rules.js';
 
 const base = process.env.SMOKE_BASE_URL || 'http://127.0.0.1:3000';
@@ -47,15 +48,20 @@ const database = await mysql.createConnection({
 
 try {
     const registration = await request('/crear');
-    assert.equal(registration.response.status, 200);
+    assert.equal(registration.response.status, 302);
+    assert.equal(registration.response.headers.get('location'), '/login');
     const account = await request('/crear', {
         method: 'POST',
         fields: {
-            _csrf: csrf(registration.html), nombre: 'QA', apellido: 'Guardería',
+            nombre: 'QA', apellido: 'Guardería',
             email, password, terminos: 'on'
         }
     });
-    assert.equal(account.response.status, 302);
+    assert.equal(account.response.status, 403);
+    await database.execute(
+        'INSERT INTO usuarios (nombre, apellido, email, password_hash, rol) VALUES (?, ?, ?, ?, ?)',
+        ['QA', 'GUARDERÍA', email, await bcrypt.hash(password, 12), 'operador']
+    );
     const [accountRows] = await database.execute('SELECT nombre, apellido FROM usuarios WHERE email = ?', [email]);
     assert.equal(accountRows[0].nombre, 'QA');
     assert.equal(accountRows[0].apellido, 'GUARDERÍA');
@@ -66,6 +72,10 @@ try {
         fields: { _csrf: csrf(login.html), email, password }
     });
     assert.equal(signedIn.response.status, 302);
+
+    assert.equal((await request('/usuarios')).response.status, 403);
+    assert.equal((await request('/usuarios/nuevo')).response.status, 403);
+    assert.equal((await request('/base')).response.status, 403);
 
     const dashboard = await request('/guarderia');
     assert.equal(dashboard.response.status, 200);
@@ -144,6 +154,7 @@ try {
     });
     assert.equal(operatorLate.response.status, 403);
     await database.execute("UPDATE usuarios SET rol = 'administrador' WHERE email = ?", [email]);
+    assert.equal((await request('/usuarios')).response.status, 200);
     const adminChildPage = await request(`/guarderia/menores/${childId}`);
     assert.match(adminChildPage.html, /Subir foto/);
     assert.match(adminChildPage.html, /Identificaciones oficiales/);
@@ -379,6 +390,10 @@ try {
     const pdf = await request(`/guarderia/menores/${childId}/recepciones/${documentRows[0].id}/receta`);
     assert.equal(pdf.response.status, 200);
     assert.match(pdf.response.headers.get('content-type'), /application\/pdf/);
+    await database.execute("UPDATE usuarios SET rol = 'operador' WHERE email = ?", [email]);
+    const operatorPdf = await request(`/guarderia/menores/${childId}/recepciones/${documentRows[0].id}/receta`);
+    assert.equal(operatorPdf.response.status, 200);
+    await database.execute("UPDATE usuarios SET rol = 'administrador' WHERE email = ?", [email]);
     const [carrierRows] = await database.execute(`
         SELECT portador_nombre, portador_relacion, gafete_invitado
         FROM recepciones WHERE menor_id = ? ORDER BY id DESC LIMIT 1

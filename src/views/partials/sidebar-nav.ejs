@@ -23,15 +23,17 @@
                 <span>Registrar menor</span>
             </a>
         <% } %>
-        <span class="sidebar-label">ADMINISTRACIÓN</span>
-        <a class="sidebar-link <%= activePage === 'usuarios' ? 'active' : '' %>" href="/usuarios" title="Usuarios" <%- activePage === 'usuarios' ? 'aria-current="page"' : '' %>>
-            <i class="bi bi-people-fill" aria-hidden="true"></i>
-            <span>Usuarios</span>
-        </a>
-        <a class="sidebar-link <%= activePage === 'nuevo' ? 'active' : '' %>" href="/usuarios/nuevo" title="Nuevo usuario" <%- activePage === 'nuevo' ? 'aria-current="page"' : '' %>>
-            <i class="bi bi-person-plus-fill" aria-hidden="true"></i>
-            <span>Nuevo usuario</span>
-        </a>
+        <% if (usuarioActual?.rol === 'administrador') { %>
+            <span class="sidebar-label">ADMINISTRACIÓN</span>
+            <a class="sidebar-link <%= activePage === 'usuarios' ? 'active' : '' %>" href="/usuarios" title="Usuarios" <%- activePage === 'usuarios' ? 'aria-current="page"' : '' %>>
+                <i class="bi bi-people-fill" aria-hidden="true"></i>
+                <span>Usuarios</span>
+            </a>
+            <a class="sidebar-link <%= activePage === 'nuevo' ? 'active' : '' %>" href="/usuarios/nuevo" title="Nuevo usuario" <%- activePage === 'nuevo' ? 'aria-current="page"' : '' %>>
+                <i class="bi bi-person-plus-fill" aria-hidden="true"></i>
+                <span>Nuevo usuario</span>
+            </a>
+        <% } %>
     </nav>
 
     <% if (usuarioActual) { %>
@@ -64,7 +66,6 @@
                 <a class="btn btn-light text-primary fw-semibold sidebar-login-button" href="/login" title="Iniciar sesión">
                     <i class="bi bi-box-arrow-in-right" aria-hidden="true"></i><span>Iniciar sesión</span>
                 </a>
-                <a class="btn sidebar-register sidebar-secondary-action" href="/crear">Crear cuenta</a>
             </div>
         <% } %>
     </div>

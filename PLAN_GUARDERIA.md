@@ -1,5 +1,7 @@
 # Proyecto de guardería: historias de usuario y sprints
 
+> Versión histórica para la primera revisión. El plan vigente está en [PLAN_GUARDERIA_2026-10-26.md](PLAN_GUARDERIA_2026-10-26.md).
+
 Plan elaborado el 10 de octubre de 2026 para la primera revisión del viernes 16 de octubre de 2026. Fuente funcional: `REQUISITOS_RECEPCION_GUARDERIA.md` y aclaraciones posteriores del usuario.
 
 ## Objetivo de la primera revisión
