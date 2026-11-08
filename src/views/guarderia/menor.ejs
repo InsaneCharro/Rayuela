@@ -5,7 +5,7 @@
         <a class="text-decoration-none small" href="/guarderia"><i class="bi bi-arrow-left me-1" aria-hidden="true"></i>Volver a recepción</a>
         <div class="page-eyebrow mt-3">Ficha del menor · ID #<%= menor.id %></div>
         <h1 class="page-title"><%= menor.nombre %> <%= menor.apellidos %></h1>
-        <p class="page-description">Nacimiento: <%= menor.fecha_nacimiento %> · <%= edadDias %> días de vida</p>
+        <p class="page-description">Nacimiento: <%= menor.fecha_nacimiento %> · <%= edadTexto %></p>
     </div>
     <div class="child-profile-actions">
         <div class="child-photo-panel">
@@ -66,7 +66,9 @@
                 <div class="col-lg-2"><button class="btn btn-primary w-100" type="submit"><%= inscripcion ? 'Cambiar' : 'Inscribir' %></button></div>
             </form>
         <% } else { %>
-            <p class="text-secondary small mt-3 mb-0">No hay grupos compatibles con cupo disponible. Revisa las salas y los rangos de edad.</p>
+            <p class="text-secondary small mt-3 mb-0"><%= inscripcion
+                ? 'No hay otro grupo compatible con lugar disponible para un traslado.'
+                : 'No hay grupos compatibles con lugar disponible. Revisa las salas y los rangos de edad.' %></p>
         <% } %>
     <% } %>
     <% if (historialGrupos.length) { %>
@@ -87,37 +89,33 @@
 <section class="content-card p-4 mb-4" aria-labelledby="jornada-heading">
     <div class="d-flex flex-wrap justify-content-between align-items-start gap-2">
         <div><h2 class="h5 fw-bold mb-1" id="jornada-heading">Jornada de hoy</h2><p class="text-secondary small mb-0">Actividades e incidentes registrados por su grupo.</p></div>
-        <span class="badge text-bg-light border"><%= jornadaHoy.length %> registros</span>
+        <span class="badge text-bg-light border"><%= jornadaHoy.length %> <%= plural(jornadaHoy.length, 'registro', 'registros') %></span>
     </div>
     <% if (jornadaHoy.length) { %>
         <ol class="list-unstyled border-top mt-3 mb-0 pt-2">
             <% for (const entry of jornadaHoy) { %>
                 <li class="d-flex gap-3 py-2 border-bottom">
                     <time class="small text-secondary text-nowrap" datetime="<%= entry.fecha %>T<%= entry.hora %>"><%= entry.hora %></time>
-                    <div><span class="badge text-bg-<%= entry.tipo === 'incidente' ? 'warning' : 'info' %>"><%= entry.tipo === 'incidente' ? 'Incidente' : 'Actividad' %></span><span class="small text-secondary ms-2"><%= entry.grupo_nombre %></span><p class="mb-1 mt-1"><%= entry.descripcion %></p><p class="small mb-1"><strong>Acción tomada:</strong> <%= entry.accion_tomada %></p><small class="text-secondary"><%= entry.responsable_nombre || 'Personal' %><%= entry.responsable_apellido ? ` ${entry.responsable_apellido}` : '' %></small></div>
+                    <div><%- include('_jornada-entry', { entry, grupoNombre: entry.grupo_nombre, evidenceUrl: `/guarderia/menores/${menor.id}/jornada/${entry.id}/evidencia` }) %></div>
                 </li>
             <% } %>
         </ol>
-    <% } else { %><p class="text-secondary small mt-3 mb-0">Todavía no hay actividades ni incidentes registrados para la jornada de hoy.</p><% } %>
+    <% } else { %><p class="text-secondary small mt-3 mb-0">Todavía no hay actividades, incidentes ni síntomas registrados para la jornada de hoy.</p><% } %>
 </section>
 
 <% const materialesActivos = suministros.filter((item) => item.activo); %>
 <% if (materialesActivos.length) { %>
     <section class="content-card p-4 mb-4" aria-labelledby="materiales-control-heading">
         <h2 class="h5 fw-bold mb-1" id="materiales-control-heading">Existencia de materiales</h2>
-        <p class="text-secondary small">El responsable actualiza la estimación. Se avisa cuando quedan tres días o menos; la recepción se bloquea si se agotan.</p>
-        <div class="d-flex flex-wrap gap-2">
-            <% for (const supply of materialesActivos) { const label = supply.tipo === 'panales' ? 'Pañales' : 'Leche'; %>
-                <span class="badge text-bg-<%= Number(supply.dias_restantes) === 0 ? 'danger' : Number(supply.dias_restantes) <= 3 ? 'warning' : 'light border' %>"><%= label %>: <%= Number(supply.dias_restantes) === 0 ? 'AGOTADO' : `${supply.dias_restantes} días restantes` %></span>
-            <% } %>
-        </div>
+        <p class="text-secondary small">El responsable actualiza la estimación. Hay avisos progresivos con tres, dos y un día restantes; la recepción se bloquea si se agotan.</p>
+        <%- include('_supply-status', { suministros }) %>
     </section>
 <% } %>
 
 <section class="content-card p-4 mb-4" aria-labelledby="medicamentos-jornada-heading">
     <div class="d-flex flex-wrap justify-content-between align-items-start gap-2">
         <div><h2 class="h5 fw-bold mb-1" id="medicamentos-jornada-heading">Administración de medicamentos hoy</h2><p class="text-secondary small mb-0">Registro de dosis indicadas y observaciones del responsable.</p></div>
-        <span class="badge text-bg-light border"><%= administracionesHoy.length %> dosis registradas</span>
+        <span class="badge text-bg-light border"><%= administracionesHoy.length %> <%= plural(administracionesHoy.length, 'dosis registrada', 'dosis registradas') %></span>
     </div>
     <% if (administracionesHoy.length) { %>
         <ul class="list-unstyled border-top mt-3 mb-0 pt-2">
@@ -223,7 +221,7 @@
 </div>
 
 <section class="content-card p-4" aria-labelledby="historial-heading">
-    <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3"><h2 class="h5 fw-bold mb-0" id="historial-heading">Historial de recepción</h2><span class="text-secondary small"><%= historiaPaginacion.total %> intentos registrados</span></div>
+    <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3"><h2 class="h5 fw-bold mb-0" id="historial-heading">Historial de recepción</h2><span class="text-secondary small"><%= historiaPaginacion.total %> <%= plural(historiaPaginacion.total, 'intento registrado', 'intentos registrados') %></span></div>
     <% if (historial.length) { %>
         <div class="table-responsive">
             <table class="table table-modern align-middle mb-0">
@@ -232,7 +230,7 @@
                     <% for (const intento of historial) { %>
                         <tr>
                             <td class="text-nowrap"><%= intento.fecha_operativa %> · <%= intento.hora_operativa %></td>
-                            <td><span class="badge text-bg-<%= intento.estado === 'aceptado' ? 'success' : 'warning' %>"><%= intento.estado %></span><% if (intento.llegada_tardia) { %><span class="badge text-bg-danger ms-1">ATRASO · PRUEBA</span><% } %><% if (intento.motivos.length) { %><small class="d-block text-secondary mt-1"><%= intento.motivos[0] %><%= intento.motivos.length > 1 ? ` (+${intento.motivos.length - 1})` : '' %></small><% } %></td>
+                            <td><span class="badge text-bg-<%= intento.estado === 'aceptado' ? 'success' : 'warning' %>"><%= intento.estado === 'aceptado' ? 'Aceptada' : 'Rechazada' %></span><% if (intento.llegada_tardia) { %><span class="badge text-bg-danger ms-1">ATRASO · PRUEBA</span><% } %><% if (intento.motivos.length) { %><small class="d-block text-secondary mt-1"><%= intento.motivos[0] %><%= intento.motivos.length > 1 ? ` (+${intento.motivos.length - 1})` : '' %></small><% } %></td>
                             <td><%= intento.portador_nombre %><br><small class="text-secondary"><%= intento.portador_relacion %><%= intento.gafete_invitado ? ` · gafete ${intento.gafete_invitado}` : '' %></small></td>
                             <td>
                                 <% if (intento.motivos.length || intento.lesion || intento.enfermo || intento.medico_nombre || intento.llegada_tardia || intento.tiene_pdf || intento.tiene_lesion_archivo) { %>

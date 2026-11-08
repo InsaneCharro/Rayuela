@@ -28,7 +28,17 @@ body.app-body {
         var(--sidebar-bg);
     color: #fff;
     z-index: 1030;
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior: contain;
     transition: width .25s ease, padding .25s ease;
+}
+
+/* En pantallas poco altas se oculta la nota decorativa para que la cuenta y "Cerrar sesión" sigan visibles. */
+@media (max-height: 820px) {
+    .app-sidebar .sidebar-help {
+        display: none;
+    }
 }
 
 .sidebar-toggle {
@@ -658,4 +668,9 @@ a:hover { color: var(--primary-dark); }
     .content-card, .dashboard-card { border-radius: 18px; }
     .empty-state { align-items: flex-start; }
     .auth-card { border-radius: 20px; }
+}
+
+/* Listas en tarjetas para tabletas y laptops pequeñas: dos o más columnas cuando cabe, una en teléfono. */
+.card-list-grid {
+    grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
 }

@@ -1,0 +1,9 @@
+<% const activeSupplies = suministros.filter((item) => item.activo); %>
+<div class="d-flex flex-wrap gap-2">
+    <% for (const supply of activeSupplies) { const alert = avisoMaterial(supply); const label = supply.tipo === 'panales' ? 'Pañales' : 'Leche'; %>
+        <span class="badge text-bg-<%= alert ? alert.color : 'light border' %>"><%= alert ? alert.badge : `${label}: ${supply.dias_restantes} días restantes` %></span>
+    <% } %>
+</div>
+<% for (const supply of activeSupplies) { const alert = avisoMaterial(supply); if (alert) { %>
+    <div class="alert alert-<%= alert.color %> small py-2 mt-2 mb-0" role="status"><%= alert.message %></div>
+<% } } %>

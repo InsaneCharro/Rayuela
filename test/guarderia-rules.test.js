@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { evaluateReception, localOperationTime, receptionForm, resolveReceptionCarrier, resolvePendingItems, validateReceptionForm } from '../src/guarderia/rules.js';
+import { ageLabel, evaluateReception, localOperationTime, receptionForm, resolveReceptionCarrier, resolvePendingItems, validateReceptionForm } from '../src/guarderia/rules.js';
 import { isPdf, photoMime } from '../src/guarderia/uploads.js';
 
 const operationDate = '2026-10-10';
@@ -144,4 +144,14 @@ test('el portador registrado se toma de la ficha y no de los datos enviados', ()
     assert.match(resolveReceptionCarrier({ ...submitted, portador_opcion: 'padre' }, child).error, /ya no está registrada/);
     assert.match(resolveReceptionCarrier({ ...submitted, portador_opcion: 'invalido' }, child).error, /Selecciona/);
     assert.equal(resolveReceptionCarrier({ ...submitted, portador_opcion: 'otro' }, child).form.portador_nombre, 'NOMBRE ALTERADO');
+});
+
+test('la edad se muestra en años y meses, o en días antes del primer mes', () => {
+    assert.equal(ageLabel('2024-06-01', '2026-11-08'), '2 años 5 meses');
+    assert.equal(ageLabel('2025-11-08', '2026-11-08'), '1 año');
+    assert.equal(ageLabel('2026-08-09', '2026-11-08'), '2 meses');
+    assert.equal(ageLabel('2026-10-08', '2026-11-08'), '1 mes');
+    assert.equal(ageLabel('2026-10-20', '2026-11-08'), '19 días');
+    assert.equal(ageLabel('2026-11-07', '2026-11-08'), '1 día');
+    assert.equal(ageLabel('2026-12-01', '2026-11-08'), '');
 });

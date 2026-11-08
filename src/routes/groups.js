@@ -5,6 +5,19 @@ import {
     groupInput, roomInput, validateGroup, validateRoom
 } from '../guarderia/groups.js';
 import { upperText } from '../guarderia/text.js';
+import { validateJournalEntry } from '../guarderia/journal.js';
+import {
+    EvidenceError, normalizeEvidence, receiveFile, uploadJournalEvidence
+} from '../guarderia/uploads.js';
+
+export function sendJournalEvidence(res, file, entryId) {
+    const extension = file.mime === 'application/pdf' ? 'pdf' : 'webp';
+    res.set('X-Content-Type-Options', 'nosniff');
+    res.set('Cache-Control', 'private, no-store');
+    res.set('Content-Disposition',
+        `attachment; filename="JORNADA_MENOR_${file.menor_id}_${entryId}.${extension}"`);
+    return res.type(file.mime).send(file.contenido);
+}
 
 function positiveId(value) {
     return /^[1-9]\d*$/.test(String(value)) && Number.isSafeInteger(Number(value))
@@ -345,7 +358,8 @@ export default function createGroupsRouter(pool, requireCsrf, now = () => new Da
                 }
             }
             const [entries] = await pool.execute(`
-                SELECT j.id, j.menor_id, j.tipo, j.descripcion, j.accion_tomada,
+                SELECT j.id, j.menor_id, j.tipo, j.descripcion, j.accion_tomada, j.enfermeria_informada,
+                       EXISTS(SELECT 1 FROM jornada_evidencias e WHERE e.registro_id = j.id) AS tiene_evidencia,
                        DATE_FORMAT(j.ocurrido_at, '%Y-%m-%d') AS fecha,
                        TIME_FORMAT(j.ocurrido_at, '%H:%i') AS hora,
                        u.nombre AS responsable_nombre, u.apellido AS responsable_apellido
@@ -375,23 +389,33 @@ export default function createGroupsRouter(pool, requireCsrf, now = () => new Da
         }
     });
 
-    router.post('/mis-grupos/:id/jornada', responsibleOnly, requireCsrf, async (req, res) => {
+    router.post('/mis-grupos/:id/jornada', responsibleOnly,
+        receiveFile(uploadJournalEvidence, 'Evidencia'), requireCsrf, async (req, res) => {
         const groupId = positiveId(req.params.id);
         const childId = positiveId(req.body.menor_id);
-        const type = typeof req.body.tipo === 'string' ? req.body.tipo.trim() : '';
         const date = typeof req.body.fecha === 'string' ? req.body.fecha.trim() : '';
         const time = typeof req.body.hora === 'string' ? req.body.hora.trim() : '';
-        const description = upperText(req.body.descripcion, 2000);
-        const actionTaken = upperText(req.body.accion_tomada, 2000);
-        if (!groupId || !childId || !['actividad', 'incidente'].includes(type)
-            || !validDateTime(date, time) || !description || !actionTaken) {
-            flash(req, 'warning', 'Completa el tipo, la fecha, la hora, la descripción y la acción tomada.');
-            return res.redirect(groupId ? `/guarderia/mis-grupos/${groupId}` : '/guarderia/mis-grupos');
+        const backTo = groupId ? `/guarderia/mis-grupos/${groupId}` : '/guarderia/mis-grupos';
+        const evidenceFile = req.file?.buffer?.length ? req.file : null;
+        const { entry, error: entryError } = validateJournalEntry(req.body, { hasEvidence: Boolean(evidenceFile) });
+        if (!groupId || !childId || !validDateTime(date, time) || entryError) {
+            flash(req, 'warning', entryError || 'Completa la fecha y la hora del registro.');
+            return res.redirect(backTo);
         }
         const operationalTime = localOperationTime(now());
         if (date > operationalTime.date || (date === operationalTime.date && time > operationalTime.time.slice(0, 5))) {
             flash(req, 'warning', 'La hora del registro no puede estar en el futuro.');
-            return res.redirect(`/guarderia/mis-grupos/${groupId}`);
+            return res.redirect(backTo);
+        }
+        let evidence = null;
+        if (evidenceFile) {
+            try {
+                evidence = await normalizeEvidence(evidenceFile.buffer);
+            } catch (error) {
+                if (!(error instanceof EvidenceError)) throw error;
+                flash(req, 'warning', `La evidencia ${error.message}`);
+                return res.redirect(backTo);
+            }
         }
 
         const db = await pool.getConnection();
@@ -408,14 +432,25 @@ export default function createGroupsRouter(pool, requireCsrf, now = () => new Da
                 await db.rollback();
                 return res.status(404).send('El menor ya no pertenece a uno de tus grupos activos.');
             }
-            await db.execute(`
+            const [inserted] = await db.execute(`
                 INSERT INTO jornada_registros
-                    (grupo_id, menor_id, tipo, ocurrido_at, descripcion, accion_tomada, registrado_por)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
-            `, [groupId, childId, type, `${date} ${time}:00`, description, actionTaken, req.session.usuario.id]);
+                    (grupo_id, menor_id, tipo, ocurrido_at, descripcion, accion_tomada,
+                     enfermeria_informada, registrado_por)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            `, [groupId, childId, entry.type, `${date} ${time}:00`, entry.description, entry.actionTaken,
+                entry.nurseInformed, req.session.usuario.id]);
+            if (evidence) {
+                await db.execute(
+                    'INSERT INTO jornada_evidencias (registro_id, contenido, mime) VALUES (?, ?, ?)',
+                    [inserted.insertId, evidence.content, evidence.mime]
+                );
+            }
             await db.commit();
-            flash(req, 'success', type === 'incidente'
-                ? 'Incidente registrado en la jornada.' : 'Actividad registrada en la jornada.');
+            flash(req, 'success', {
+                actividad: 'Actividad registrada en la jornada.',
+                incidente: 'Incidente registrado en la jornada.',
+                sintoma: 'Síntoma registrado en la jornada.'
+            }[entry.type]);
         } catch (error) {
             await db.rollback();
             console.error('Error al registrar en la jornada:', error);
@@ -424,6 +459,27 @@ export default function createGroupsRouter(pool, requireCsrf, now = () => new Da
             db.release();
         }
         return res.redirect(`/guarderia/mis-grupos/${groupId}`);
+    });
+
+    router.get('/mis-grupos/:id/jornada/:registroId/evidencia', responsibleOnly, async (req, res) => {
+        const groupId = positiveId(req.params.id);
+        const entryId = positiveId(req.params.registroId);
+        if (!groupId || !entryId) return res.status(404).send('Evidencia no encontrada.');
+        try {
+            const [[file]] = await pool.execute(`
+                SELECT e.contenido, e.mime, j.menor_id
+                FROM jornada_evidencias e
+                JOIN jornada_registros j ON j.id = e.registro_id
+                JOIN grupos g ON g.id = j.grupo_id
+                WHERE e.registro_id = ? AND j.grupo_id = ? AND g.responsable_id = ? AND g.activo = TRUE
+                LIMIT 1
+            `, [entryId, groupId, req.session.usuario.id]);
+            if (!file) return res.status(404).send('Evidencia no encontrada entre tus grupos.');
+            return sendJournalEvidence(res, file, entryId);
+        } catch (error) {
+            console.error('Error al descargar evidencia de jornada:', error);
+            return res.status(500).send('No fue posible descargar la evidencia.');
+        }
     });
 
     router.post('/mis-grupos/:id/materiales', responsibleOnly, requireCsrf, async (req, res) => {

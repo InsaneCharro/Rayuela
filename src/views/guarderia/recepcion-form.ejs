@@ -62,11 +62,7 @@
         <section class="content-card p-4 mb-4" aria-labelledby="existencias-heading">
             <h2 class="h5 form-step-title" id="existencias-heading"><span class="form-step-title__number"><i class="bi bi-basket2-fill" aria-hidden="true"></i></span>Existencia de materiales</h2>
             <p class="text-secondary small">El responsable del grupo actualiza los días estimados. La recepción se bloquea si un material registrado está agotado.</p>
-            <div class="d-flex flex-wrap gap-2">
-                <% for (const supply of suministros.filter((item) => item.activo)) { const label = supply.tipo === 'panales' ? 'Pañales' : 'Leche'; %>
-                    <span class="badge text-bg-<%= Number(supply.dias_restantes) === 0 ? 'danger' : Number(supply.dias_restantes) <= 3 ? 'warning' : 'light border' %>"><%= label %>: <%= Number(supply.dias_restantes) === 0 ? 'AGOTADO' : `${supply.dias_restantes} días restantes` %></span>
-                <% } %>
-            </div>
+            <%- include('_supply-status', { suministros }) %>
         </section>
     <% } %>
 
@@ -120,7 +116,7 @@
 
     <section class="content-card p-4 mb-4" aria-labelledby="revision-heading">
         <h2 class="h5 form-step-title" id="revision-heading"><span class="form-step-title__number">2</span>Revisión física</h2>
-        <p class="text-secondary small">Realiza una inspección breve. Para menores de un año, el profesor menciona revisarlos en el cunero, en pañal y en presencia de quien lo lleva.</p>
+        <p class="text-secondary small">Realiza una inspección breve. A los menores de un año revísalos en el cunero, en pañal y en presencia de quien lo lleva.</p>
         <% if (ultimaLesion) { %>
             <div class="alert alert-info small">
                 <strong>Lesión registrada anteriormente (<%= ultimaLesion.fecha_operativa %>):</strong>

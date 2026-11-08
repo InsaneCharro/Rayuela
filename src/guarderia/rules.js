@@ -55,6 +55,26 @@ export function ageInDays(birthDate, operationDate) {
     return Math.floor((operation.getTime() - birth.getTime()) / DAY_MS);
 }
 
+// Edad legible para el personal: "2 años 5 meses", "3 meses" o "20 días" antes del primer mes.
+export function ageLabel(birthDate, operationDate) {
+    const birth = parseDate(birthDate);
+    const operation = parseDate(operationDate);
+    if (!birth || !operation || operation < birth) return '';
+    let months = (operation.getUTCFullYear() - birth.getUTCFullYear()) * 12
+        + operation.getUTCMonth() - birth.getUTCMonth();
+    if (operation.getUTCDate() < birth.getUTCDate()) months -= 1;
+    if (months < 1) {
+        const days = ageInDays(birthDate, operationDate);
+        return `${days} ${days === 1 ? 'día' : 'días'}`;
+    }
+    const years = Math.floor(months / 12);
+    const rest = months % 12;
+    const parts = [];
+    if (years) parts.push(`${years} ${years === 1 ? 'año' : 'años'}`);
+    if (rest) parts.push(`${rest} ${rest === 1 ? 'mes' : 'meses'}`);
+    return parts.join(' ');
+}
+
 export function isBeforeFourthBirthday(birthDate, operationDate) {
     const birth = parseDate(birthDate);
     const operation = parseDate(operationDate);

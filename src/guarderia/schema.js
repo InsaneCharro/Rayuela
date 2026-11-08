@@ -344,10 +344,11 @@ export async function initializeGuarderiaTables(pool) {
             id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
             grupo_id BIGINT UNSIGNED NOT NULL,
             menor_id BIGINT UNSIGNED NOT NULL,
-            tipo ENUM('actividad', 'incidente') NOT NULL,
+            tipo ENUM('actividad', 'incidente', 'sintoma') NOT NULL,
             ocurrido_at DATETIME NOT NULL,
             descripcion TEXT NOT NULL,
             accion_tomada TEXT NULL,
+            enfermeria_informada BOOLEAN NULL,
             registrado_por INT UNSIGNED NULL,
             created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
             PRIMARY KEY (id),
@@ -361,12 +362,34 @@ export async function initializeGuarderiaTables(pool) {
     `);
 
     const [journalColumns] = await pool.execute(`
-        SELECT COLUMN_NAME FROM information_schema.COLUMNS
+        SELECT COLUMN_NAME, COLUMN_TYPE FROM information_schema.COLUMNS
         WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'jornada_registros'
     `);
     if (!journalColumns.some((row) => row.COLUMN_NAME === 'accion_tomada')) {
         await pool.query('ALTER TABLE jornada_registros ADD COLUMN accion_tomada TEXT NULL AFTER descripcion');
     }
+    if (!journalColumns.some((row) => row.COLUMN_NAME === 'enfermeria_informada')) {
+        await pool.query('ALTER TABLE jornada_registros ADD COLUMN enfermeria_informada BOOLEAN NULL AFTER accion_tomada');
+    }
+    const journalType = journalColumns.find((row) => row.COLUMN_NAME === 'tipo')?.COLUMN_TYPE || '';
+    if (!journalType.includes("'sintoma'")) {
+        await pool.query(`
+            ALTER TABLE jornada_registros
+            MODIFY COLUMN tipo ENUM('actividad', 'incidente', 'sintoma') NOT NULL
+        `);
+    }
+
+    await pool.query(`
+        CREATE TABLE IF NOT EXISTS jornada_evidencias (
+            registro_id BIGINT UNSIGNED NOT NULL,
+            contenido MEDIUMBLOB NOT NULL,
+            mime VARCHAR(20) NOT NULL,
+            created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (registro_id),
+            CONSTRAINT jornada_evidencias_fk FOREIGN KEY (registro_id)
+                REFERENCES jornada_registros(id) ON DELETE CASCADE
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    `);
 
     await pool.query(`
         CREATE TABLE IF NOT EXISTS materiales_menor (

@@ -2,6 +2,7 @@ import { Router } from 'express';
 import sharp from 'sharp';
 import {
     ageInDays,
+    ageLabel,
     evaluateReception,
     MEDICATION_HOURS,
     MEDICATION_MINUTES,
@@ -19,11 +20,16 @@ import {
     readAuthorizedPeople, validateAuthorizedPeople
 } from '../guarderia/authorized-people.js';
 import { ADDRESS_COLUMNS, addressValues, emptyAddress, readAddress, validateAddress } from '../guarderia/address.js';
-import { upperText } from '../guarderia/text.js';
+import { plural, upperText } from '../guarderia/text.js';
 import { createStreetCatalog } from '../guarderia/streets.js';
-import { isPdf, photoMime, receiveFile, uploadOfficialId, uploadPhoto, uploadReceptionEvidence } from '../guarderia/uploads.js';
+import {
+    EvidenceError, isPdf, normalizeEvidence, photoMime, receiveFile,
+    uploadOfficialId, uploadPhoto, uploadReceptionEvidence
+} from '../guarderia/uploads.js';
 import { groupAdmissionIssue, loadActiveEnrollment, loadGroupOptions } from '../guarderia/groups.js';
-import createGroupsRouter from './groups.js';
+import createGroupsRouter, { sendJournalEvidence } from './groups.js';
+import { JOURNAL_TYPES } from '../guarderia/journal.js';
+import { supplyAlert } from '../guarderia/supplies.js';
 
 const EMPTY_CHILD = {
     nombre: '', apellido_paterno: '', apellido_materno: '', fecha_nacimiento: '',
@@ -205,6 +211,9 @@ export default function createGuarderiaRouter(pool, requireCsrf, { now = () => n
         res.locals.medicamentoVias = MEDICATION_ROUTES;
         res.locals.medicamentoHoras = MEDICATION_HOURS;
         res.locals.medicamentoMinutos = MEDICATION_MINUTES;
+        res.locals.tiposJornada = JOURNAL_TYPES;
+        res.locals.avisoMaterial = supplyAlert;
+        res.locals.plural = plural;
         res.locals.puedeEntradaTardiaPrueba = testLateEntryEnabled
             && req.session.usuario?.rol === 'administrador';
         next();
@@ -559,6 +568,24 @@ export default function createGuarderiaRouter(pool, requireCsrf, { now = () => n
         }
     });
 
+    router.get('/menores/:id/jornada/:entryId/evidencia', async (req, res) => {
+        const id = parseId(req.params.id);
+        const entryId = parseId(req.params.entryId);
+        if (!id || !entryId) return res.status(404).send('Evidencia no encontrada.');
+        try {
+            const [[file]] = await pool.execute(`
+                SELECT e.contenido, e.mime, j.menor_id FROM jornada_evidencias e
+                JOIN jornada_registros j ON j.id = e.registro_id
+                WHERE j.menor_id = ? AND j.id = ? LIMIT 1
+            `, [id, entryId]);
+            if (!file) return res.status(404).send('Evidencia no encontrada.');
+            return sendJournalEvidence(res, file, entryId);
+        } catch (error) {
+            console.error('Error al descargar evidencia de jornada:', error);
+            return res.status(500).send('No fue posible descargar la evidencia.');
+        }
+    });
+
     router.get('/menores/:id/recepciones/:receptionId/receta', async (req, res) => {
         const id = parseId(req.params.id);
         const receptionId = parseId(req.params.receptionId);
@@ -607,7 +634,8 @@ export default function createGuarderiaRouter(pool, requireCsrf, { now = () => n
                     WHERE i.menor_id = ? ORDER BY i.id DESC
                 `, [id]),
                 pool.execute(`
-                    SELECT j.tipo, j.descripcion, j.accion_tomada,
+                    SELECT j.id, j.tipo, j.descripcion, j.accion_tomada, j.enfermeria_informada,
+                           EXISTS(SELECT 1 FROM jornada_evidencias e WHERE e.registro_id = j.id) AS tiene_evidencia,
                            DATE_FORMAT(j.ocurrido_at, '%Y-%m-%d') AS fecha,
                            TIME_FORMAT(j.ocurrido_at, '%H:%i') AS hora,
                            g.nombre AS grupo_nombre,
@@ -641,7 +669,8 @@ export default function createGuarderiaRouter(pool, requireCsrf, { now = () => n
                 problemaGrupo: groupAdmissionIssue(inscripcion, menor.fecha_nacimiento, today),
                 identificaciones: new Set(identifications[0].map((row) => row.persona)),
                 historial: history.items, historiaPaginacion: history, flash,
-                edadDias: ageInDays(menor.fecha_nacimiento, today)
+                edadDias: ageInDays(menor.fecha_nacimiento, today),
+                edadTexto: ageLabel(menor.fecha_nacimiento, today)
             });
         } catch (error) {
             console.error('Error al consultar menor:', error);
@@ -795,21 +824,11 @@ export default function createGuarderiaRouter(pool, requireCsrf, { now = () => n
         }
         let injuryEvidence = null;
         if (injuryFile) {
-            if (isPdf(injuryFile.buffer)) {
-                injuryEvidence = { content: injuryFile.buffer, mime: 'application/pdf' };
-            } else if (photoMime(injuryFile.buffer)) {
-                try {
-                    injuryEvidence = {
-                        content: await sharp(injuryFile.buffer, { limitInputPixels: 25_000_000 })
-                            .rotate().resize(1400, 1400, { fit: 'inside', withoutEnlargement: true })
-                            .webp({ quality: 85 }).toBuffer(),
-                        mime: 'image/webp'
-                    };
-                } catch {
-                    return res.status(400).send('La evidencia de lesión no es una imagen válida.');
-                }
-            } else {
-                return res.status(400).send('La evidencia de lesión debe ser una imagen JPG, PNG, WebP o PDF válido.');
+            try {
+                injuryEvidence = await normalizeEvidence(injuryFile.buffer);
+            } catch (error) {
+                if (!(error instanceof EvidenceError)) throw error;
+                return res.status(400).send(`La evidencia de lesión ${error.message}`);
             }
         }
         if (submitted.permitir_tarde_prueba && (!testLateEntryEnabled || req.session.usuario.rol !== 'administrador')) {

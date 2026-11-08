@@ -1,4 +1,5 @@
 import multer from 'multer';
+import sharp from 'sharp';
 
 export const MAX_PHOTO_BYTES = 3 * 1024 * 1024;
 export const MAX_PDF_BYTES = 5 * 1024 * 1024;
@@ -17,6 +18,29 @@ export const uploadOfficialId = multer({
     storage: multer.memoryStorage(),
     limits: { fileSize: MAX_PDF_BYTES, files: 1, fields: 2 }
 }).single('identificacion_pdf');
+
+export const uploadJournalEvidence = multer({
+    storage: multer.memoryStorage(),
+    limits: { fileSize: MAX_PDF_BYTES, files: 1, fields: 20 }
+}).single('evidencia');
+
+export class EvidenceError extends Error {}
+
+// Acepta un PDF tal cual o convierte una imagen JPG, PNG o WebP a WebP de tamaño acotado.
+export async function normalizeEvidence(buffer) {
+    if (isPdf(buffer)) return { content: buffer, mime: 'application/pdf' };
+    if (!photoMime(buffer)) throw new EvidenceError('debe ser una imagen JPG, PNG, WebP o un PDF válido.');
+    try {
+        return {
+            content: await sharp(buffer, { limitInputPixels: 25_000_000 })
+                .rotate().resize(1400, 1400, { fit: 'inside', withoutEnlargement: true })
+                .webp({ quality: 85 }).toBuffer(),
+            mime: 'image/webp'
+        };
+    } catch {
+        throw new EvidenceError('no es una imagen válida.');
+    }
+}
 
 export function receiveFile(middleware, label) {
     return (req, res, next) => middleware(req, res, (error) => {

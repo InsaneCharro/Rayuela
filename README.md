@@ -30,7 +30,7 @@ Aplicación web para registrar menores, organizarlos en grupos y documentar su r
 - Medicamento con cantidad entregada y presentación seleccionables, y hasta tres horarios con hora y minuto exactos elegidos de listas.
 - Las recetas registran la vía oral o tópica. El responsable consulta los horarios del día y guarda si administró cada dosis, a qué hora y con qué observación.
 - Bitácora diaria por menor con actividad o incidente, fecha, hora, descripción y acción tomada. Sólo el responsable del grupo activo puede crear entradas en sus grupos.
-- Seguimiento de pañales y leche por días estimados restantes. El responsable actualiza la existencia; con tres días o menos aparece un aviso y, al llegar a cero, recepción bloquea el ingreso. Cada recepción aceptada descuenta un día.
+- Seguimiento de pañales y leche por días estimados restantes. El responsable actualiza la existencia y el sistema muestra avisos progresivos: primer aviso con tres días, segundo con dos y último con uno. Al llegar a cero, recepción bloquea el ingreso. Cada recepción aceptada descuenta un día.
 - Evidencia opcional de lesiones en imagen o PDF vinculada al intento de recepción. La lista de menores muestra miniaturas cuando hay foto.
 - Identificaciones oficiales en PDF opcionales para mamá, papá y tercer familiar, con carga y consulta reservadas al administrador.
 - Ingreso después de las 09:00 mediante un interruptor de prueba exclusivo del administrador, con motivo y etiqueta de atraso en el historial.
@@ -40,7 +40,8 @@ Aplicación web para registrar menores, organizarlos en grupos y documentar su r
 - Cuentas con rol **responsable**, foto opcional y asignación a grupos por el administrador. Cada responsable sólo consulta los menores de sus grupos.
 - Inscripción y traslado de menores desde su ficha, con validación de edad y cupo. Los traslados exigen motivo y conservan el historial de asignaciones.
 - Una recepción sin inscripción activa, con grupo cerrado o con rango de edad ya incompatible se registra como rechazada.
-- En la jornada, el responsable registra actividades e incidentes por menor con fecha, hora y descripción; la bitácora se limita a sus grupos activos.
+- En la jornada, el responsable registra actividades, incidentes y síntomas por menor con fecha, hora y descripción; la bitácora se limita a sus grupos activos.
+- Los incidentes y síntomas exigen la atención inicial y si se informó a enfermería, y admiten una evidencia opcional en imagen o PDF (hasta 5 MB). La descarga la tienen el responsable del grupo, el operador y el administrador.
 
 Las historias de usuario y el calendario actualizado están en [PLAN_GUARDERIA_2026-10-26.md](PLAN_GUARDERIA_2026-10-26.md). La salida y la gestión ordinaria de retrasos siguen documentadas para una etapa posterior.
 
@@ -109,7 +110,7 @@ npm test
 npm run smoke:guarderia
 ```
 
-`npm test` verifica las reglas de admisión y los rangos de grupos con fechas fijas. La prueba `smoke:guarderia` requiere la aplicación, MySQL y el catálogo postal cargado; crea cuentas, salas, grupos y menores temporales, prueba el flujo web y elimina esos datos al terminar.
+`npm test` verifica las reglas de admisión, los rangos de grupos, la validación de la jornada y los avisos de materiales con fechas fijas. La prueba `smoke:guarderia` requiere la aplicación, MySQL y el catálogo postal cargado; crea cuentas, salas, grupos y menores temporales, prueba el flujo web (incluida la jornada con evidencia, el bloqueo por material agotado y el registro de dosis) y elimina esos datos al terminar.
 
 ## Seguridad
 

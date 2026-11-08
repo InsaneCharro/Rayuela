@@ -1,0 +1,10 @@
+<% const tipo = tiposJornada[entry.tipo] || { label: entry.tipo, color: 'secondary' }; %>
+<span class="badge text-bg-<%= tipo.color %>"><%= tipo.label %></span>
+<% if (locals.grupoNombre) { %><span class="small text-secondary ms-2"><%= grupoNombre %></span><% } %>
+<% if (entry.enfermeria_informada !== null && entry.enfermeria_informada !== undefined) { %>
+    <span class="badge <%= entry.enfermeria_informada ? 'text-bg-success' : 'text-bg-light border' %> ms-1"><%= entry.enfermeria_informada ? 'Enfermería informada' : 'Sin aviso a enfermería' %></span>
+<% } %>
+<p class="mb-1 mt-1"><%= entry.descripcion %></p>
+<% if (entry.accion_tomada) { %><p class="small mb-1"><strong><%= entry.tipo === 'actividad' ? 'Observación:' : 'Atención inicial:' %></strong> <%= entry.accion_tomada %></p><% } %>
+<% if (entry.tiene_evidencia) { %><p class="small mb-1"><a href="<%= evidenceUrl %>"><i class="bi bi-paperclip me-1" aria-hidden="true"></i>Descargar evidencia</a></p><% } %>
+<small class="text-secondary"><%= entry.responsable_nombre || 'Personal' %><%= entry.responsable_apellido ? ` ${entry.responsable_apellido}` : '' %></small>

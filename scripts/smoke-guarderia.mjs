@@ -413,6 +413,82 @@ try {
         _csrf: csrf(secondLoginForm.html), email: secondStaffEmail, password
     } });
     assert.equal((await request(`/guarderia/mis-grupos/${secondGroupId}`)).response.status, 200);
+
+    // Sprint 4 (HU 15, HU 16 y HU 18): jornada, incidentes con evidencia y avisos de materiales.
+    const secondStaffCookie = cookie;
+    const journalUrl = `/guarderia/mis-grupos/${secondGroupId}/jornada`;
+    const journalPage = await request(`/guarderia/mis-grupos/${secondGroupId}`);
+    assert.match(journalPage.html, /value="sintoma"/);
+    assert.match(journalPage.html, /name="enfermeria_informada"/);
+    const journalToken = csrf(journalPage.html);
+    const journalNow = localOperationTime();
+    const journalTime = journalNow.time.slice(0, 5);
+    const journalCount = async () => Number((await database.execute(
+        'SELECT COUNT(*) AS total FROM jornada_registros WHERE menor_id = ?', [childId]))[0][0].total);
+    const activity = await request(journalUrl, { method: 'POST', files: {}, fields: {
+        _csrf: journalToken, menor_id: String(childId), tipo: 'actividad',
+        fecha: journalNow.date, hora: journalTime, descripcion: 'Pintura con dedos QA'
+    } });
+    assert.equal(activity.response.status, 302);
+    assert.equal(await journalCount(), 1, 'Una actividad no exige acción tomada');
+    await request(journalUrl, { method: 'POST', files: {}, fields: {
+        _csrf: journalToken, menor_id: String(childId), tipo: 'incidente',
+        fecha: journalNow.date, hora: journalTime, descripcion: 'Caída QA', accion_tomada: 'Revisión QA'
+    } });
+    assert.equal(await journalCount(), 1, 'Un incidente exige indicar si se informó a enfermería');
+    await request(journalUrl, { method: 'POST', fields: {
+        _csrf: journalToken, menor_id: String(childId), tipo: 'actividad',
+        fecha: journalNow.date, hora: journalTime, descripcion: 'Juego QA'
+    }, files: { evidencia: new Blob([validPhoto], { type: 'image/png' }) } });
+    assert.equal(await journalCount(), 1, 'Una actividad no admite evidencia');
+    const symptom = await request(journalUrl, { method: 'POST', fields: {
+        _csrf: journalToken, menor_id: String(childId), tipo: 'sintoma',
+        fecha: journalNow.date, hora: journalTime, descripcion: 'Fiebre QA',
+        accion_tomada: 'Compresas QA', enfermeria_informada: 'si'
+    }, files: { evidencia: new Blob([validPhoto], { type: 'image/png' }) } });
+    assert.equal(symptom.response.status, 302);
+    const [[symptomRow]] = await database.execute(`
+        SELECT j.id, j.tipo, j.enfermeria_informada, e.mime
+        FROM jornada_registros j LEFT JOIN jornada_evidencias e ON e.registro_id = j.id
+        WHERE j.menor_id = ? ORDER BY j.id DESC LIMIT 1
+    `, [childId]);
+    assert.equal(symptomRow.tipo, 'sintoma');
+    assert.equal(symptomRow.enfermeria_informada, 1);
+    assert.equal(symptomRow.mime, 'image/webp');
+    const journalAfter = await request(`/guarderia/mis-grupos/${secondGroupId}`);
+    assert.match(journalAfter.html, /Enfermería informada/);
+    assert.match(journalAfter.html, /Descargar evidencia/);
+    const journalEvidenceUrl = `${journalUrl}/${symptomRow.id}/evidencia`;
+    const journalEvidence = await request(journalEvidenceUrl);
+    assert.equal(journalEvidence.response.status, 200);
+    assert.match(journalEvidence.response.headers.get('content-type'), /image\/webp/);
+    cookie = firstStaffCookie;
+    assert.equal((await request(journalEvidenceUrl)).response.status, 404, 'Otro responsable no ve la evidencia');
+    cookie = secondStaffCookie;
+
+    const suppliesUrl = `/guarderia/mis-grupos/${secondGroupId}/materiales`;
+    await request(suppliesUrl, { method: 'POST', fields: {
+        _csrf: journalToken, menor_id: String(childId), tipo: 'panales', dias_restantes: '1', activo: 'on'
+    } });
+    assert.match((await request(`/guarderia/mis-grupos/${secondGroupId}`)).html, /Último aviso/);
+    await request(suppliesUrl, { method: 'POST', fields: {
+        _csrf: journalToken, menor_id: String(childId), tipo: 'panales', dias_restantes: '0', activo: 'on'
+    } });
+    cookie = adminCookie;
+    const exhaustedProfile = await request(`/guarderia/menores/${childId}`);
+    assert.match(exhaustedProfile.html, /Pañales: AGOTADO/);
+    assert.match(exhaustedProfile.html, /FIEBRE QA/);
+    assert.equal((await request(`/guarderia/menores/${childId}/jornada/${symptomRow.id}/evidencia`)).response.status, 200);
+    const exhaustedForm = await request(`/guarderia/menores/${childId}/simular`);
+    const exhaustedSimulation = await request(`/guarderia/menores/${childId}/simular`, { method: 'POST', fields: {
+        _csrf: csrf(exhaustedForm.html), fecha_simulada: today, hora_simulada: '08:30', portador_opcion: 'madre'
+    } });
+    assert.match(exhaustedSimulation.html, /se rechazaría la recepción/);
+    assert.match(exhaustedSimulation.html, /PAÑALES/);
+    cookie = secondStaffCookie;
+    await request(suppliesUrl, { method: 'POST', fields: {
+        _csrf: journalToken, menor_id: String(childId), tipo: 'panales', dias_restantes: '5', activo: 'on'
+    } });
     cookie = adminCookie;
 
     const simulationForm = await request(`/guarderia/menores/${childId}/simular`);
@@ -513,6 +589,10 @@ try {
         const lateHistory = await request(`/guarderia/menores/${childId}`);
         assert.match(lateHistory.html, /ATRASO · PRUEBA/);
     }
+    const [[diapers]] = await database.execute(
+        "SELECT dias_restantes FROM materiales_menor WHERE menor_id = ? AND tipo = 'panales'", [childId]);
+    assert.equal(Number(diapers.dias_restantes), deliveredAttempt[0].estado === 'aceptado' ? 4 : 5,
+        'Cada recepción aceptada descuenta un día de material');
 
     const end = new Date(`${today}T00:00:00Z`);
     end.setUTCDate(end.getUTCDate() + 2);
@@ -584,8 +664,37 @@ try {
     assert.equal(secondPage.response.status, 200);
     assert.match(secondPage.html, /Página 2 de 2/);
 
-    console.log('Smoke OK: recepción, fotos, grupos, cupo, traslado, permisos del responsable, receta e historial.');
+    // HU 17: el responsable registra una dosis indicada y no puede asentarla dos veces.
+    const [doseReception] = await database.execute(`
+        INSERT INTO recepciones
+            (menor_id, fecha_operativa, hora_operativa, estado, portador_nombre, portador_relacion, motivos_json,
+             medicamento_nombre, medicamento_via, medicamento_dosis_cantidad, medicamento_dosis_unidad,
+             medicamento_horario, medicamento_inicio, medicamento_fin, medicamento_entregado, dosificador_entregado)
+        VALUES (?, ?, '08:10:00', 'aceptado', 'PERSONA QA', 'PRUEBA', '[]',
+                'PARACETAMOL QA', 'ORAL', 2, 'ML', '00:00', ?, ?, TRUE, TRUE)
+    `, [childId, today, today, today]);
+    cookie = secondStaffCookie;
+    const dosePage = await request(`/guarderia/mis-grupos/${secondGroupId}`);
+    assert.match(dosePage.html, /PARACETAMOL QA/);
+    const doseUrl = `/guarderia/mis-grupos/${secondGroupId}/medicamentos/${doseReception.insertId}`;
+    const doseFields = {
+        _csrf: csrf(dosePage.html), horario_programado: '00:00', administrado: 'si',
+        hora_administracion: localOperationTime().time.slice(0, 5), observacion: 'Sin reacción QA'
+    };
+    assert.equal((await request(doseUrl, { method: 'POST', fields: doseFields })).response.status, 302);
+    await request(doseUrl, { method: 'POST', fields: doseFields });
+    const [doseRows] = await database.execute(
+        'SELECT administrado, observacion FROM administraciones_medicamento WHERE recepcion_id = ?',
+        [doseReception.insertId]);
+    assert.equal(doseRows.length, 1, 'Una dosis ya asentada no se registra dos veces');
+    assert.equal(doseRows[0].administrado, 1);
+    assert.equal(doseRows[0].observacion, 'SIN REACCIÓN QA');
+    cookie = adminCookie;
+
+    console.log('Smoke OK: recepción, fotos, grupos, cupo, traslado, permisos del responsable, jornada, materiales, dosis, receta e historial.');
 } finally {
+    if (childId) await database.execute('DELETE FROM administraciones_medicamento WHERE menor_id = ?', [childId]);
+    if (childId) await database.execute('DELETE FROM jornada_registros WHERE menor_id = ?', [childId]);
     if (childId) await database.execute('DELETE FROM inscripciones_grupo WHERE menor_id = ?', [childId]);
     if (secondChildId) await database.execute('DELETE FROM inscripciones_grupo WHERE menor_id = ?', [secondChildId]);
     if (childId) await database.execute('DELETE FROM menores WHERE id = ?', [childId]);
