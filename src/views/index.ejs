@@ -18,6 +18,23 @@
                 <p class="page-description"><%= usuario?.rol === 'responsable' ? 'Consulta los grupos y menores a tu cargo.' : usuario ? 'Todo listo para acompañar una nueva jornada en recepción.' : 'Un espacio claro y amable para registrar la llegada de cada menor.' %></p>
             </header>
 
+            <% if (resumenHoy) { %>
+                <section class="mb-4" aria-labelledby="hoy-heading">
+                    <div class="section-heading">
+                        <div><span class="section-kicker">Resumen del día</span><h2 class="h4 text-capitalize-first" id="hoy-heading"><%= fechaLarga %></h2></div>
+                    </div>
+                    <div class="row g-3 mb-3">
+                        <div class="col-md-4"><a class="content-card nursery-summary h-100 text-decoration-none text-reset" href="/guarderia"><span class="stat-icon"><i class="bi bi-check-circle-fill" aria-hidden="true"></i></span><div><strong><%= resumenHoy.recibidos %></strong><small><%= resumenHoy.recibidos === 1 ? 'recibido hoy' : 'recibidos hoy' %></small></div></a></div>
+                        <div class="col-md-4"><a class="content-card nursery-summary h-100 text-decoration-none text-reset" href="/guarderia"><span class="stat-icon yellow"><i class="bi bi-hourglass-split" aria-hidden="true"></i></span><div><strong><%= resumenHoy.faltan %></strong><small>por recibir de <%= resumenHoy.inscritos %> <%= resumenHoy.inscritos === 1 ? 'inscrito' : 'inscritos' %></small></div></a></div>
+                        <div class="col-md-4"><a class="content-card nursery-summary h-100 text-decoration-none text-reset" href="/guarderia"><span class="stat-icon coral"><i class="bi bi-exclamation-circle-fill" aria-hidden="true"></i></span><div><strong><%= resumenHoy.rechazados %></strong><small><%= resumenHoy.rechazados === 1 ? 'rechazado hoy' : 'rechazados hoy' %></small></div></a></div>
+                    </div>
+                    <div class="d-flex flex-wrap gap-2">
+                        <a class="btn btn-primary px-4" href="/guarderia"><i class="bi bi-clipboard-heart me-2" aria-hidden="true"></i>Ir a recepción</a>
+                        <a class="btn btn-outline-primary px-4" href="/guarderia/menores/nuevo">Registrar menor</a>
+                        <% if (usuario.rol === 'administrador') { %><a class="btn btn-outline-primary px-4" href="/guarderia/grupos">Salas y grupos</a><% } %>
+                    </div>
+                </section>
+            <% } else { %>
             <section class="dashboard-hero mb-4" aria-labelledby="hero-heading">
                 <div class="dashboard-hero__copy">
                     <span class="soft-pill mb-3"><i class="bi bi-sun-fill" aria-hidden="true"></i> <%= usuario ? 'Una nueva jornada comienza' : 'Bienvenidos a nuestro espacio' %></span>
@@ -36,8 +53,9 @@
                 </div>
                 <img class="dashboard-hero__art" src="/img/guarderia-escena.svg" alt="" aria-hidden="true">
             </section>
+            <% } %>
 
-            <% if (usuario?.rol !== 'responsable') { %><section class="mb-3" aria-label="Actividades principales">
+            <% if (!resumenHoy && usuario?.rol !== 'responsable') { %><section class="mb-3" aria-label="Actividades principales">
                 <div class="section-heading">
                     <div><span class="section-kicker">Paso a paso</span><h2 class="h4">Una recepción con todo en orden</h2></div>
                 </div>

@@ -679,3 +679,20 @@ a:hover { color: var(--primary-dark); }
 details[id^="dosis-"] {
     scroll-margin-top: 5rem;
 }
+
+/* Fecha larga del encabezado de recepción: "Domingo 8 de noviembre de 2026". */
+.text-capitalize-first::first-letter {
+    text-transform: uppercase;
+}
+
+[data-child-row][hidden] {
+    display: none !important;
+}
+
+/* Foto de identificación más grande en la pantalla de la maestra. */
+.child-avatar-lg {
+    width: 56px;
+    height: 56px;
+    border-radius: 16px;
+    font-size: 1.4rem;
+}

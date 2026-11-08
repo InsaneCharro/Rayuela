@@ -2,47 +2,51 @@
 
 <header class="d-flex flex-wrap align-items-end justify-content-between gap-3 mb-4">
     <div>
-        <div class="page-eyebrow">Recepción · <%= fechaActual %></div>
-        <h1 class="page-title">Bienvenidos a la guardería</h1>
-        <p class="page-description">Encuentra a cada menor, verifica su grupo y registra su llegada.</p>
+        <div class="page-eyebrow">Recepción de hoy</div>
+        <h1 class="page-title text-capitalize-first"><%= fechaLarga %></h1>
+        <p class="page-description">Busca al menor, revisa su estado del día y registra su llegada.</p>
     </div>
-    <a class="btn btn-primary px-4" href="/guarderia/menores/nuevo"><i class="bi bi-person-plus me-2" aria-hidden="true"></i>Registrar menor</a>
+    <a class="btn btn-outline-primary px-4" href="/guarderia/menores/nuevo"><i class="bi bi-person-plus me-2" aria-hidden="true"></i>Registrar menor</a>
 </header>
 
 <% if (flash) { %><div class="alert alert-<%= flash.type %>" role="status"><%= flash.message %></div><% } %>
 
-<section class="row g-3 mb-4" aria-label="Resumen de recepción">
-    <div class="col-md-4"><div class="content-card nursery-summary h-100"><span class="stat-icon coral"><i class="bi bi-person-hearts" aria-hidden="true"></i></span><div><strong><%= menores.length %></strong><small><%= plural(menores.length, 'ficha en la lista', 'fichas en la lista') %></small></div></div></div>
-    <div class="col-md-4"><div class="content-card nursery-summary h-100"><span class="stat-icon"><i class="bi bi-clipboard2-check-fill" aria-hidden="true"></i></span><div><strong><%= recientes.length %></strong><small><%= plural(recientes.length, 'recepción reciente', 'recepciones recientes') %></small></div></div></div>
-    <div class="col-md-4"><div class="content-card nursery-summary h-100"><span class="stat-icon yellow"><i class="bi bi-check-circle-fill" aria-hidden="true"></i></span><div><% const aceptadasRecientes = recientes.filter((item) => item.estado === 'aceptado').length; %><strong><%= aceptadasRecientes %></strong><small><%= plural(aceptadasRecientes, 'aceptada entre las recientes', 'aceptadas entre las recientes') %></small></div></div></div>
+<section class="row g-3 mb-4" aria-label="Resumen de hoy">
+    <div class="col-md-4"><div class="content-card nursery-summary h-100"><span class="stat-icon"><i class="bi bi-check-circle-fill" aria-hidden="true"></i></span><div><strong><%= resumenHoy.recibidos %></strong><small><%= plural(resumenHoy.recibidos, 'recibido hoy', 'recibidos hoy') %></small></div></div></div>
+    <div class="col-md-4"><div class="content-card nursery-summary h-100"><span class="stat-icon yellow"><i class="bi bi-hourglass-split" aria-hidden="true"></i></span><div><strong><%= resumenHoy.faltan %></strong><small>por recibir de <%= resumenHoy.inscritos %> <%= plural(resumenHoy.inscritos, 'inscrito', 'inscritos') %></small></div></div></div>
+    <div class="col-md-4"><div class="content-card nursery-summary h-100"><span class="stat-icon coral"><i class="bi bi-exclamation-circle-fill" aria-hidden="true"></i></span><div><strong><%= resumenHoy.rechazados %></strong><small><%= plural(resumenHoy.rechazados, 'rechazado hoy', 'rechazados hoy') %> sin recepción aceptada</small></div></div></div>
 </section>
 
 <section class="content-card p-4 mb-4" aria-labelledby="menores-heading">
     <div class="section-heading">
-        <div><span class="section-kicker">Para comenzar</span><h2 class="h4" id="menores-heading">Menores registrados</h2></div>
-        <span class="soft-pill"><i class="bi bi-stars" aria-hidden="true"></i> Selecciona una ficha para recibir</span>
+        <div><span class="section-kicker">Lista del día</span><h2 class="h4" id="menores-heading">Menores</h2></div>
     </div>
     <% if (menores.length) { %>
+        <div class="row g-2 mb-3" role="search">
+            <div class="col-md-8"><label class="visually-hidden" for="buscar-menor">Buscar menor</label><div class="input-group"><span class="input-group-text"><i class="bi bi-search" aria-hidden="true"></i></span><input class="form-control" id="buscar-menor" type="search" placeholder="Buscar por nombre, apellido o número de ficha" autocomplete="off"></div></div>
+            <div class="col-md-4"><label class="visually-hidden" for="filtro-estado">Filtrar por estado</label><select class="form-select" id="filtro-estado"><option value="">Todos los estados</option><% for (const [clave, estado] of Object.entries(estadosHoy)) { %><option value="<%= clave %>"><%= estado.label %></option><% } %></select></div>
+        </div>
+        <p class="small text-secondary mb-2" id="resultado-busqueda" aria-live="polite"></p>
         <div class="table-responsive d-none d-xl-block">
             <table class="table table-modern align-middle mb-0">
-                <thead><tr><th>Menor</th><th>Fecha de nacimiento</th><th>Grupo</th><th class="text-end">Acciones</th></tr></thead>
+                <thead><tr><th>Menor</th><th>Hoy</th><th>Grupo</th><th class="text-end">Acciones</th></tr></thead>
                 <tbody>
-                    <% for (const menor of menores) { %>
-                        <tr>
+                    <% for (const menor of menores) { const estado = estadosHoy[menor.estadoHoy]; %>
+                        <tr data-child-row data-estado="<%= menor.estadoHoy %>" data-search="<%= menor.nombre %> <%= menor.apellidos %> <%= menor.id %>">
                             <td><div class="d-flex align-items-center gap-3"><span class="child-avatar"><% if (menor.tiene_foto) { %><img src="/guarderia/menores/<%= menor.id %>/foto" alt="" loading="lazy"><% } else { %><i class="bi bi-person-heart" aria-hidden="true"></i><% } %></span><div><strong class="d-block"><%= menor.nombre %> <%= menor.apellidos %></strong><small class="text-secondary">Ficha #<%= menor.id %></small></div></div></td>
-                            <td><%= menor.fecha_nacimiento %></td>
-                            <td><% if (menor.grupo_nombre) { %><span class="badge text-bg-<%= menor.problemaGrupo ? 'warning' : 'light border' %>"><%= menor.grupo_nombre %><%= menor.problemaGrupo ? ' · revisar' : '' %></span><% } else { %><span class="badge text-bg-warning">Sin grupo</span><% } %></td>
-                            <td class="text-end text-nowrap"><a class="btn btn-sm btn-outline-primary me-1" href="/guarderia/menores/<%= menor.id %>"><%= menor.grupo_nombre ? 'Ver ficha' : (usuarioActual.rol === 'administrador' ? 'Inscribir' : 'Ver ficha') %></a><% if (!menor.problemaGrupo) { %><a class="btn btn-sm btn-primary" href="/guarderia/menores/<%= menor.id %>/recepciones/nueva">Evaluar recepción <i class="bi bi-arrow-right ms-1" aria-hidden="true"></i></a><% } %></td>
+                            <td><span class="badge text-bg-<%= estado.color %>"><%= estado.label %><%= menor.hora_recibido ? ` · ${menor.hora_recibido}` : '' %></span></td>
+                            <td><% if (menor.grupo_nombre) { %><span class="badge text-bg-<%= menor.problemaGrupo ? 'warning' : 'light border' %>"><%= menor.grupo_nombre %><%= menor.problemaGrupo ? ' · revisar' : '' %></span><% } else { %><span class="text-secondary small">—</span><% } %></td>
+                            <td class="text-end text-nowrap"><a class="btn btn-sm btn-outline-primary me-1" href="/guarderia/menores/<%= menor.id %>"><%= menor.grupo_nombre ? 'Ver ficha' : (usuarioActual.rol === 'administrador' ? 'Inscribir' : 'Ver ficha') %></a><% if (!menor.problemaGrupo && menor.estadoHoy !== 'recibido') { %><a class="btn btn-sm btn-primary" href="/guarderia/menores/<%= menor.id %>/recepciones/nueva"><%= menor.estadoHoy === 'rechazado' ? 'Reintentar' : 'Recibir' %> <i class="bi bi-arrow-right ms-1" aria-hidden="true"></i></a><% } %></td>
                         </tr>
                     <% } %>
                 </tbody>
             </table>
         </div>
         <div class="d-xl-none d-grid gap-3 card-list-grid">
-            <% for (const menor of menores) { %>
-                <article class="child-mobile-card">
-                    <div class="d-flex align-items-center gap-3 mb-3"><span class="child-avatar"><% if (menor.tiene_foto) { %><img src="/guarderia/menores/<%= menor.id %>/foto" alt="" loading="lazy"><% } else { %><i class="bi bi-person-heart" aria-hidden="true"></i><% } %></span><div><strong class="d-block"><%= menor.nombre %> <%= menor.apellidos %></strong><small class="text-secondary">Ficha #<%= menor.id %> · Nacimiento: <%= menor.fecha_nacimiento %></small><small class="d-block text-secondary"><%= menor.grupo_nombre || 'Sin grupo asignado' %><%= menor.grupo_nombre && menor.problemaGrupo ? ' · revisar' : '' %></small></div></div>
-                    <div class="d-flex gap-2"><a class="btn btn-sm btn-outline-primary flex-fill" href="/guarderia/menores/<%= menor.id %>"><%= menor.grupo_nombre ? 'Ver ficha' : (usuarioActual.rol === 'administrador' ? 'Inscribir' : 'Ver ficha') %></a><% if (!menor.problemaGrupo) { %><a class="btn btn-sm btn-primary flex-fill" href="/guarderia/menores/<%= menor.id %>/recepciones/nueva">Evaluar <i class="bi bi-arrow-right ms-1" aria-hidden="true"></i></a><% } %></div>
+            <% for (const menor of menores) { const estado = estadosHoy[menor.estadoHoy]; %>
+                <article class="child-mobile-card" data-child-row data-estado="<%= menor.estadoHoy %>" data-search="<%= menor.nombre %> <%= menor.apellidos %> <%= menor.id %>">
+                    <div class="d-flex align-items-center gap-3 mb-3"><span class="child-avatar"><% if (menor.tiene_foto) { %><img src="/guarderia/menores/<%= menor.id %>/foto" alt="" loading="lazy"><% } else { %><i class="bi bi-person-heart" aria-hidden="true"></i><% } %></span><div class="min-w-0"><strong class="d-block"><%= menor.nombre %> <%= menor.apellidos %></strong><span class="badge text-bg-<%= estado.color %> my-1"><%= estado.label %><%= menor.hora_recibido ? ` · ${menor.hora_recibido}` : '' %></span><small class="d-block text-secondary">Ficha #<%= menor.id %> · <%= menor.grupo_nombre || 'Sin grupo asignado' %><%= menor.grupo_nombre && menor.problemaGrupo ? ' · revisar' : '' %></small></div></div>
+                    <div class="d-flex gap-2"><a class="btn btn-sm btn-outline-primary flex-fill" href="/guarderia/menores/<%= menor.id %>"><%= menor.grupo_nombre ? 'Ver ficha' : (usuarioActual.rol === 'administrador' ? 'Inscribir' : 'Ver ficha') %></a><% if (!menor.problemaGrupo && menor.estadoHoy !== 'recibido') { %><a class="btn btn-sm btn-primary flex-fill" href="/guarderia/menores/<%= menor.id %>/recepciones/nueva"><%= menor.estadoHoy === 'rechazado' ? 'Reintentar' : 'Recibir' %> <i class="bi bi-arrow-right ms-1" aria-hidden="true"></i></a><% } %></div>
                 </article>
             <% } %>
         </div>
@@ -82,4 +86,5 @@
     <% } %>
 </section>
 
+<script src="/js/guarderia-lista.js" defer></script>
 <%- include('_bottom') %>

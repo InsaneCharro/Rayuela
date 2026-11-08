@@ -550,6 +550,30 @@ export default function createGroupsRouter(pool, requireCsrf, now = () => new Da
         return res.redirect(backTo);
     });
 
+    // Foto de identificación del menor para su responsable: sólo de menores inscritos actualmente en sus grupos.
+    router.get('/mis-grupos/:id/menores/:menorId/foto', responsibleOnly, async (req, res) => {
+        const groupId = positiveId(req.params.id);
+        const childId = positiveId(req.params.menorId);
+        if (!groupId || !childId) return res.status(404).send('Foto no encontrada.');
+        try {
+            const [[photo]] = await pool.execute(`
+                SELECT m.foto_contenido, m.foto_mime
+                FROM menores m
+                JOIN inscripciones_grupo i ON i.menor_id = m.id AND i.fin_at IS NULL
+                JOIN grupos g ON g.id = i.grupo_id
+                WHERE m.id = ? AND g.id = ? AND g.responsable_id = ? AND g.activo = TRUE
+                LIMIT 1
+            `, [childId, groupId, req.session.usuario.id]);
+            if (!photo?.foto_contenido) return res.status(404).send('Foto no encontrada.');
+            res.set('X-Content-Type-Options', 'nosniff');
+            res.set('Cache-Control', 'private, no-store');
+            return res.type(photo.foto_mime).send(photo.foto_contenido);
+        } catch (error) {
+            console.error('Error al cargar foto del menor para su responsable:', error);
+            return res.status(500).send('No fue posible cargar la foto.');
+        }
+    });
+
     router.get('/mis-grupos/:id/jornada/:registroId/evidencia', responsibleOnly, async (req, res) => {
         const groupId = positiveId(req.params.id);
         const entryId = positiveId(req.params.registroId);

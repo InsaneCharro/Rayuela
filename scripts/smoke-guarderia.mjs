@@ -86,7 +86,7 @@ try {
 
     const dashboard = await request('/guarderia');
     assert.equal(dashboard.response.status, 200);
-    assert.match(dashboard.html, /Bienvenidos a la guardería/);
+    assert.match(dashboard.html, /Recepción de hoy/);
 
     const registrationForm = await request('/guarderia/menores/nuevo');
     assert.match(registrationForm.html, /name="madre_nombre"/);
@@ -514,8 +514,13 @@ try {
         files: { lesion_evidencia: new Blob([validPhoto], { type: 'image/png' }) }
     });
     assert.equal(reception.response.status, 302);
+    assert.equal(reception.response.headers.get('location'), '/guarderia', 'Tras recibir se vuelve a la lista del día');
+    const listAfterRejection = await request('/guarderia');
+    assert.match(listAfterRejection.html, /MENOR QA TEMPORAL REVISADO[^<]*: recepción rechazada/);
+    assert.match(listAfterRejection.html, /id="buscar-menor"/);
+    assert.match(listAfterRejection.html, new RegExp(`data-estado="rechazado" data-search="[^"]* ${childId}"`));
+    assert.match(listAfterRejection.html, /rechazado hoy/);
     const history = await request(`/guarderia/menores/${childId}`);
-    assert.match(history.html, /Recepción rechazada/);
     assert.match(history.html, /PAÑALES QA/);
     assert.match(history.html, /VECINA QA/);
     assert.match(history.html, /Descargar evidencia de lesión/);
@@ -556,6 +561,13 @@ try {
         "SELECT dias_restantes FROM materiales_menor WHERE menor_id = ? AND tipo = 'panales'", [childId]);
     assert.equal(Number(diapers.dias_restantes), deliveredAttempt[0].estado === 'aceptado' ? 4 : 5,
         'Cada recepción aceptada descuenta un día de material');
+    if (deliveredAttempt[0].estado === 'aceptado') {
+        const listAfterAcceptance = await request('/guarderia');
+        assert.match(listAfterAcceptance.html, new RegExp(`data-estado="recibido" data-search="[^"]* ${childId}"`));
+        const home = await request('/');
+        assert.match(home.html, /Resumen del día/);
+        assert.match(home.html, /recibidos? hoy/);
+    }
 
     const end = new Date(`${today}T00:00:00Z`);
     end.setUTCDate(end.getUTCDate() + 2);
@@ -636,9 +648,17 @@ try {
         VALUES (?, ?, '08:10:00', 'aceptado', 'PERSONA QA', 'PRUEBA', '[]',
                 'PARACETAMOL QA', 'ORAL', 2, 'ML', '00:00', ?, ?, TRUE, TRUE)
     `, [childId, today, today, today]);
+    // Foto de identificación visible para la responsable del grupo, no para otra.
+    await database.execute("UPDATE menores SET foto_contenido = ?, foto_mime = 'image/png' WHERE id = ?", [validPhoto, childId]);
     cookie = secondStaffCookie;
+    const childPhotoUrl = `/guarderia/mis-grupos/${secondGroupId}/menores/${childId}/foto`;
     // Sprint 4 con el menor ya presente: actividad, validaciones, síntoma con evidencia y fecha fija de hoy.
     const journalPage = await request(`/guarderia/mis-grupos/${secondGroupId}`);
+    assert.match(journalPage.html, new RegExp(`src="${childPhotoUrl}"`));
+    assert.equal((await request(childPhotoUrl)).response.status, 200);
+    cookie = firstStaffCookie;
+    assert.equal((await request(childPhotoUrl)).response.status, 404, 'Otra responsable no ve la foto');
+    cookie = secondStaffCookie;
     assert.match(journalPage.html, /Presentes hoy/);
     assert.match(journalPage.html, /value="sintoma"/);
     assert.match(journalPage.html, /name="enfermeria_informada"/);

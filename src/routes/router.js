@@ -3,6 +3,8 @@ import bcrypt from 'bcryptjs';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import createGuarderiaRouter from './guarderia.js';
 import { upperText } from '../guarderia/text.js';
+import { localOperationTime } from '../guarderia/rules.js';
+import { formatLongDate, loadTodaySummary } from '../guarderia/today.js';
 import sharp from 'sharp';
 import { photoMime, receiveFile, uploadPhoto } from '../guarderia/uploads.js';
 
@@ -120,14 +122,29 @@ export default function createRouter(pool) {
 
     router.use(attachCsrfToken);
 
-    router.get('/', (req, res) => {
+    router.get('/', async (req, res) => {
         const loginExitoso = req.session.loginExitoso === true;
         delete req.session.loginExitoso;
+        const usuario = req.session.usuario || null;
+        // El personal de recepción y administración ve el resumen del día en lugar de la portada.
+        let resumenHoy = null;
+        let fechaLarga = '';
+        if (usuario && usuario.rol !== 'responsable') {
+            try {
+                const fecha = localOperationTime().date;
+                resumenHoy = await loadTodaySummary(pool, fecha);
+                fechaLarga = formatLongDate(fecha);
+            } catch (error) {
+                console.error('Error al cargar el resumen del día:', error);
+            }
+        }
 
         res.render('index', {
             title: 'Inicio',
-            usuario: req.session.usuario || null,
-            loginExitoso
+            usuario,
+            loginExitoso,
+            resumenHoy,
+            fechaLarga
         });
     });
 

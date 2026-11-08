@@ -30,6 +30,9 @@ import { groupAdmissionIssue, loadActiveEnrollment, loadGroupOptions } from '../
 import createGroupsRouter, { sendJournalEvidence } from './groups.js';
 import { JOURNAL_TYPES } from '../guarderia/journal.js';
 import { supplyAlert } from '../guarderia/supplies.js';
+import {
+    TODAY_STATUS, formatLongDate, loadTodaySummary, sortByTodayStatus, todayStatus
+} from '../guarderia/today.js';
 
 const EMPTY_CHILD = {
     nombre: '', apellido_paterno: '', apellido_materno: '', fecha_nacimiento: '',
@@ -234,18 +237,24 @@ export default function createGuarderiaRouter(pool, requireCsrf, { now = () => n
 
     router.get('/', async (req, res) => {
         try {
-            const [menores] = await pool.query(`
+            const fechaActual = localOperationTime(now()).date;
+            const [menores] = await pool.execute(`
                 SELECT m.id, m.nombre, m.apellidos, (m.foto_mime IS NOT NULL) AS tiene_foto,
                        DATE_FORMAT(m.fecha_nacimiento, '%Y-%m-%d') AS fecha_nacimiento,
                        g.nombre AS grupo_nombre, g.banda_edad, g.activo AS grupo_activo,
-                       s.activa AS sala_activa, u.rol AS responsable_rol
+                       s.activa AS sala_activa, u.rol AS responsable_rol,
+                       (SELECT TIME_FORMAT(MIN(r.hora_operativa), '%H:%i') FROM recepciones r
+                        WHERE r.menor_id = m.id AND r.fecha_operativa = ? AND r.estado = 'aceptado') AS hora_recibido,
+                       (SELECT COUNT(*) FROM recepciones r
+                        WHERE r.menor_id = m.id AND r.fecha_operativa = ? AND r.estado = 'rechazado') AS rechazos_hoy
                 FROM menores m
                 LEFT JOIN inscripciones_grupo i ON i.menor_id = m.id AND i.fin_at IS NULL
                 LEFT JOIN grupos g ON g.id = i.grupo_id
                 LEFT JOIN salas s ON s.id = g.sala_id
                 LEFT JOIN usuarios u ON u.id = g.responsable_id
-                ORDER BY m.id DESC LIMIT 100
-            `);
+                ORDER BY m.apellidos, m.nombre LIMIT 500
+            `, [fechaActual, fechaActual]);
+            const resumenHoy = await loadTodaySummary(pool, fechaActual);
             const [recientes] = await pool.query(`
                 SELECT r.id, r.menor_id, r.estado,
                        DATE_FORMAT(r.fecha_operativa, '%Y-%m-%d') AS fecha_operativa,
@@ -256,14 +265,15 @@ export default function createGuarderiaRouter(pool, requireCsrf, { now = () => n
             `);
             const flash = req.session.flash || null;
             delete req.session.flash;
-            const fechaActual = localOperationTime(now()).date;
             return res.render('guarderia/index', {
                 title: 'Recepción de guardería', activePage: 'guarderia',
-                menores: menores.map((menor) => ({
+                menores: sortByTodayStatus(menores.map((menor) => ({
                     ...menor,
+                    estadoHoy: todayStatus(menor),
                     problemaGrupo: groupAdmissionIssue(menor.grupo_nombre ? menor : null,
                         menor.fecha_nacimiento, fechaActual)
-                })),
+                }))),
+                estadosHoy: TODAY_STATUS, resumenHoy, fechaLarga: formatLongDate(fechaActual),
                 recientes, flash, usuarioActual: req.session.usuario, fechaActual
             });
         } catch (error) {
@@ -962,12 +972,14 @@ export default function createGuarderiaRouter(pool, requireCsrf, { now = () => n
                 `, [id]);
             }
             await connection.commit();
+            // Vuelve a la lista del día para recibir al siguiente menor; el aviso nombra a quien se atendió.
+            const childName = `${menor.nombre} ${menor.apellidos}`.trim();
             req.session.flash = decision.accepted
                 ? { type: 'success', message: llegadaTardia
-                    ? 'Recepción aceptada con etiqueta de atraso de prueba y motivo registrado.'
-                    : 'Recepción aceptada y registrada.' }
-                : { type: 'warning', message: `Recepción rechazada: ${decision.reasons.join(' ')}` };
-            return res.redirect(`/guarderia/menores/${id}`);
+                    ? `${childName}: recepción aceptada con etiqueta de atraso de prueba y motivo registrado.`
+                    : `${childName}: recepción aceptada y registrada.` }
+                : { type: 'warning', message: `${childName}: recepción rechazada. ${decision.reasons.join(' ')}` };
+            return res.redirect('/guarderia');
         } catch (error) {
             await connection.rollback();
             console.error('Error al guardar recepción:', error);
