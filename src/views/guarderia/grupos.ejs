@@ -1,0 +1,102 @@
+<%- include('_top') %>
+
+<header class="d-flex flex-wrap align-items-end justify-content-between gap-3 mb-4">
+    <div>
+        <div class="page-eyebrow">Administración · Sprint 3</div>
+        <h1 class="page-title">Salas y grupos</h1>
+        <p class="page-description">Define el cupo de cada sala, asigna un responsable e inscribe a los menores desde su ficha.</p>
+    </div>
+    <a class="btn btn-outline-primary" href="/usuarios/nuevo"><i class="bi bi-person-plus me-1" aria-hidden="true"></i>Crear responsable</a>
+</header>
+
+<% if (flash) { %><div class="alert alert-<%= flash.type %>" role="status"><%= flash.message %></div><% } %>
+
+<div class="row g-4 mb-4">
+    <section class="col-lg-5" aria-labelledby="sala-nueva-heading">
+        <div class="content-card p-4 h-100">
+            <h2 class="h5 fw-bold" id="sala-nueva-heading">Nueva sala</h2>
+            <p class="text-secondary small">El cupo es propio de la sala. No se aplica un límite fijo a todas.</p>
+            <form action="/guarderia/grupos/salas" method="post" class="row g-3">
+                <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+                <div class="col-md-7"><label class="form-label" for="sala_nombre">Nombre</label><input class="form-control" id="sala_nombre" name="nombre" maxlength="100" placeholder="Ej. Sala de bebés A" required></div>
+                <div class="col-md-5"><label class="form-label" for="sala_cupo">Cupo</label><input class="form-control" id="sala_cupo" name="cupo" type="number" min="1" max="999" required></div>
+                <div class="col-12"><button class="btn btn-primary" type="submit">Crear sala</button></div>
+            </form>
+        </div>
+    </section>
+    <section class="col-lg-7" aria-labelledby="grupo-nuevo-heading">
+        <div class="content-card p-4 h-100">
+            <h2 class="h5 fw-bold" id="grupo-nuevo-heading">Nuevo grupo</h2>
+            <p class="text-secondary small">Cada grupo activo ocupa una sala y cuenta con una persona responsable.</p>
+            <% const libres = salas.filter((sala) => sala.activa && !grupos.some((grupo) => grupo.activo && Number(grupo.sala_id) === Number(sala.id))); %>
+            <% if (!libres.length || !responsables.length) { %>
+                <div class="alert alert-info small"><%= !libres.length ? 'Crea una sala disponible. ' : '' %><%= !responsables.length ? 'Crea una cuenta con rol responsable.' : '' %></div>
+            <% } %>
+            <form action="/guarderia/grupos" method="post" class="row g-3">
+                <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+                <div class="col-md-6"><label class="form-label" for="grupo_nombre">Nombre del grupo</label><input class="form-control" id="grupo_nombre" name="nombre" maxlength="100" placeholder="Ej. Bebés A" required></div>
+                <div class="col-md-6"><label class="form-label" for="banda_edad">Rango de edad</label><select class="form-select" id="banda_edad" name="banda_edad" required><option value="">Selecciona</option><% for (const banda of bandas) { %><option value="<%= banda.key %>"><%= banda.label %></option><% } %></select></div>
+                <div class="col-md-6"><label class="form-label" for="sala_id">Sala</label><select class="form-select" id="sala_id" name="sala_id" required><option value="">Selecciona</option><% for (const sala of libres) { %><option value="<%= sala.id %>"><%= sala.nombre %> · <%= sala.cupo %> lugares</option><% } %></select></div>
+                <div class="col-md-6"><label class="form-label" for="responsable_id">Responsable</label><select class="form-select" id="responsable_id" name="responsable_id" required><option value="">Selecciona</option><% for (const persona of responsables) { %><option value="<%= persona.id %>"><%= persona.nombre %> <%= persona.apellido %></option><% } %></select></div>
+                <div class="col-12"><button class="btn btn-primary" type="submit" <%= !libres.length || !responsables.length ? 'disabled' : '' %>>Crear grupo</button></div>
+            </form>
+        </div>
+    </section>
+</div>
+
+<section class="content-card p-4 mb-4" aria-labelledby="salas-heading">
+    <h2 class="h5 fw-bold" id="salas-heading">Salas registradas</h2>
+    <% if (!salas.length) { %><p class="text-secondary mb-0">Todavía no hay salas.</p><% } else { %>
+        <div class="row g-3 mt-1">
+            <% for (const sala of salas) { %>
+                <div class="col-lg-6">
+                    <div class="border rounded-4 p-3 h-100">
+                        <form action="/guarderia/grupos/salas/<%= sala.id %>/editar" method="post" class="row g-2 align-items-end">
+                            <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+                            <div class="col-sm-6"><label class="form-label small" for="sala_nombre_<%= sala.id %>">Nombre</label><input class="form-control form-control-sm" id="sala_nombre_<%= sala.id %>" name="nombre" value="<%= sala.nombre %>" maxlength="100" required></div>
+                            <div class="col-sm-3"><label class="form-label small" for="sala_cupo_<%= sala.id %>">Cupo</label><input class="form-control form-control-sm" id="sala_cupo_<%= sala.id %>" name="cupo" type="number" min="1" max="999" value="<%= sala.cupo %>" required></div>
+                            <div class="col-sm-3"><button class="btn btn-sm btn-outline-primary w-100" type="submit">Guardar</button></div>
+                        </form>
+                        <small class="text-secondary d-block mt-2"><%= sala.inscritos %> menores inscritos en esta sala</small>
+                    </div>
+                </div>
+            <% } %>
+        </div>
+    <% } %>
+</section>
+
+<section class="content-card p-4" aria-labelledby="grupos-heading">
+    <h2 class="h5 fw-bold" id="grupos-heading">Grupos</h2>
+    <% if (!grupos.length) { %><p class="text-secondary mb-0">Todavía no hay grupos.</p><% } else { %>
+        <div class="row g-3 mt-1">
+            <% for (const grupo of grupos) { %>
+                <article class="col-xl-6">
+                    <div class="border rounded-4 p-3 h-100">
+                        <div class="d-flex align-items-start justify-content-between gap-2">
+                            <div><h3 class="h6 fw-bold mb-1"><%= grupo.nombre %></h3><small class="text-secondary"><%= bandas.find((b) => b.key === grupo.banda_edad)?.label %> · <%= grupo.sala_nombre %></small></div>
+                            <span class="badge text-bg-<%= grupo.activo ? 'success' : 'secondary' %>"><%= grupo.activo ? 'Activo' : 'Cerrado' %></span>
+                        </div>
+                        <p class="small mt-2 mb-2"><strong><%= grupo.inscritos %> / <%= grupo.cupo %></strong> lugares ocupados</p>
+                        <div class="d-flex align-items-center gap-2 mb-3">
+                            <% if (grupo.responsable_tiene_foto) { %><img src="/usuarios/<%= grupo.responsable_id %>/foto" alt="" class="rounded-circle" width="36" height="36" style="object-fit:cover"><% } else { %><span class="user-avatar" aria-hidden="true"><%= (grupo.responsable_nombre || '?').charAt(0) %></span><% } %>
+                            <span class="small">Responsable: <strong><%= grupo.responsable_nombre %> <%= grupo.responsable_apellido %></strong></span>
+                        </div>
+                        <% if (grupo.activo) { %>
+                            <form action="/guarderia/grupos/<%= grupo.id %>/responsable" method="post" class="row g-2 align-items-end mb-3">
+                                <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+                                <div class="col-sm-8"><label class="form-label small" for="responsable_<%= grupo.id %>">Cambiar responsable</label><select class="form-select form-select-sm" id="responsable_<%= grupo.id %>" name="responsable_id" required><% for (const persona of responsables) { %><option value="<%= persona.id %>" <%= Number(persona.id) === Number(grupo.responsable_id) ? 'selected' : '' %>><%= persona.nombre %> <%= persona.apellido %></option><% } %></select></div>
+                                <div class="col-sm-4"><button class="btn btn-sm btn-outline-primary w-100" type="submit">Guardar</button></div>
+                            </form>
+                        <% } %>
+                        <% const menores = roster.get(grupo.id) || []; %>
+                        <strong class="small">Menores inscritos</strong>
+                        <% if (menores.length) { %><ul class="small mb-2 mt-1"><% for (const menor of menores) { %><li><a href="/guarderia/menores/<%= menor.id %>"><%= menor.nombre %> <%= menor.apellidos %></a></li><% } %></ul><% } else { %><p class="small text-secondary mb-2">Ninguno todavía.</p><% } %>
+                        <% if (grupo.activo && !menores.length) { %><form action="/guarderia/grupos/<%= grupo.id %>/desactivar" method="post"><input type="hidden" name="_csrf" value="<%= csrfToken %>"><button class="btn btn-sm btn-link text-danger p-0" type="submit">Cerrar grupo</button></form><% } %>
+                    </div>
+                </article>
+            <% } %>
+        </div>
+    <% } %>
+</section>
+
+<%- include('_bottom') %>

@@ -1,0 +1,554 @@
+import { Router } from 'express';
+import { localOperationTime } from '../guarderia/rules.js';
+import {
+    AGE_BANDS, GroupAssignmentError, assignChildToGroup,
+    groupInput, roomInput, validateGroup, validateRoom
+} from '../guarderia/groups.js';
+import { upperText } from '../guarderia/text.js';
+
+function positiveId(value) {
+    return /^[1-9]\d*$/.test(String(value)) && Number.isSafeInteger(Number(value))
+        ? Number(value) : null;
+}
+
+function adminOnly(req, res, next) {
+    return req.session.usuario?.rol === 'administrador'
+        ? next() : res.status(403).send('Se requiere permiso de administrador.');
+}
+
+function responsibleOnly(req, res, next) {
+    return req.session.usuario?.rol === 'responsable'
+        ? next() : res.status(403).send('Se requiere una cuenta responsable de grupo.');
+}
+
+function flash(req, type, message) {
+    req.session.flash = { type, message };
+}
+
+function validDateTime(date, time) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(time)) return false;
+    const [year, month, day] = date.split('-').map(Number);
+    const parsed = new Date(Date.UTC(year, month - 1, day));
+    return parsed.getUTCFullYear() === year
+        && parsed.getUTCMonth() === month - 1
+        && parsed.getUTCDate() === day;
+}
+
+function medicationTimes(value) {
+    return String(value || '').split(',').map((time) => time.trim())
+        .filter((time) => /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(time));
+}
+
+export default function createGroupsRouter(pool, requireCsrf, now = () => new Date()) {
+    const router = Router();
+
+    router.get('/grupos', adminOnly, async (req, res) => {
+        try {
+            const [salas] = await pool.query(`
+                SELECT s.id, s.nombre, s.cupo, s.activa,
+                       COUNT(i.id) AS inscritos
+                FROM salas s LEFT JOIN grupos g ON g.sala_id = s.id
+                LEFT JOIN inscripciones_grupo i ON i.grupo_id = g.id AND i.fin_at IS NULL
+                GROUP BY s.id ORDER BY s.nombre
+            `);
+            const [grupos] = await pool.query(`
+                SELECT g.id, g.nombre, g.banda_edad, g.sala_id, g.responsable_id,
+                       g.activo, s.nombre AS sala_nombre, s.cupo,
+                       u.nombre AS responsable_nombre, u.apellido AS responsable_apellido,
+                       (u.foto_mime IS NOT NULL) AS responsable_tiene_foto,
+                       COUNT(i.id) AS inscritos
+                FROM grupos g JOIN salas s ON s.id = g.sala_id
+                LEFT JOIN usuarios u ON u.id = g.responsable_id
+                LEFT JOIN inscripciones_grupo i ON i.grupo_id = g.id AND i.fin_at IS NULL
+                GROUP BY g.id ORDER BY g.activo DESC, g.nombre
+            `);
+            const [responsables] = await pool.query(`
+                SELECT id, nombre, apellido FROM usuarios WHERE rol = 'responsable'
+                ORDER BY nombre, apellido
+            `);
+            const [enrolled] = await pool.query(`
+                SELECT i.grupo_id, m.id, m.nombre, m.apellidos
+                FROM inscripciones_grupo i JOIN menores m ON m.id = i.menor_id
+                WHERE i.fin_at IS NULL ORDER BY m.apellidos, m.nombre
+            `);
+            const roster = new Map();
+            for (const child of enrolled) {
+                if (!roster.has(child.grupo_id)) roster.set(child.grupo_id, []);
+                roster.get(child.grupo_id).push(child);
+            }
+            const message = req.session.flash || null;
+            delete req.session.flash;
+            return res.render('guarderia/grupos', {
+                title: 'Salas y grupos', activePage: 'grupos', usuarioActual: req.session.usuario,
+                salas, grupos, responsables, roster, bandas: AGE_BANDS, flash: message
+            });
+        } catch (error) {
+            console.error('Error al consultar grupos:', error);
+            return res.status(500).send('No fue posible consultar los grupos.');
+        }
+    });
+
+    router.post('/grupos/salas', adminOnly, requireCsrf, async (req, res) => {
+        const data = roomInput(req.body);
+        const error = validateRoom(data);
+        if (error) {
+            flash(req, 'warning', error);
+            return res.redirect('/guarderia/grupos');
+        }
+        try {
+            await pool.execute('INSERT INTO salas (nombre, cupo, creada_por) VALUES (?, ?, ?)',
+                [data.nombre, data.cupo, req.session.usuario.id]);
+            flash(req, 'success', 'Sala creada. Ahora puedes formar un grupo en ella.');
+        } catch (dbError) {
+            flash(req, 'warning', dbError.code === 'ER_DUP_ENTRY'
+                ? 'Ya existe una sala con ese nombre.' : 'No fue posible crear la sala.');
+        }
+        return res.redirect('/guarderia/grupos');
+    });
+
+    router.post('/grupos/salas/:id/editar', adminOnly, requireCsrf, async (req, res) => {
+        const roomId = positiveId(req.params.id);
+        if (!roomId) return res.status(404).send('Sala no encontrada.');
+        const data = roomInput(req.body);
+        const error = validateRoom(data);
+        if (error) {
+            flash(req, 'warning', error);
+            return res.redirect('/guarderia/grupos');
+        }
+        const db = await pool.getConnection();
+        try {
+            await db.beginTransaction();
+            const [[room]] = await db.execute('SELECT id FROM salas WHERE id = ? FOR UPDATE', [roomId]);
+            if (!room) throw new GroupAssignmentError('La sala ya no existe.');
+            const [[count]] = await db.execute(`
+                SELECT COUNT(*) AS total FROM inscripciones_grupo i
+                JOIN grupos g ON g.id = i.grupo_id
+                WHERE g.sala_id = ? AND i.fin_at IS NULL
+            `, [roomId]);
+            if (data.cupo < Number(count.total)) {
+                throw new GroupAssignmentError('El cupo no puede ser menor que los menores ya inscritos.');
+            }
+            await db.execute('UPDATE salas SET nombre = ?, cupo = ? WHERE id = ?',
+                [data.nombre, data.cupo, roomId]);
+            await db.commit();
+            flash(req, 'success', 'Sala actualizada.');
+        } catch (dbError) {
+            await db.rollback();
+            flash(req, 'warning', dbError.code === 'ER_DUP_ENTRY'
+                ? 'Ya existe una sala con ese nombre.'
+                : dbError instanceof GroupAssignmentError ? dbError.message : 'No fue posible actualizar la sala.');
+        } finally {
+            db.release();
+        }
+        return res.redirect('/guarderia/grupos');
+    });
+
+    router.post('/grupos', adminOnly, requireCsrf, async (req, res) => {
+        const data = groupInput(req.body);
+        const error = validateGroup(data);
+        if (error) {
+            flash(req, 'warning', error);
+            return res.redirect('/guarderia/grupos');
+        }
+        const db = await pool.getConnection();
+        try {
+            await db.beginTransaction();
+            const [[room]] = await db.execute('SELECT id FROM salas WHERE id = ? AND activa = TRUE FOR UPDATE',
+                [data.sala_id]);
+            if (!room) throw new GroupAssignmentError('Selecciona una sala activa.');
+            const [[occupied]] = await db.execute(`
+                SELECT id FROM grupos WHERE sala_id = ? AND activo = TRUE LIMIT 1
+            `, [data.sala_id]);
+            if (occupied) throw new GroupAssignmentError('Esa sala ya tiene un grupo activo.');
+            const [[staff]] = await db.execute(`
+                SELECT id FROM usuarios WHERE id = ? AND rol = 'responsable' LIMIT 1
+            `, [data.responsable_id]);
+            if (!staff) throw new GroupAssignmentError('Selecciona una cuenta con rol responsable.');
+            await db.execute(`
+                INSERT INTO grupos (nombre, banda_edad, sala_id, responsable_id, creado_por)
+                VALUES (?, ?, ?, ?, ?)
+            `, [data.nombre, data.banda_edad, data.sala_id, data.responsable_id, req.session.usuario.id]);
+            await db.commit();
+            flash(req, 'success', 'Grupo creado y responsable asignado.');
+        } catch (dbError) {
+            await db.rollback();
+            flash(req, 'warning', dbError instanceof GroupAssignmentError
+                ? dbError.message : 'No fue posible crear el grupo.');
+        } finally {
+            db.release();
+        }
+        return res.redirect('/guarderia/grupos');
+    });
+
+    router.post('/grupos/:id/responsable', adminOnly, requireCsrf, async (req, res) => {
+        const groupId = positiveId(req.params.id);
+        const staffId = positiveId(req.body.responsable_id);
+        if (!groupId || !staffId) return res.status(400).send('Grupo o responsable inválido.');
+        const db = await pool.getConnection();
+        try {
+            await db.beginTransaction();
+            const [[group]] = await db.execute(`
+                SELECT id, responsable_id FROM grupos WHERE id = ? AND activo = TRUE FOR UPDATE
+            `, [groupId]);
+            if (!group) throw new GroupAssignmentError('El grupo ya no está activo.');
+            const [[staff]] = await db.execute(`
+                SELECT id FROM usuarios WHERE id = ? AND rol = 'responsable' LIMIT 1
+            `, [staffId]);
+            if (!staff) throw new GroupAssignmentError('Selecciona una cuenta responsable vigente.');
+            if (Number(group.responsable_id) !== staffId) {
+                await db.execute('UPDATE grupos SET responsable_id = ? WHERE id = ?', [staffId, groupId]);
+                await db.execute(`
+                    INSERT INTO cambios_responsable_grupo
+                    (grupo_id, responsable_anterior_id, responsable_nuevo_id, cambiado_por)
+                    VALUES (?, ?, ?, ?)
+                `, [groupId, group.responsable_id, staffId, req.session.usuario.id]);
+            }
+            await db.commit();
+            flash(req, 'success', 'Responsable actualizado.');
+        } catch (dbError) {
+            await db.rollback();
+            flash(req, 'warning', dbError instanceof GroupAssignmentError
+                ? dbError.message : 'No fue posible cambiar al responsable.');
+        } finally {
+            db.release();
+        }
+        return res.redirect('/guarderia/grupos');
+    });
+
+    router.post('/grupos/:id/desactivar', adminOnly, requireCsrf, async (req, res) => {
+        const groupId = positiveId(req.params.id);
+        if (!groupId) return res.status(404).send('Grupo no encontrado.');
+        const db = await pool.getConnection();
+        try {
+            await db.beginTransaction();
+            const [[group]] = await db.execute('SELECT id FROM grupos WHERE id = ? AND activo = TRUE FOR UPDATE', [groupId]);
+            if (!group) throw new GroupAssignmentError('El grupo ya no está activo.');
+            const [[count]] = await db.execute(`
+                SELECT COUNT(*) AS total FROM inscripciones_grupo WHERE grupo_id = ? AND fin_at IS NULL
+            `, [groupId]);
+            if (Number(count.total)) throw new GroupAssignmentError('Traslada a los menores antes de cerrar el grupo.');
+            await db.execute('UPDATE grupos SET activo = FALSE WHERE id = ?', [groupId]);
+            await db.commit();
+            flash(req, 'success', 'Grupo desactivado. Su sala queda disponible para otro grupo.');
+        } catch (dbError) {
+            await db.rollback();
+            flash(req, 'warning', dbError instanceof GroupAssignmentError
+                ? dbError.message : 'No fue posible desactivar el grupo.');
+        } finally {
+            db.release();
+        }
+        return res.redirect('/guarderia/grupos');
+    });
+
+    router.post('/menores/:id/grupo', adminOnly, requireCsrf, async (req, res) => {
+        const childId = positiveId(req.params.id);
+        const groupId = positiveId(req.body.grupo_id);
+        if (!childId || !groupId) return res.status(400).send('Selecciona un menor y un grupo válidos.');
+        try {
+            const result = await assignChildToGroup(pool, {
+                childId, groupId, actorId: req.session.usuario.id,
+                reason: upperText(req.body.motivo, 255), date: localOperationTime(now()).date
+            });
+            flash(req, 'success', result.transferred ? 'Cambio de grupo registrado.' : 'Menor inscrito en el grupo.');
+        } catch (error) {
+            if (!(error instanceof GroupAssignmentError)) console.error('Error al asignar grupo:', error);
+            flash(req, 'warning', error instanceof GroupAssignmentError
+                ? error.message : 'No fue posible guardar la asignación.');
+        }
+        return res.redirect(`/guarderia/menores/${childId}`);
+    });
+
+    router.get('/mis-grupos', responsibleOnly, async (req, res) => {
+        try {
+            const [groups] = await pool.execute(`
+                SELECT g.id, g.nombre, g.banda_edad, s.nombre AS sala_nombre, s.cupo,
+                       COUNT(i.id) AS inscritos
+                FROM grupos g JOIN salas s ON s.id = g.sala_id
+                LEFT JOIN inscripciones_grupo i ON i.grupo_id = g.id AND i.fin_at IS NULL
+                WHERE g.responsable_id = ? AND g.activo = TRUE
+                GROUP BY g.id ORDER BY g.nombre
+            `, [req.session.usuario.id]);
+            return res.render('guarderia/mis-grupos', {
+                title: 'Mis grupos', activePage: 'mis-grupos', usuarioActual: req.session.usuario,
+                groups, bandLabels: Object.fromEntries(AGE_BANDS.map((item) => [item.key, item.label]))
+            });
+        } catch (error) {
+            console.error('Error al consultar grupos asignados:', error);
+            return res.status(500).send('No fue posible consultar tus grupos.');
+        }
+    });
+
+    router.get('/mis-grupos/:id', responsibleOnly, async (req, res) => {
+        const groupId = positiveId(req.params.id);
+        if (!groupId) return res.status(404).send('Grupo no encontrado.');
+        try {
+            const [[group]] = await pool.execute(`
+                SELECT g.id, g.nombre, g.banda_edad, s.nombre AS sala_nombre, s.cupo
+                FROM grupos g JOIN salas s ON s.id = g.sala_id
+                WHERE g.id = ? AND g.responsable_id = ? AND g.activo = TRUE AND s.activa = TRUE LIMIT 1
+            `, [groupId, req.session.usuario.id]);
+            if (!group) return res.status(404).send('Grupo no encontrado entre tus asignaciones.');
+            const [children] = await pool.execute(`
+                SELECT m.id, m.nombre, m.apellidos,
+                       DATE_FORMAT(m.fecha_nacimiento, '%Y-%m-%d') AS fecha_nacimiento,
+                       (m.foto_mime IS NOT NULL) AS tiene_foto
+                FROM inscripciones_grupo i JOIN menores m ON m.id = i.menor_id
+                WHERE i.grupo_id = ? AND i.fin_at IS NULL
+                ORDER BY m.apellidos, m.nombre
+            `, [groupId]);
+            const operationalTime = localOperationTime(now());
+            const [supplyRows] = await pool.execute(`
+                SELECT sm.menor_id, sm.tipo, sm.dias_restantes, sm.activo,
+                       DATE_FORMAT(sm.updated_at, '%Y-%m-%d %H:%i') AS actualizado
+                FROM materiales_menor sm
+                JOIN inscripciones_grupo i ON i.menor_id = sm.menor_id AND i.fin_at IS NULL
+                WHERE i.grupo_id = ? ORDER BY sm.tipo
+            `, [groupId]);
+            const suppliesByChild = new Map();
+            for (const supply of supplyRows) {
+                const key = String(supply.menor_id);
+                if (!suppliesByChild.has(key)) suppliesByChild.set(key, {});
+                suppliesByChild.get(key)[supply.tipo] = supply;
+            }
+            const [prescriptions] = await pool.execute(`
+                SELECT r.id AS recepcion_id, r.menor_id, r.medicamento_nombre,
+                       r.medicamento_via, r.medicamento_dosis_cantidad, r.medicamento_dosis_unidad,
+                       r.medicamento_horario
+                FROM recepciones r
+                JOIN inscripciones_grupo i ON i.menor_id = r.menor_id AND i.fin_at IS NULL
+                WHERE i.grupo_id = ? AND r.fecha_operativa = ? AND r.estado = 'aceptado'
+                  AND r.medicamento_nombre IS NOT NULL AND r.medicamento_entregado = TRUE
+                  AND r.dosificador_entregado = TRUE AND r.medicamento_inicio <= ? AND r.medicamento_fin >= ?
+                ORDER BY r.id DESC
+            `, [groupId, operationalTime.date, operationalTime.date, operationalTime.date]);
+            const schedulesByChild = new Map();
+            if (prescriptions.length) {
+                const [administrations] = await pool.execute(`
+                    SELECT a.recepcion_id, TIME_FORMAT(a.horario_programado, '%H:%i') AS horario_programado,
+                           a.administrado, TIME_FORMAT(a.hora_administracion, '%H:%i') AS hora_administracion,
+                           a.observacion, u.nombre AS registrado_nombre, u.apellido AS registrado_apellido
+                    FROM administraciones_medicamento a
+                    LEFT JOIN usuarios u ON u.id = a.registrado_por
+                    WHERE a.recepcion_id IN (${prescriptions.map(() => '?').join(', ')})
+                `, prescriptions.map((item) => item.recepcion_id));
+                const administrationBySchedule = new Map(administrations.map((item) =>
+                    [`${item.recepcion_id}:${item.horario_programado}`, item]));
+                for (const prescription of prescriptions) {
+                    const childKey = String(prescription.menor_id);
+                    if (!schedulesByChild.has(childKey)) schedulesByChild.set(childKey, []);
+                    for (const scheduledTime of medicationTimes(prescription.medicamento_horario)) {
+                        const administration = administrationBySchedule.get(`${prescription.recepcion_id}:${scheduledTime}`);
+                        schedulesByChild.get(childKey).push({
+                            ...prescription, horario_programado: scheduledTime, administration: administration || null
+                        });
+                    }
+                }
+            }
+            const [entries] = await pool.execute(`
+                SELECT j.id, j.menor_id, j.tipo, j.descripcion, j.accion_tomada,
+                       DATE_FORMAT(j.ocurrido_at, '%Y-%m-%d') AS fecha,
+                       TIME_FORMAT(j.ocurrido_at, '%H:%i') AS hora,
+                       u.nombre AS responsable_nombre, u.apellido AS responsable_apellido
+                FROM jornada_registros j
+                LEFT JOIN usuarios u ON u.id = j.registrado_por
+                WHERE j.grupo_id = ? AND DATE(j.ocurrido_at) = ?
+                ORDER BY j.ocurrido_at DESC, j.id DESC
+            `, [groupId, operationalTime.date]);
+            const entriesByChild = new Map();
+            for (const entry of entries) {
+                const key = String(entry.menor_id);
+                if (!entriesByChild.has(key)) entriesByChild.set(key, []);
+                entriesByChild.get(key).push(entry);
+            }
+            const message = req.session.flash || null;
+            delete req.session.flash;
+            return res.render('guarderia/mi-grupo', {
+                title: group.nombre, activePage: 'mis-grupos', usuarioActual: req.session.usuario,
+                group, children, entriesByChild, suppliesByChild, schedulesByChild,
+                today: operationalTime.date, currentTime: operationalTime.time.slice(0, 5),
+                bandLabel: AGE_BANDS.find((item) => item.key === group.banda_edad)?.label,
+                flash: message
+            });
+        } catch (error) {
+            console.error('Error al consultar menores asignados:', error);
+            return res.status(500).send('No fue posible consultar los menores del grupo.');
+        }
+    });
+
+    router.post('/mis-grupos/:id/jornada', responsibleOnly, requireCsrf, async (req, res) => {
+        const groupId = positiveId(req.params.id);
+        const childId = positiveId(req.body.menor_id);
+        const type = typeof req.body.tipo === 'string' ? req.body.tipo.trim() : '';
+        const date = typeof req.body.fecha === 'string' ? req.body.fecha.trim() : '';
+        const time = typeof req.body.hora === 'string' ? req.body.hora.trim() : '';
+        const description = upperText(req.body.descripcion, 2000);
+        const actionTaken = upperText(req.body.accion_tomada, 2000);
+        if (!groupId || !childId || !['actividad', 'incidente'].includes(type)
+            || !validDateTime(date, time) || !description || !actionTaken) {
+            flash(req, 'warning', 'Completa el tipo, la fecha, la hora, la descripción y la acción tomada.');
+            return res.redirect(groupId ? `/guarderia/mis-grupos/${groupId}` : '/guarderia/mis-grupos');
+        }
+        const operationalTime = localOperationTime(now());
+        if (date > operationalTime.date || (date === operationalTime.date && time > operationalTime.time.slice(0, 5))) {
+            flash(req, 'warning', 'La hora del registro no puede estar en el futuro.');
+            return res.redirect(`/guarderia/mis-grupos/${groupId}`);
+        }
+
+        const db = await pool.getConnection();
+        try {
+            await db.beginTransaction();
+            const [[assignment]] = await db.execute(`
+                SELECT g.id
+                FROM grupos g JOIN salas s ON s.id = g.sala_id
+                JOIN inscripciones_grupo i ON i.grupo_id = g.id AND i.menor_id = ? AND i.fin_at IS NULL
+                WHERE g.id = ? AND g.responsable_id = ? AND g.activo = TRUE AND s.activa = TRUE
+                FOR UPDATE
+            `, [childId, groupId, req.session.usuario.id]);
+            if (!assignment) {
+                await db.rollback();
+                return res.status(404).send('El menor ya no pertenece a uno de tus grupos activos.');
+            }
+            await db.execute(`
+                INSERT INTO jornada_registros
+                    (grupo_id, menor_id, tipo, ocurrido_at, descripcion, accion_tomada, registrado_por)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+            `, [groupId, childId, type, `${date} ${time}:00`, description, actionTaken, req.session.usuario.id]);
+            await db.commit();
+            flash(req, 'success', type === 'incidente'
+                ? 'Incidente registrado en la jornada.' : 'Actividad registrada en la jornada.');
+        } catch (error) {
+            await db.rollback();
+            console.error('Error al registrar en la jornada:', error);
+            flash(req, 'warning', 'No fue posible guardar el registro.');
+        } finally {
+            db.release();
+        }
+        return res.redirect(`/guarderia/mis-grupos/${groupId}`);
+    });
+
+    router.post('/mis-grupos/:id/materiales', responsibleOnly, requireCsrf, async (req, res) => {
+        const groupId = positiveId(req.params.id);
+        const childId = positiveId(req.body.menor_id);
+        const type = typeof req.body.tipo === 'string' ? req.body.tipo.trim() : '';
+        const remaining = typeof req.body.dias_restantes === 'string' ? req.body.dias_restantes.trim() : '';
+        const active = req.body.activo === 'on';
+        if (!groupId || !childId || !['panales', 'leche'].includes(type)
+            || !/^(?:0|[1-9]\d{0,2})$/.test(remaining) || Number(remaining) > 365) {
+            flash(req, 'warning', 'Indica un material y los días restantes entre 0 y 365.');
+            return res.redirect(groupId ? `/guarderia/mis-grupos/${groupId}` : '/guarderia/mis-grupos');
+        }
+        const db = await pool.getConnection();
+        try {
+            await db.beginTransaction();
+            const [[child]] = await db.execute('SELECT id FROM menores WHERE id = ? FOR UPDATE', [childId]);
+            if (!child) {
+                await db.rollback();
+                return res.status(404).send('El menor ya no existe.');
+            }
+            const [[assignment]] = await db.execute(`
+                SELECT g.id FROM grupos g JOIN salas s ON s.id = g.sala_id
+                JOIN inscripciones_grupo i ON i.grupo_id = g.id AND i.menor_id = ? AND i.fin_at IS NULL
+                WHERE g.id = ? AND g.responsable_id = ? AND g.activo = TRUE AND s.activa = TRUE
+                FOR UPDATE
+            `, [childId, groupId, req.session.usuario.id]);
+            if (!assignment) {
+                await db.rollback();
+                return res.status(404).send('El menor ya no pertenece a uno de tus grupos activos.');
+            }
+            await db.execute(`
+                INSERT INTO materiales_menor (menor_id, tipo, dias_restantes, activo, actualizado_por)
+                VALUES (?, ?, ?, ?, ?)
+                ON DUPLICATE KEY UPDATE dias_restantes = VALUES(dias_restantes),
+                    activo = VALUES(activo), actualizado_por = VALUES(actualizado_por)
+            `, [childId, type, Number(remaining), active, req.session.usuario.id]);
+            await db.commit();
+            flash(req, 'success', active
+                ? 'Existencia estimada de material actualizada.' : 'Se desactivó el seguimiento de ese material.');
+        } catch (error) {
+            await db.rollback();
+            console.error('Error al actualizar materiales del menor:', error);
+            flash(req, 'warning', 'No fue posible actualizar el control de materiales.');
+        } finally {
+            db.release();
+        }
+        return res.redirect(`/guarderia/mis-grupos/${groupId}`);
+    });
+
+    router.post('/mis-grupos/:id/medicamentos/:recepcionId', responsibleOnly, requireCsrf, async (req, res) => {
+        const groupId = positiveId(req.params.id);
+        const receptionId = positiveId(req.params.recepcionId);
+        const scheduledTime = typeof req.body.horario_programado === 'string'
+            ? req.body.horario_programado.trim() : '';
+        const administrationTime = typeof req.body.hora_administracion === 'string'
+            ? req.body.hora_administracion.trim() : '';
+        const administered = req.body.administrado === 'si' ? 1 : req.body.administrado === 'no' ? 0 : null;
+        const observation = upperText(req.body.observacion, 2000);
+        if (!groupId || !receptionId || !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(scheduledTime)
+            || !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(administrationTime)
+            || administered === null || !observation) {
+            flash(req, 'warning', 'Completa el horario, el resultado, la hora real y la observación.');
+            return res.redirect(groupId ? `/guarderia/mis-grupos/${groupId}` : '/guarderia/mis-grupos');
+        }
+        const operationalTime = localOperationTime(now());
+        if (administrationTime > operationalTime.time.slice(0, 5)) {
+            flash(req, 'warning', 'La hora real de administración no puede estar en el futuro.');
+            return res.redirect(`/guarderia/mis-grupos/${groupId}`);
+        }
+        const db = await pool.getConnection();
+        try {
+            await db.beginTransaction();
+            const [[prescription]] = await db.execute(`
+                SELECT r.id, r.menor_id, r.medicamento_horario, r.medicamento_via,
+                       r.medicamento_inicio, r.medicamento_fin
+                FROM recepciones r
+                JOIN grupos g ON g.id = ? AND g.responsable_id = ? AND g.activo = TRUE
+                JOIN salas s ON s.id = g.sala_id AND s.activa = TRUE
+                JOIN inscripciones_grupo i ON i.grupo_id = g.id AND i.menor_id = r.menor_id AND i.fin_at IS NULL
+                WHERE r.id = ? AND r.fecha_operativa = ? AND r.estado = 'aceptado'
+                  AND r.medicamento_nombre IS NOT NULL AND r.medicamento_entregado = TRUE
+                  AND r.dosificador_entregado = TRUE AND r.medicamento_inicio <= ? AND r.medicamento_fin >= ?
+                FOR UPDATE
+            `, [groupId, req.session.usuario.id, receptionId,
+                operationalTime.date, operationalTime.date, operationalTime.date]);
+            if (!prescription) {
+                await db.rollback();
+                return res.status(404).send('No hay una receta vigente para este menor en tu grupo.');
+            }
+            if (!['ORAL', 'TÓPICA'].includes(prescription.medicamento_via)) {
+                await db.rollback();
+                return res.status(409).send('La receta no tiene una vía de administración permitida y confirmada.');
+            }
+            if (!medicationTimes(prescription.medicamento_horario).includes(scheduledTime)) {
+                await db.rollback();
+                return res.status(400).send('Ese horario no forma parte de la indicación médica registrada.');
+            }
+            if (administrationTime < scheduledTime) {
+                await db.rollback();
+                return res.status(400).send('No registres una dosis antes del horario indicado.');
+            }
+            await db.execute(`
+                INSERT INTO administraciones_medicamento
+                    (recepcion_id, grupo_id, menor_id, horario_programado, administrado,
+                     hora_administracion, observacion, registrado_por)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            `, [receptionId, groupId, prescription.menor_id, `${scheduledTime}:00`, administered,
+                `${operationalTime.date} ${administrationTime}:00`, observation, req.session.usuario.id]);
+            await db.commit();
+            flash(req, 'success', administered
+                ? 'Dosis administrada registrada.' : 'Dosis no administrada registrada con observación.');
+        } catch (error) {
+            await db.rollback();
+            if (error.code === 'ER_DUP_ENTRY') {
+                flash(req, 'warning', 'Ese horario de administración ya quedó registrado.');
+            } else {
+                console.error('Error al registrar administración de medicamento:', error);
+                flash(req, 'warning', 'No fue posible guardar el registro de dosis.');
+            }
+        } finally {
+            db.release();
+        }
+        return res.redirect(`/guarderia/mis-grupos/${groupId}`);
+    });
+
+    return router;
+}

@@ -8,6 +8,7 @@
 </header>
 
 <% if (error) { %><div class="alert alert-danger" role="alert"><%= error %></div><% } %>
+<% if (!inscripcion) { %><div class="alert alert-warning" role="status">Este menor aún no está inscrito en un grupo. Administración debe asignarlo antes de aceptar su recepción.</div><% } else { %><p class="small text-secondary">Grupo actual: <strong><%= inscripcion.grupo_nombre %></strong> · <%= inscripcion.sala_nombre %></p><% } %>
 <% if (resultado) { %>
     <div class="alert alert-<%= resultado.accepted ? 'success' : 'warning' %>" role="status">
         <strong>Resultado simulado: <%= resultado.accepted ? 'se aceptaría la recepción' : 'se rechazaría la recepción' %>.</strong>
@@ -53,6 +54,17 @@
                         <span class="flex-grow-1"><strong><%= pendiente.descripcion %></strong><small class="d-block text-secondary"><%= pendiente.bloqueante ? 'Necesario para recibirlo hoy' : 'Aviso preventivo' %></small></span>
                         <span class="badge text-bg-<%= pendiente.bloqueante ? 'warning' : 'info' %>"><%= pendiente.bloqueante ? 'Necesario' : 'Aviso' %></span>
                     </label>
+                <% } %>
+            </div>
+        </section>
+    <% } %>
+    <% if (suministros.some((item) => item.activo)) { %>
+        <section class="content-card p-4 mb-4" aria-labelledby="existencias-heading">
+            <h2 class="h5 form-step-title" id="existencias-heading"><span class="form-step-title__number"><i class="bi bi-basket2-fill" aria-hidden="true"></i></span>Existencia de materiales</h2>
+            <p class="text-secondary small">El responsable del grupo actualiza los días estimados. La recepción se bloquea si un material registrado está agotado.</p>
+            <div class="d-flex flex-wrap gap-2">
+                <% for (const supply of suministros.filter((item) => item.activo)) { const label = supply.tipo === 'panales' ? 'Pañales' : 'Leche'; %>
+                    <span class="badge text-bg-<%= Number(supply.dias_restantes) === 0 ? 'danger' : Number(supply.dias_restantes) <= 3 ? 'warning' : 'light border' %>"><%= label %>: <%= Number(supply.dias_restantes) === 0 ? 'AGOTADO' : `${supply.dias_restantes} días restantes` %></span>
                 <% } %>
             </div>
         </section>
@@ -145,7 +157,7 @@
             <input class="form-check-input" id="enfermo" name="enfermo" type="checkbox" <%= datos.enfermo ? 'checked' : '' %>>
             <label class="form-check-label" for="enfermo">El menor presenta enfermedad o síntomas</label>
         </div>
-        <% const medicinaActiva = ['medicamento_nombre', 'medicamento_dosis_cantidad', 'medicamento_dosis_unidad', 'medicamento_horario', 'medicamento_cantidad_numero', 'medicamento_presentacion', 'medicamento_inicio', 'medicamento_fin', 'medicamento_entregado', 'dosificador_entregado'].some((campo) => datos[campo]); %>
+        <% const medicinaActiva = ['medicamento_nombre', 'medicamento_via', 'medicamento_dosis_cantidad', 'medicamento_dosis_unidad', 'medicamento_horario', 'medicamento_cantidad_numero', 'medicamento_presentacion', 'medicamento_inicio', 'medicamento_fin', 'medicamento_entregado', 'dosificador_entregado'].some((campo) => datos[campo]); %>
         <% const dietaActiva = ['restriccion_alimenticia', 'restriccion_inicio', 'restriccion_fin'].some((campo) => datos[campo]); %>
         <% const saludAbierta = datos.enfermo || datos.receta_presentada || datos.medico_nombre || datos.medico_cedula || datos.fecha_revision || datos.receta_vigente_hasta || datos.autoriza_convivencia || datos.tratamiento || medicinaActiva || dietaActiva; %>
         <details id="salud-detalle" class="reception-details" <%= saludAbierta ? 'open' : '' %>>
@@ -203,10 +215,11 @@
         <summary>Medicamento, si aplica</summary>
         <div class="pt-3">
         <div class="row g-3">
-            <div class="col-md-6"><label class="form-label" for="medicamento_nombre">Nombre</label><input class="form-control" id="medicamento_nombre" name="medicamento_nombre" value="<%= datos.medicamento_nombre %>" maxlength="160"></div>
+            <div class="col-md-4"><label class="form-label" for="medicamento_nombre">Nombre</label><input class="form-control" id="medicamento_nombre" name="medicamento_nombre" value="<%= datos.medicamento_nombre %>" maxlength="160"></div>
+            <div class="col-md-2"><label class="form-label" for="medicamento_via">Vía</label><select class="form-select" id="medicamento_via" name="medicamento_via"><option value="">Seleccionar</option><% for (const via of medicamentoVias) { %><option value="<%= via %>" <%= datos.medicamento_via === via ? 'selected' : '' %>><%= via === 'ORAL' ? 'Oral' : 'Tópica' %></option><% } %></select></div>
             <div class="col-md-3"><label class="form-label" for="medicamento_dosis_cantidad">Cantidad por dosis</label><input class="form-control" id="medicamento_dosis_cantidad" name="medicamento_dosis_cantidad" type="number" min="0.001" max="999999" step="0.001" value="<%= datos.medicamento_dosis_cantidad %>" placeholder="Ej. 5"></div>
             <div class="col-md-3"><label class="form-label" for="medicamento_dosis_unidad">Unidad</label><select class="form-select" id="medicamento_dosis_unidad" name="medicamento_dosis_unidad"><option value="">Seleccionar</option><% for (const unidad of medicamentoUnidades) { %><option value="<%= unidad %>" <%= datos.medicamento_dosis_unidad === unidad ? 'selected' : '' %>><%= unidad === 'ML' ? 'ml' : unidad.toLocaleLowerCase('es-MX') %></option><% } %></select></div>
-            <div class="col-12"><span class="form-label d-block mb-1">Horario de administración</span><p class="text-secondary small mb-0">Selecciona hora y minuto exactos según la receta, hasta tres horarios.</p></div>
+            <div class="col-12"><span class="form-label d-block mb-1">Horario de administración</span><p class="text-secondary small mb-0">Selecciona hora y minuto exactos según la receta, hasta tres horarios. En esta versión sólo se registran medicamentos orales o tópicos.</p></div>
             <% for (let index = 1; index <= 3; index += 1) { %>
                 <div class="col-md-4"><label class="form-label" for="medicamento_hora_<%= index %>_hh"><%= index === 1 ? 'Primer horario' : index === 2 ? 'Segundo horario (si aplica)' : 'Tercer horario (si aplica)' %></label><div class="d-flex align-items-center gap-1"><select class="form-select" id="medicamento_hora_<%= index %>_hh" name="medicamento_hora_<%= index %>_hh" aria-label="Hora del horario <%= index %>"><option value="">Hora</option><% for (const hora of medicamentoHoras) { %><option value="<%= hora %>" <%= datos.medicamento_hora_partes[index - 1].hour === hora ? 'selected' : '' %>><%= hora %></option><% } %></select><span aria-hidden="true">:</span><select class="form-select" id="medicamento_hora_<%= index %>_mm" name="medicamento_hora_<%= index %>_mm" aria-label="Minuto del horario <%= index %>"><option value="">Minuto</option><% for (const minuto of medicamentoMinutos) { %><option value="<%= minuto %>" <%= datos.medicamento_hora_partes[index - 1].minute === minuto ? 'selected' : '' %>><%= minuto %></option><% } %></select></div></div>
             <% } %>

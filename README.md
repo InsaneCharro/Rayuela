@@ -1,6 +1,6 @@
-# Guardería — recepción con Node.js y MySQL
+# Guardería — recepción y grupos con Node.js y MySQL
 
-Aplicación web para registrar menores y documentar su recepción. Las cuentas del personal las crea el administrador y las contraseñas se guardan con hash.
+Aplicación web para registrar menores, organizarlos en grupos y documentar su recepción. Las cuentas del personal las crea el administrador y las contraseñas se guardan con hash.
 
 ## Tecnologías
 
@@ -28,11 +28,19 @@ Aplicación web para registrar menores y documentar su recepción. Las cuentas d
 - Validación de edad, horario, receta, medicamento y restricciones alimenticias.
 - Dosis con cantidad y unidad separadas. Foto del menor en la ficha y receta PDF como evidencia de cada recepción.
 - Medicamento con cantidad entregada y presentación seleccionables, y hasta tres horarios con hora y minuto exactos elegidos de listas.
+- Las recetas registran la vía oral o tópica. El responsable consulta los horarios del día y guarda si administró cada dosis, a qué hora y con qué observación.
+- Bitácora diaria por menor con actividad o incidente, fecha, hora, descripción y acción tomada. Sólo el responsable del grupo activo puede crear entradas en sus grupos.
+- Seguimiento de pañales y leche por días estimados restantes. El responsable actualiza la existencia; con tres días o menos aparece un aviso y, al llegar a cero, recepción bloquea el ingreso. Cada recepción aceptada descuenta un día.
 - Evidencia opcional de lesiones en imagen o PDF vinculada al intento de recepción. La lista de menores muestra miniaturas cuando hay foto.
 - Identificaciones oficiales en PDF opcionales para mamá, papá y tercer familiar, con carga y consulta reservadas al administrador.
 - Ingreso después de las 09:00 mediante un interruptor de prueba exclusivo del administrador, con motivo y etiqueta de atraso en el historial.
 - Historial de intentos aceptados y rechazados con motivos.
 - Simulador de reglas con fecha y hora elegidas para la revisión; muestra el resultado sin guardar una recepción.
+- Salas con cupo configurable y grupos por rangos de edad: 30 días a menos de un año, uno a menos de dos, dos a menos de tres y tres a menos de cuatro. Cada sala admite un grupo activo.
+- Cuentas con rol **responsable**, foto opcional y asignación a grupos por el administrador. Cada responsable sólo consulta los menores de sus grupos.
+- Inscripción y traslado de menores desde su ficha, con validación de edad y cupo. Los traslados exigen motivo y conservan el historial de asignaciones.
+- Una recepción sin inscripción activa, con grupo cerrado o con rango de edad ya incompatible se registra como rechazada.
+- En la jornada, el responsable registra actividades e incidentes por menor con fecha, hora y descripción; la bitácora se limita a sus grupos activos.
 
 Las historias de usuario y el calendario actualizado están en [PLAN_GUARDERIA_2026-10-26.md](PLAN_GUARDERIA_2026-10-26.md). La salida y la gestión ordinaria de retrasos siguen documentadas para una etapa posterior.
 
@@ -71,6 +79,15 @@ Las tablas y columnas necesarias se crean automáticamente al iniciar la aplicac
 
 Las fichas creadas antes de separar los apellidos conservan el texto original. Desde **Editar ficha** se pueden completar los campos paterno y materno sin que el sistema adivine cómo dividirlos.
 
+### Flujo de grupos
+
+1. En **Usuarios**, el administrador crea una cuenta con rol **responsable** y puede agregar su foto desde la edición de esa cuenta.
+2. En **Salas y grupos**, crea una sala con su cupo real y un grupo del rango de edad correspondiente; selecciona al responsable.
+3. En la ficha del menor, lo inscribe en un grupo compatible que tenga lugar. Si cambia de grupo, registra el motivo.
+4. El responsable entra a **Mis grupos** y sólo ve las listas que le fueron asignadas. El operador conserva la gestión de fichas y recepciones; el administrador gestiona salas, grupos y asignaciones.
+
+Los menores registrados antes del Sprint 3 conservan sus fichas, pero requieren una inscripción de grupo antes de aceptar otra recepción. El límite actual de recepción sigue siendo anterior al cuarto cumpleaños; la permanencia hasta agosto está planificada para un sprint posterior.
+
 ### Catálogo de códigos postales
 
 El autocompletado usa el [Catálogo Nacional de Códigos Postales de Correos de México](https://www.correosdemexico.gob.mx/SSLServicios/ConsultaCP/CodigoPostal_Exportar.aspx). Para instalarlo o actualizarlo en otra instancia, descarga la opción **Todos → TXT**, descomprime el archivo y ejecuta:
@@ -92,7 +109,7 @@ npm test
 npm run smoke:guarderia
 ```
 
-`npm test` verifica las reglas de admisión con fechas y horarios fijos. La prueba `smoke:guarderia` requiere la aplicación, MySQL y el catálogo postal cargado; crea una cuenta y un menor temporales, prueba el flujo web y elimina esos datos al terminar.
+`npm test` verifica las reglas de admisión y los rangos de grupos con fechas fijas. La prueba `smoke:guarderia` requiere la aplicación, MySQL y el catálogo postal cargado; crea cuentas, salas, grupos y menores temporales, prueba el flujo web y elimina esos datos al terminar.
 
 ## Seguridad
 

@@ -13,7 +13,7 @@
             <i class="bi bi-house-door-fill" aria-hidden="true"></i>
             <span>Inicio</span>
         </a>
-        <% if (usuarioActual) { %>
+        <% if (usuarioActual && usuarioActual.rol !== 'responsable') { %>
             <a class="sidebar-link <%= activePage === 'guarderia' ? 'active' : '' %>" href="/guarderia" title="Recepción" <%- activePage === 'guarderia' ? 'aria-current="page"' : '' %>>
                 <i class="bi bi-balloon-heart-fill" aria-hidden="true"></i>
                 <span>Recepción</span>
@@ -23,8 +23,16 @@
                 <span>Registrar menor</span>
             </a>
         <% } %>
+        <% if (usuarioActual?.rol === 'responsable') { %>
+            <a class="sidebar-link <%= activePage === 'mis-grupos' ? 'active' : '' %>" href="/guarderia/mis-grupos" title="Mis grupos" <%- activePage === 'mis-grupos' ? 'aria-current="page"' : '' %>>
+                <i class="bi bi-people-fill" aria-hidden="true"></i><span>Mis grupos</span>
+            </a>
+        <% } %>
         <% if (usuarioActual?.rol === 'administrador') { %>
             <span class="sidebar-label">ADMINISTRACIÓN</span>
+            <a class="sidebar-link <%= activePage === 'grupos' ? 'active' : '' %>" href="/guarderia/grupos" title="Salas y grupos" <%- activePage === 'grupos' ? 'aria-current="page"' : '' %>>
+                <i class="bi bi-grid-3x3-gap-fill" aria-hidden="true"></i><span>Salas y grupos</span>
+            </a>
             <a class="sidebar-link <%= activePage === 'usuarios' ? 'active' : '' %>" href="/usuarios" title="Usuarios" <%- activePage === 'usuarios' ? 'aria-current="page"' : '' %>>
                 <i class="bi bi-people-fill" aria-hidden="true"></i>
                 <span>Usuarios</span>

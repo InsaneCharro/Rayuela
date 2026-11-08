@@ -25,6 +25,7 @@
             </header>
 
             <section class="content-card p-4 p-md-5" style="max-width: 820px;">
+                <% if (typeof flash !== 'undefined' && flash) { %><div class="alert alert-<%= flash.type %>" role="status"><%= flash.message %></div><% } %>
                 <% if (error) { %>
                     <div class="alert alert-danger" role="alert">
                         <i class="bi bi-exclamation-circle-fill me-2" aria-hidden="true"></i><%= error %>
@@ -48,6 +49,14 @@
                                 <span class="input-group-text bg-white"><i class="bi bi-envelope" aria-hidden="true"></i></span>
                                 <input class="form-control" id="email" name="email" type="email" value="<%= datos.email %>" maxlength="255" autocomplete="email" required>
                             </div>
+                        </div>
+                        <div class="col-12">
+                            <label class="form-label fw-semibold" for="rol">Rol en el sistema</label>
+                            <select class="form-select" id="rol" name="rol" required>
+                                <option value="operador" <%= datos.rol === 'operador' ? 'selected' : '' %>>Operador · fichas y recepción</option>
+                                <option value="responsable" <%= datos.rol === 'responsable' ? 'selected' : '' %>>Responsable · menores de sus grupos</option>
+                                <option value="administrador" <%= datos.rol === 'administrador' ? 'selected' : '' %>>Administrador · configuración y usuarios</option>
+                            </select>
                         </div>
                         <div class="col-12">
                             <label class="form-label fw-semibold" for="password">
@@ -76,6 +85,18 @@
                         </div>
                     </div>
                 </form>
+                <% if (!passwordRequired && datos.rol === 'responsable') { %>
+                    <hr class="my-4">
+                    <h2 class="h6 fw-bold">Foto de identificación</h2>
+                    <p class="text-secondary small">La foto se muestra junto al responsable en la administración de grupos.</p>
+                    <% if (datos.tiene_foto) { %><img src="/usuarios/<%= datos.id %>/foto" alt="Foto de <%= datos.nombre %> <%= datos.apellido %>" class="rounded-3 mb-3" width="96" height="96" style="object-fit:cover"><% } %>
+                    <form action="/usuarios/<%= datos.id %>/foto" method="post" enctype="multipart/form-data" class="d-flex flex-wrap gap-2 align-items-end">
+                        <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+                        <div><label class="form-label" for="foto_responsable">JPG, PNG o WebP · máximo 3 MB</label><input class="form-control" id="foto_responsable" name="foto" type="file" accept="image/jpeg,image/png,image/webp" required></div>
+                        <button class="btn btn-outline-primary" type="submit"><%= datos.tiene_foto ? 'Cambiar foto' : 'Subir foto' %></button>
+                    </form>
+                    <% if (datos.tiene_foto) { %><form action="/usuarios/<%= datos.id %>/foto/eliminar" method="post" class="mt-2"><input type="hidden" name="_csrf" value="<%= csrfToken %>"><button class="btn btn-link text-danger p-0" type="submit">Eliminar foto</button></form><% } %>
+                <% } %>
             </section>
         </main>
     </div>

@@ -44,7 +44,9 @@ async function initializeDatabase(maxAttempts = 15) {
                     apellido VARCHAR(100) NOT NULL,
                     email VARCHAR(255) NOT NULL,
                     password_hash VARCHAR(255) NOT NULL,
-                    rol ENUM('administrador', 'operador') NOT NULL DEFAULT 'operador',
+                    rol ENUM('administrador', 'operador', 'responsable') NOT NULL DEFAULT 'operador',
+                    foto_contenido MEDIUMBLOB NULL,
+                    foto_mime VARCHAR(20) NULL,
                     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
                     PRIMARY KEY (id),
                     UNIQUE KEY usuarios_email_unique (email)
@@ -73,6 +75,29 @@ async function initializeDatabase(maxAttempts = 15) {
                 if (columns.length === 0) {
                     await pool.query(`ALTER TABLE usuarios ADD COLUMN ${definition}`);
                 }
+            }
+
+            const [[roleColumn]] = await pool.query(`
+                SELECT COLUMN_TYPE FROM information_schema.COLUMNS
+                WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'usuarios' AND COLUMN_NAME = 'rol'
+            `);
+            if (!roleColumn.COLUMN_TYPE.includes("'responsable'")) {
+                await pool.query(`
+                    ALTER TABLE usuarios MODIFY COLUMN rol
+                    ENUM('administrador', 'operador', 'responsable') NOT NULL DEFAULT 'operador'
+                `);
+            }
+            const [photoColumns] = await pool.query(`
+                SELECT COLUMN_NAME FROM information_schema.COLUMNS
+                WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'usuarios'
+                  AND COLUMN_NAME IN ('foto_contenido', 'foto_mime')
+            `);
+            const existingPhotoColumns = new Set(photoColumns.map((row) => row.COLUMN_NAME));
+            if (!existingPhotoColumns.has('foto_contenido')) {
+                await pool.query('ALTER TABLE usuarios ADD COLUMN foto_contenido MEDIUMBLOB NULL');
+            }
+            if (!existingPhotoColumns.has('foto_mime')) {
+                await pool.query('ALTER TABLE usuarios ADD COLUMN foto_mime VARCHAR(20) NULL');
             }
 
             const [emailIndexes] = await pool.query(

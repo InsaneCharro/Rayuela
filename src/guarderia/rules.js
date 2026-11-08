@@ -3,6 +3,7 @@ import { upperText } from './text.js';
 const DAY_MS = 24 * 60 * 60 * 1000;
 const TIME_ZONE = 'America/Mexico_City';
 export const MEDICATION_UNITS = ['ML', 'GOTAS', 'PASTILLA', 'CÁPSULA', 'SOBRE', 'MG', 'APLICACIÓN'];
+export const MEDICATION_ROUTES = ['ORAL', 'TÓPICA'];
 export const MEDICATION_PRESENTATIONS = [
     'FRASCO', 'SUSPENSIÓN', 'PASTILLA', 'CÁPSULA', 'CAJA',
     'AMPOLLETA', 'SOBRE', 'TUBO', 'GOTERO', 'AEROSOL', 'BLÍSTER', 'JERINGA'
@@ -95,6 +96,7 @@ export function receptionForm(body = {}) {
         autoriza_convivencia: body.autoriza_convivencia === 'on',
         tratamiento: value('tratamiento', 2000),
         medicamento_nombre: value('medicamento_nombre', 160),
+        medicamento_via: value('medicamento_via', 20),
         medicamento_dosis_cantidad: doseAmount(body.medicamento_dosis_cantidad),
         medicamento_dosis_unidad: value('medicamento_dosis_unidad', 20),
         medicamento_hora_partes: medicationTimeParts,
@@ -232,7 +234,8 @@ export function evaluateReception({ birthDate, operationDate, operationTime, blo
         }
     }
     if (hasMedication) {
-        if (!form.medicamento_nombre || !validDose(form.medicamento_dosis_cantidad, form.medicamento_dosis_unidad)
+        if (!form.medicamento_nombre || !MEDICATION_ROUTES.includes(form.medicamento_via)
+            || !validDose(form.medicamento_dosis_cantidad, form.medicamento_dosis_unidad)
             || !form.medicamento_horario
             || !validDeliveredAmount(form.medicamento_cantidad_numero, form.medicamento_presentacion)
             || !parseDate(form.medicamento_inicio) || !parseDate(form.medicamento_fin)

@@ -6,6 +6,7 @@ import {
     MEDICATION_HOURS,
     MEDICATION_MINUTES,
     MEDICATION_PRESENTATIONS,
+    MEDICATION_ROUTES,
     MEDICATION_UNITS,
     localOperationTime,
     receptionForm,
@@ -21,6 +22,8 @@ import { ADDRESS_COLUMNS, addressValues, emptyAddress, readAddress, validateAddr
 import { upperText } from '../guarderia/text.js';
 import { createStreetCatalog } from '../guarderia/streets.js';
 import { isPdf, photoMime, receiveFile, uploadOfficialId, uploadPhoto, uploadReceptionEvidence } from '../guarderia/uploads.js';
+import { groupAdmissionIssue, loadActiveEnrollment, loadGroupOptions } from '../guarderia/groups.js';
+import createGroupsRouter from './groups.js';
 
 const EMPTY_CHILD = {
     nombre: '', apellido_paterno: '', apellido_materno: '', fecha_nacimiento: '',
@@ -103,6 +106,20 @@ async function loadPending(db, id) {
     return rows;
 }
 
+async function loadSupplies(db, id) {
+    const [rows] = await db.execute(`
+        SELECT tipo, dias_restantes, activo,
+               DATE_FORMAT(updated_at, '%Y-%m-%d %H:%i') AS actualizado
+        FROM materiales_menor WHERE menor_id = ? ORDER BY tipo
+    `, [id]);
+    return rows;
+}
+
+function exhaustedSupplyItems(supplies = []) {
+    return supplies.filter((item) => item.activo && Number(item.dias_restantes) === 0)
+        .map((item) => item.tipo === 'panales' ? 'PAÑALES' : 'LECHE');
+}
+
 async function loadHistory(db, id, requestedPage = 1) {
     const pageSize = 20;
     const [counts] = await db.execute('SELECT COUNT(*) AS total FROM recepciones WHERE menor_id = ?', [id]);
@@ -116,7 +133,7 @@ async function loadHistory(db, id, requestedPage = 1) {
                medico_nombre, medico_cedula,
                DATE_FORMAT(fecha_revision, '%Y-%m-%d') AS fecha_revision,
                DATE_FORMAT(receta_vigente_hasta, '%Y-%m-%d') AS receta_vigente_hasta,
-               autoriza_convivencia, tratamiento, medicamento_nombre,
+               autoriza_convivencia, tratamiento, medicamento_nombre, medicamento_via,
                medicamento_dosis, medicamento_horario, medicamento_cantidad,
                medicamento_dosis_cantidad, medicamento_dosis_unidad,
                medicamento_cantidad_numero, medicamento_presentacion,
@@ -153,7 +170,7 @@ async function loadRecentPrescription(db, id, date) {
         SELECT medico_nombre, medico_cedula,
                DATE_FORMAT(fecha_revision, '%Y-%m-%d') AS fecha_revision,
                DATE_FORMAT(receta_vigente_hasta, '%Y-%m-%d') AS receta_vigente_hasta,
-               tratamiento, medicamento_nombre, medicamento_dosis,
+               tratamiento, medicamento_nombre, medicamento_via, medicamento_dosis,
                medicamento_dosis_cantidad, medicamento_dosis_unidad,
                medicamento_horario, medicamento_cantidad,
                medicamento_cantidad_numero, medicamento_presentacion,
@@ -171,10 +188,11 @@ async function loadRecentPrescription(db, id, date) {
 }
 
 async function loadReceptionContext(db, id, date) {
-    const [pendientes, ultimaLesion, recetaPrevia] = await Promise.all([
-        loadPending(db, id), loadLastInjury(db, id), loadRecentPrescription(db, id, date)
+    const [pendientes, ultimaLesion, recetaPrevia, inscripcion, suministros] = await Promise.all([
+        loadPending(db, id), loadLastInjury(db, id), loadRecentPrescription(db, id, date),
+        loadActiveEnrollment(db, id), loadSupplies(db, id)
     ]);
-    return { pendientes, ultimaLesion, recetaPrevia };
+    return { pendientes, ultimaLesion, recetaPrevia, inscripcion, suministros };
 }
 
 export default function createGuarderiaRouter(pool, requireCsrf, { now = () => new Date() } = {}) {
@@ -184,6 +202,7 @@ export default function createGuarderiaRouter(pool, requireCsrf, { now = () => n
     router.use((req, res, next) => {
         res.locals.medicamentoUnidades = MEDICATION_UNITS;
         res.locals.medicamentoPresentaciones = MEDICATION_PRESENTATIONS;
+        res.locals.medicamentoVias = MEDICATION_ROUTES;
         res.locals.medicamentoHoras = MEDICATION_HOURS;
         res.locals.medicamentoMinutos = MEDICATION_MINUTES;
         res.locals.puedeEntradaTardiaPrueba = testLateEntryEnabled
@@ -196,12 +215,27 @@ export default function createGuarderiaRouter(pool, requireCsrf, { now = () => n
             ? next() : res.status(403).send('Se requiere permiso de administrador.');
     }
 
+    router.use((req, res, next) => {
+        if (req.session.usuario?.rol !== 'responsable') return next();
+        if (req.path === '/') return res.redirect('/guarderia/mis-grupos');
+        return req.path === '/mis-grupos' || req.path.startsWith('/mis-grupos/')
+            ? next() : res.status(403).send('Esta cuenta sólo puede consultar sus grupos asignados.');
+    });
+    router.use(createGroupsRouter(pool, requireCsrf, now));
+
     router.get('/', async (req, res) => {
         try {
             const [menores] = await pool.query(`
-                SELECT id, nombre, apellidos, (foto_mime IS NOT NULL) AS tiene_foto,
-                       DATE_FORMAT(fecha_nacimiento, '%Y-%m-%d') AS fecha_nacimiento
-                FROM menores ORDER BY id DESC LIMIT 100
+                SELECT m.id, m.nombre, m.apellidos, (m.foto_mime IS NOT NULL) AS tiene_foto,
+                       DATE_FORMAT(m.fecha_nacimiento, '%Y-%m-%d') AS fecha_nacimiento,
+                       g.nombre AS grupo_nombre, g.banda_edad, g.activo AS grupo_activo,
+                       s.activa AS sala_activa, u.rol AS responsable_rol
+                FROM menores m
+                LEFT JOIN inscripciones_grupo i ON i.menor_id = m.id AND i.fin_at IS NULL
+                LEFT JOIN grupos g ON g.id = i.grupo_id
+                LEFT JOIN salas s ON s.id = g.sala_id
+                LEFT JOIN usuarios u ON u.id = g.responsable_id
+                ORDER BY m.id DESC LIMIT 100
             `);
             const [recientes] = await pool.query(`
                 SELECT r.id, r.menor_id, r.estado,
@@ -213,10 +247,15 @@ export default function createGuarderiaRouter(pool, requireCsrf, { now = () => n
             `);
             const flash = req.session.flash || null;
             delete req.session.flash;
+            const fechaActual = localOperationTime(now()).date;
             return res.render('guarderia/index', {
                 title: 'Recepción de guardería', activePage: 'guarderia',
-                menores, recientes, flash, usuarioActual: req.session.usuario,
-                fechaActual: localOperationTime(now()).date
+                menores: menores.map((menor) => ({
+                    ...menor,
+                    problemaGrupo: groupAdmissionIssue(menor.grupo_nombre ? menor : null,
+                        menor.fecha_nacimiento, fechaActual)
+                })),
+                recientes, flash, usuarioActual: req.session.usuario, fechaActual
             });
         } catch (error) {
             console.error('Error al cargar guardería:', error);
@@ -286,7 +325,7 @@ export default function createGuarderiaRouter(pool, requireCsrf, { now = () => n
                 emptyToNull(datos.apellido_materno), datos.fecha_nacimiento,
                 ...authorizedValues(datos), ...addressValues(datos)
             ]);
-            req.session.flash = { type: 'success', message: 'Ficha guardada. Esto no admite al menor: la edad se valida al registrar cada intento de recepción.' };
+            req.session.flash = { type: 'success', message: 'Ficha guardada. Inscríbelo en un grupo antes de registrar su recepción; la edad y el horario se validarán en cada intento.' };
             return res.redirect(`/guarderia/menores/${result.insertId}`);
         } catch (dbError) {
             console.error('Error al registrar menor:', dbError);
@@ -547,19 +586,62 @@ export default function createGuarderiaRouter(pool, requireCsrf, { now = () => n
         try {
             const menor = await loadChild(pool, id);
             if (!menor) return res.status(404).send('Menor no encontrado.');
-            const [pendientes, history, identifications] = await Promise.all([
+            const today = localOperationTime(now()).date;
+            const [pendientes, history, identifications, inscripcion, gruposDisponibles,
+                [historialGrupos], [jornadaHoy], suministros, [administracionesHoy]] = await Promise.all([
                 loadPending(pool, id),
                 loadHistory(pool, id, parseId(req.query.pagina) || 1),
-                pool.execute('SELECT persona FROM identificaciones_autorizados WHERE menor_id = ?', [id])
+                pool.execute('SELECT persona FROM identificaciones_autorizados WHERE menor_id = ?', [id]),
+                loadActiveEnrollment(pool, id),
+                req.session.usuario.rol === 'administrador'
+                    ? loadGroupOptions(pool, menor.fecha_nacimiento, today) : Promise.resolve([]),
+                pool.execute(`
+                    SELECT g.nombre AS grupo_nombre, s.nombre AS sala_nombre,
+                           DATE_FORMAT(i.inicio_at, '%Y-%m-%d %H:%i') AS inicio,
+                           DATE_FORMAT(i.fin_at, '%Y-%m-%d %H:%i') AS fin,
+                           i.motivo_fin, u.nombre AS asignado_nombre, u.apellido AS asignado_apellido
+                    FROM inscripciones_grupo i
+                    JOIN grupos g ON g.id = i.grupo_id
+                    JOIN salas s ON s.id = g.sala_id
+                    LEFT JOIN usuarios u ON u.id = i.asignado_por
+                    WHERE i.menor_id = ? ORDER BY i.id DESC
+                `, [id]),
+                pool.execute(`
+                    SELECT j.tipo, j.descripcion, j.accion_tomada,
+                           DATE_FORMAT(j.ocurrido_at, '%Y-%m-%d') AS fecha,
+                           TIME_FORMAT(j.ocurrido_at, '%H:%i') AS hora,
+                           g.nombre AS grupo_nombre,
+                           u.nombre AS responsable_nombre, u.apellido AS responsable_apellido
+                    FROM jornada_registros j
+                    JOIN grupos g ON g.id = j.grupo_id
+                    LEFT JOIN usuarios u ON u.id = j.registrado_por
+                    WHERE j.menor_id = ? AND DATE(j.ocurrido_at) = ?
+                    ORDER BY j.ocurrido_at DESC, j.id DESC
+                `, [id, today]),
+                loadSupplies(pool, id),
+                pool.execute(`
+                    SELECT r.medicamento_nombre, r.medicamento_via, r.medicamento_dosis,
+                           TIME_FORMAT(a.horario_programado, '%H:%i') AS horario_programado,
+                           TIME_FORMAT(a.hora_administracion, '%H:%i') AS hora_administracion,
+                           a.administrado, a.observacion,
+                           u.nombre AS registrado_nombre, u.apellido AS registrado_apellido
+                    FROM administraciones_medicamento a
+                    JOIN recepciones r ON r.id = a.recepcion_id
+                    LEFT JOIN usuarios u ON u.id = a.registrado_por
+                    WHERE a.menor_id = ? AND DATE(a.hora_administracion) = ?
+                    ORDER BY a.hora_administracion DESC, a.id DESC
+                `, [id, today])
             ]);
             const flash = req.session.flash || null;
             delete req.session.flash;
             return res.render('guarderia/menor', {
                 title: `${menor.nombre} ${menor.apellidos}`, activePage: 'guarderia',
-                usuarioActual: req.session.usuario, menor, pendientes,
+                usuarioActual: req.session.usuario, menor, pendientes, inscripcion, gruposDisponibles,
+                historialGrupos, jornadaHoy, suministros, administracionesHoy,
+                problemaGrupo: groupAdmissionIssue(inscripcion, menor.fecha_nacimiento, today),
                 identificaciones: new Set(identifications[0].map((row) => row.persona)),
                 historial: history.items, historiaPaginacion: history, flash,
-                edadDias: ageInDays(menor.fecha_nacimiento, localOperationTime(now()).date)
+                edadDias: ageInDays(menor.fecha_nacimiento, today)
             });
         } catch (error) {
             console.error('Error al consultar menor:', error);
@@ -678,10 +760,15 @@ export default function createGuarderiaRouter(pool, requireCsrf, { now = () => n
                     birthDate: menor.fecha_nacimiento,
                     operationDate: date,
                     operationTime: operacion.time,
-                    blockingItems: materialSelection.blockingItems,
+                    blockingItems: [...materialSelection.blockingItems, ...exhaustedSupplyItems(context.suministros)],
                     acceptedToday: acceptedRows.length > 0,
                     form: datos
                 });
+                const groupIssue = groupAdmissionIssue(context.inscripcion, menor.fecha_nacimiento, date);
+                if (groupIssue) {
+                    resultado.accepted = false;
+                    resultado.reasons.push(groupIssue);
+                }
             }
             return res.status(error ? 400 : 200).render('guarderia/recepcion-form', {
                 title: 'Simular recepción', activePage: 'guarderia',
@@ -745,6 +832,10 @@ export default function createGuarderiaRouter(pool, requireCsrf, { now = () => n
                 WHERE menor_id = ? AND resuelto = FALSE FOR UPDATE
             `, [id]);
             const materialSelection = resolvePendingItems(datos, pendingRows);
+            const [supplyRows] = await connection.execute(`
+                SELECT tipo, dias_restantes, activo FROM materiales_menor
+                WHERE menor_id = ? FOR UPDATE
+            `, [id]);
             const formError = resolved.error || validateReceptionForm(datos) || materialSelection.error;
             if (formError) {
                 await connection.rollback();
@@ -768,11 +859,17 @@ export default function createGuarderiaRouter(pool, requireCsrf, { now = () => n
                 birthDate: menor.fecha_nacimiento,
                 operationDate: operacion.date,
                 operationTime: operacion.time,
-                blockingItems: materialSelection.blockingItems,
+                blockingItems: [...materialSelection.blockingItems, ...exhaustedSupplyItems(supplyRows)],
                 acceptedToday: acceptedRows.length > 0,
                 form: datos,
                 allowLateForTesting: submitted.permitir_tarde_prueba && testLateEntryEnabled
             });
+            const inscripcion = await loadActiveEnrollment(connection, id);
+            const groupIssue = groupAdmissionIssue(inscripcion, menor.fecha_nacimiento, operacion.date);
+            if (groupIssue) {
+                decision.accepted = false;
+                decision.reasons.push(groupIssue);
+            }
 
             const llegadaTardia = decision.accepted && operacion.time > '09:00:00'
                 && submitted.permitir_tarde_prueba;
@@ -782,7 +879,7 @@ export default function createGuarderiaRouter(pool, requireCsrf, { now = () => n
                     portador_nombre, portador_relacion, gafete_invitado,
                     lesion, lesion_descripcion, lesion_origen, enfermo, receta_presentada,
                     medico_nombre, medico_cedula, fecha_revision, receta_vigente_hasta,
-                    autoriza_convivencia, tratamiento, medicamento_nombre,
+                    autoriza_convivencia, tratamiento, medicamento_nombre, medicamento_via,
                     medicamento_dosis, medicamento_horario, medicamento_cantidad,
                     medicamento_dosis_cantidad, medicamento_dosis_unidad,
                     medicamento_cantidad_numero, medicamento_presentacion,
@@ -790,7 +887,7 @@ export default function createGuarderiaRouter(pool, requireCsrf, { now = () => n
                     dosificador_entregado, restriccion_alimenticia, restriccion_inicio,
                     restriccion_fin, motivos_json, registrado_por,
                     llegada_tardia, motivo_atraso
-                ) VALUES (${Array(37).fill('?').join(', ')})
+                ) VALUES (${Array(38).fill('?').join(', ')})
             `, [
                 id, operacion.date, operacion.time,
                 decision.accepted ? 'aceptado' : 'rechazado',
@@ -801,6 +898,7 @@ export default function createGuarderiaRouter(pool, requireCsrf, { now = () => n
                 emptyToNull(datos.fecha_revision), emptyToNull(datos.receta_vigente_hasta),
                 datos.autoriza_convivencia, emptyToNull(datos.tratamiento),
                 emptyToNull(datos.medicamento_nombre),
+                emptyToNull(datos.medicamento_via),
                 datos.medicamento_dosis_cantidad && datos.medicamento_dosis_unidad
                     ? `${datos.medicamento_dosis_cantidad} ${datos.medicamento_dosis_unidad}` : null,
                 emptyToNull(datos.medicamento_horario),
@@ -836,6 +934,13 @@ export default function createGuarderiaRouter(pool, requireCsrf, { now = () => n
                 if (updated.affectedRows !== materialSelection.deliveredIds.length) {
                     throw new Error('Los materiales pendientes cambiaron durante la recepción.');
                 }
+            }
+            if (decision.accepted) {
+                await connection.execute(`
+                    UPDATE materiales_menor
+                    SET dias_restantes = dias_restantes - 1
+                    WHERE menor_id = ? AND activo = TRUE AND dias_restantes > 0
+                `, [id]);
             }
             await connection.commit();
             req.session.flash = decision.accepted

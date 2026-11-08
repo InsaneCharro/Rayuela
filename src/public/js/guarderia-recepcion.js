@@ -63,7 +63,7 @@ if (receptionForm) {
             const medicineActive = prescription.medicamento_nombre
                 && prescription.medicamento_inicio <= operationDate
                 && prescription.medicamento_fin >= operationDate;
-            for (const key of ['medicamento_nombre', 'medicamento_dosis_cantidad', 'medicamento_dosis_unidad', 'medicamento_cantidad_numero', 'medicamento_presentacion', 'medicamento_inicio', 'medicamento_fin']) {
+            for (const key of ['medicamento_nombre', 'medicamento_via', 'medicamento_dosis_cantidad', 'medicamento_dosis_unidad', 'medicamento_cantidad_numero', 'medicamento_presentacion', 'medicamento_inicio', 'medicamento_fin']) {
                 setValue(key, medicineActive ? prescription[key] : '');
             }
             const times = medicineActive

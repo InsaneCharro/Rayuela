@@ -1,0 +1,21 @@
+<%- include('_top') %>
+
+<header class="mb-4"><div class="page-eyebrow">Mi jornada · Sprint 3</div><h1 class="page-title">Mis grupos</h1><p class="page-description">Consulta únicamente los grupos que la administración te asignó.</p></header>
+
+<% if (!groups.length) { %>
+    <section class="content-card p-4"><p class="mb-0 text-secondary">Todavía no tienes un grupo asignado. La administración puede asignártelo desde Salas y grupos.</p></section>
+<% } else { %>
+    <div class="row g-4">
+        <% for (const group of groups) { %>
+            <article class="col-lg-6"><div class="content-card p-4 h-100">
+                <div class="page-eyebrow"><%= group.sala_nombre %></div>
+                <h2 class="h4 fw-bold"><%= group.nombre %></h2>
+                <p class="text-secondary"><%= bandLabels[group.banda_edad] %></p>
+                <p><strong><%= group.inscritos %></strong> menores inscritos · cupo <%= group.cupo %></p>
+                <a class="btn btn-primary" href="/guarderia/mis-grupos/<%= group.id %>">Ver menores</a>
+            </div></article>
+        <% } %>
+    </div>
+<% } %>
+
+<%- include('_bottom') %>

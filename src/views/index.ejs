@@ -15,16 +15,18 @@
             <header class="mb-4">
                 <div class="page-eyebrow"><%= usuario ? 'Tu espacio de trabajo' : 'Bienvenido a la guardería' %></div>
                 <h1 class="page-title"><%= usuario ? `¡Hola, ${usuario.nombre}!` : 'Cuidamos cada llegada' %></h1>
-                <p class="page-description"><%= usuario ? 'Todo listo para acompañar una nueva jornada en recepción.' : 'Un espacio claro y amable para registrar la llegada de cada menor.' %></p>
+                <p class="page-description"><%= usuario?.rol === 'responsable' ? 'Consulta los grupos y menores a tu cargo.' : usuario ? 'Todo listo para acompañar una nueva jornada en recepción.' : 'Un espacio claro y amable para registrar la llegada de cada menor.' %></p>
             </header>
 
             <section class="dashboard-hero mb-4" aria-labelledby="hero-heading">
                 <div class="dashboard-hero__copy">
                     <span class="soft-pill mb-3"><i class="bi bi-sun-fill" aria-hidden="true"></i> <%= usuario ? 'Una nueva jornada comienza' : 'Bienvenidos a nuestro espacio' %></span>
                     <h2 id="hero-heading" class="mb-3"><%= usuario ? 'Cada pequeño merece una gran bienvenida.' : 'Una bienvenida cálida para cada pequeño.' %></h2>
-                    <p class="mb-4"><%= usuario ? 'Consulta sus datos, revisa lo que necesita y registra su llegada en un solo lugar.' : 'Acompañamos la recepción con información ordenada, cuidado y atención a cada detalle.' %></p>
+                    <p class="mb-4"><%= usuario?.rol === 'responsable' ? 'Revisa la lista de menores inscritos en cada grupo que te fue asignado.' : usuario ? 'Consulta sus datos, revisa lo que necesita y registra su llegada en un solo lugar.' : 'Acompañamos la recepción con información ordenada, cuidado y atención a cada detalle.' %></p>
                     <div class="d-flex flex-wrap gap-2">
-                        <% if (usuario) { %>
+                        <% if (usuario?.rol === 'responsable') { %>
+                            <a class="btn btn-primary px-4" href="/guarderia/mis-grupos"><i class="bi bi-people-fill me-2" aria-hidden="true"></i>Ver mis grupos</a>
+                        <% } else if (usuario) { %>
                             <a class="btn btn-primary px-4" href="/guarderia"><i class="bi bi-clipboard-heart me-2" aria-hidden="true"></i>Ir a recepción</a>
                             <a class="btn btn-light px-4" href="/guarderia/menores/nuevo">Registrar menor</a>
                         <% } else { %>
@@ -35,7 +37,7 @@
                 <img class="dashboard-hero__art" src="/img/guarderia-escena.svg" alt="" aria-hidden="true">
             </section>
 
-            <section class="mb-3" aria-label="Actividades principales">
+            <% if (usuario?.rol !== 'responsable') { %><section class="mb-3" aria-label="Actividades principales">
                 <div class="section-heading">
                     <div><span class="section-kicker">Paso a paso</span><h2 class="h4">Una recepción con todo en orden</h2></div>
                 </div>
@@ -65,7 +67,7 @@
                         </article>
                     </div>
                 </div>
-            </section>
+            </section><% } %>
         </main>
     </div>
 

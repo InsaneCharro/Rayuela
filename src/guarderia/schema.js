@@ -162,6 +162,7 @@ export async function initializeGuarderiaTables(pool) {
             autoriza_convivencia BOOLEAN NOT NULL DEFAULT FALSE,
             tratamiento TEXT NULL,
             medicamento_nombre VARCHAR(160) NULL,
+            medicamento_via ENUM('ORAL', 'TÓPICA') NULL,
             medicamento_dosis VARCHAR(100) NULL,
             medicamento_dosis_cantidad DECIMAL(10,3) NULL,
             medicamento_dosis_unidad VARCHAR(20) NULL,
@@ -205,6 +206,7 @@ export async function initializeGuarderiaTables(pool) {
     `);
     const existingReceptionColumns = new Set(receptionColumns.map((row) => row.COLUMN_NAME));
     const receptionDefinitions = {
+        medicamento_via: "ENUM('ORAL', 'TÓPICA') NULL",
         medicamento_dosis_cantidad: 'DECIMAL(10,3) NULL',
         medicamento_dosis_unidad: 'VARCHAR(20) NULL',
         medicamento_cantidad_numero: 'DECIMAL(10,3) NULL',
@@ -253,6 +255,158 @@ export async function initializeGuarderiaTables(pool) {
             CONSTRAINT identificaciones_menor_fk FOREIGN KEY (menor_id)
                 REFERENCES menores(id) ON DELETE CASCADE,
             CONSTRAINT identificaciones_usuario_fk FOREIGN KEY (registrado_por)
+                REFERENCES usuarios(id) ON DELETE SET NULL
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    `);
+
+    await pool.query(`
+        CREATE TABLE IF NOT EXISTS salas (
+            id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+            nombre VARCHAR(100) NOT NULL,
+            cupo SMALLINT UNSIGNED NOT NULL,
+            activa BOOLEAN NOT NULL DEFAULT TRUE,
+            creada_por INT UNSIGNED NULL,
+            created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (id),
+            UNIQUE KEY salas_nombre_unico (nombre),
+            CONSTRAINT salas_creada_por_fk FOREIGN KEY (creada_por)
+                REFERENCES usuarios(id) ON DELETE SET NULL,
+            CONSTRAINT salas_cupo_valido CHECK (cupo BETWEEN 1 AND 999)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    `);
+
+    await pool.query(`
+        CREATE TABLE IF NOT EXISTS grupos (
+            id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+            nombre VARCHAR(100) NOT NULL,
+            banda_edad ENUM('BEBES', 'UNO_DOS', 'DOS_TRES', 'TRES_CUATRO') NOT NULL,
+            sala_id BIGINT UNSIGNED NOT NULL,
+            responsable_id INT UNSIGNED NULL,
+            activo BOOLEAN NOT NULL DEFAULT TRUE,
+            creado_por INT UNSIGNED NULL,
+            created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            PRIMARY KEY (id),
+            KEY grupos_sala_activo_idx (sala_id, activo),
+            KEY grupos_responsable_idx (responsable_id, activo),
+            CONSTRAINT grupos_sala_fk FOREIGN KEY (sala_id) REFERENCES salas(id),
+            CONSTRAINT grupos_responsable_fk FOREIGN KEY (responsable_id)
+                REFERENCES usuarios(id) ON DELETE SET NULL,
+            CONSTRAINT grupos_creado_por_fk FOREIGN KEY (creado_por)
+                REFERENCES usuarios(id) ON DELETE SET NULL
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    `);
+
+    await pool.query(`
+        CREATE TABLE IF NOT EXISTS inscripciones_grupo (
+            id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+            menor_id BIGINT UNSIGNED NOT NULL,
+            grupo_id BIGINT UNSIGNED NOT NULL,
+            inicio_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            fin_at DATETIME NULL,
+            motivo_fin VARCHAR(255) NULL,
+            asignado_por INT UNSIGNED NULL,
+            menor_activo_id BIGINT UNSIGNED GENERATED ALWAYS AS
+                (CASE WHEN fin_at IS NULL THEN menor_id ELSE NULL END) STORED,
+            PRIMARY KEY (id),
+            UNIQUE KEY inscripciones_menor_activo_unico (menor_activo_id),
+            KEY inscripciones_grupo_activas_idx (grupo_id, fin_at),
+            KEY inscripciones_menor_historial_idx (menor_id, inicio_at),
+            CONSTRAINT inscripciones_menor_fk FOREIGN KEY (menor_id) REFERENCES menores(id),
+            CONSTRAINT inscripciones_grupo_fk FOREIGN KEY (grupo_id) REFERENCES grupos(id),
+            CONSTRAINT inscripciones_usuario_fk FOREIGN KEY (asignado_por)
+                REFERENCES usuarios(id) ON DELETE SET NULL
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    `);
+
+    await pool.query(`
+        CREATE TABLE IF NOT EXISTS cambios_responsable_grupo (
+            id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+            grupo_id BIGINT UNSIGNED NOT NULL,
+            responsable_anterior_id INT UNSIGNED NULL,
+            responsable_nuevo_id INT UNSIGNED NULL,
+            cambiado_por INT UNSIGNED NULL,
+            changed_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (id),
+            KEY cambios_responsable_grupo_idx (grupo_id, changed_at),
+            CONSTRAINT cambios_responsable_grupo_fk FOREIGN KEY (grupo_id) REFERENCES grupos(id),
+            CONSTRAINT cambios_responsable_anterior_fk FOREIGN KEY (responsable_anterior_id)
+                REFERENCES usuarios(id) ON DELETE SET NULL,
+            CONSTRAINT cambios_responsable_nuevo_fk FOREIGN KEY (responsable_nuevo_id)
+                REFERENCES usuarios(id) ON DELETE SET NULL,
+            CONSTRAINT cambios_responsable_admin_fk FOREIGN KEY (cambiado_por)
+                REFERENCES usuarios(id) ON DELETE SET NULL
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    `);
+
+    await pool.query(`
+        CREATE TABLE IF NOT EXISTS jornada_registros (
+            id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+            grupo_id BIGINT UNSIGNED NOT NULL,
+            menor_id BIGINT UNSIGNED NOT NULL,
+            tipo ENUM('actividad', 'incidente') NOT NULL,
+            ocurrido_at DATETIME NOT NULL,
+            descripcion TEXT NOT NULL,
+            accion_tomada TEXT NULL,
+            registrado_por INT UNSIGNED NULL,
+            created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (id),
+            KEY jornada_grupo_fecha_idx (grupo_id, ocurrido_at),
+            KEY jornada_menor_fecha_idx (menor_id, ocurrido_at),
+            CONSTRAINT jornada_grupo_fk FOREIGN KEY (grupo_id) REFERENCES grupos(id),
+            CONSTRAINT jornada_menor_fk FOREIGN KEY (menor_id) REFERENCES menores(id),
+            CONSTRAINT jornada_usuario_fk FOREIGN KEY (registrado_por)
+                REFERENCES usuarios(id) ON DELETE SET NULL
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    `);
+
+    const [journalColumns] = await pool.execute(`
+        SELECT COLUMN_NAME FROM information_schema.COLUMNS
+        WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'jornada_registros'
+    `);
+    if (!journalColumns.some((row) => row.COLUMN_NAME === 'accion_tomada')) {
+        await pool.query('ALTER TABLE jornada_registros ADD COLUMN accion_tomada TEXT NULL AFTER descripcion');
+    }
+
+    await pool.query(`
+        CREATE TABLE IF NOT EXISTS materiales_menor (
+            id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+            menor_id BIGINT UNSIGNED NOT NULL,
+            tipo ENUM('panales', 'leche') NOT NULL,
+            dias_restantes SMALLINT UNSIGNED NOT NULL DEFAULT 0,
+            activo BOOLEAN NOT NULL DEFAULT TRUE,
+            actualizado_por INT UNSIGNED NULL,
+            updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            PRIMARY KEY (id),
+            UNIQUE KEY materiales_menor_tipo_unico (menor_id, tipo),
+            KEY materiales_menor_alerta_idx (activo, dias_restantes),
+            CONSTRAINT materiales_menor_fk FOREIGN KEY (menor_id) REFERENCES menores(id) ON DELETE CASCADE,
+            CONSTRAINT materiales_menor_usuario_fk FOREIGN KEY (actualizado_por)
+                REFERENCES usuarios(id) ON DELETE SET NULL,
+            CONSTRAINT materiales_menor_dias_validos CHECK (dias_restantes BETWEEN 0 AND 365)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    `);
+
+    await pool.query(`
+        CREATE TABLE IF NOT EXISTS administraciones_medicamento (
+            id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+            recepcion_id BIGINT UNSIGNED NOT NULL,
+            grupo_id BIGINT UNSIGNED NOT NULL,
+            menor_id BIGINT UNSIGNED NOT NULL,
+            horario_programado TIME NOT NULL,
+            administrado BOOLEAN NOT NULL,
+            hora_administracion DATETIME NOT NULL,
+            observacion TEXT NOT NULL,
+            registrado_por INT UNSIGNED NULL,
+            created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (id),
+            UNIQUE KEY medicamento_dosis_unica (recepcion_id, horario_programado),
+            KEY medicamento_grupo_fecha_idx (grupo_id, hora_administracion),
+            CONSTRAINT medicamento_admin_recepcion_fk FOREIGN KEY (recepcion_id)
+                REFERENCES recepciones(id) ON DELETE CASCADE,
+            CONSTRAINT medicamento_admin_grupo_fk FOREIGN KEY (grupo_id) REFERENCES grupos(id),
+            CONSTRAINT medicamento_admin_menor_fk FOREIGN KEY (menor_id) REFERENCES menores(id),
+            CONSTRAINT medicamento_admin_usuario_fk FOREIGN KEY (registrado_por)
                 REFERENCES usuarios(id) ON DELETE SET NULL
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
     `);

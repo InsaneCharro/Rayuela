@@ -1,0 +1,97 @@
+<%- include('_top') %>
+
+<header class="mb-4"><a class="small text-decoration-none" href="/guarderia/mis-grupos"><i class="bi bi-arrow-left me-1" aria-hidden="true"></i>Mis grupos</a><div class="page-eyebrow mt-3"><%= group.sala_nombre %> · <%= bandLabel %></div><h1 class="page-title"><%= group.nombre %></h1><p class="page-description"><%= children.length %> menores inscritos · cupo <%= group.cupo %></p></header>
+
+<% if (flash) { %><div class="alert alert-<%= flash.type %>" role="status"><%= flash.message %></div><% } %>
+
+<section class="content-card p-4" aria-labelledby="menores-grupo-heading">
+    <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-3">
+        <div><h2 class="h5 fw-bold mb-1" id="menores-grupo-heading">Jornada de hoy</h2><p class="text-secondary small mb-0">Registra actividades e incidentes por menor; cada entrada queda ligada a tu cuenta.</p></div>
+        <span class="badge text-bg-light border"><%= today %></span>
+    </div>
+    <% if (!children.length) { %><p class="text-secondary mb-0">Aún no hay menores inscritos en este grupo.</p><% } else { %>
+        <div class="d-grid gap-3">
+            <% for (const child of children) { const entries = entriesByChild.get(String(child.id)) || []; %>
+                <article class="border rounded-4 p-3 p-md-4">
+                    <header class="d-flex flex-wrap justify-content-between align-items-start gap-2">
+                        <div><h3 class="h6 fw-bold mb-1"><%= child.nombre %> <%= child.apellidos %></h3><small class="text-secondary">Ficha #<%= child.id %> · Nacimiento: <%= child.fecha_nacimiento %></small></div>
+                        <span class="badge text-bg-light border"><%= entries.length %> registros hoy</span>
+                    </header>
+                    <details class="mt-3">
+                        <summary class="btn btn-sm btn-outline-primary">Registrar actividad o incidente</summary>
+                        <form action="/guarderia/mis-grupos/<%= group.id %>/jornada" method="post" class="row g-3 mt-1">
+                            <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+                            <input type="hidden" name="menor_id" value="<%= child.id %>">
+                            <div class="col-md-4"><label class="form-label" for="tipo_<%= child.id %>">Tipo de registro</label><select class="form-select" id="tipo_<%= child.id %>" name="tipo" required><option value="actividad">Actividad / observación</option><option value="incidente">Incidente</option></select></div>
+                            <div class="col-md-4"><label class="form-label" for="fecha_<%= child.id %>">Fecha</label><input class="form-control" id="fecha_<%= child.id %>" name="fecha" type="date" value="<%= today %>" max="<%= today %>" required></div>
+                            <div class="col-md-4"><label class="form-label" for="hora_<%= child.id %>">Hora</label><input class="form-control" id="hora_<%= child.id %>" name="hora" type="time" value="<%= currentTime %>" required></div>
+                            <div class="col-12"><label class="form-label" for="descripcion_<%= child.id %>">Descripción</label><textarea class="form-control" id="descripcion_<%= child.id %>" name="descripcion" rows="2" maxlength="2000" required placeholder="Describe lo ocurrido, por ejemplo, hora de despertar o una caída."></textarea><small class="text-secondary">En incidentes, registra sólo la información de este menor; evita incluir nombres de otros niños.</small></div>
+                            <div class="col-12"><label class="form-label" for="accion_<%= child.id %>">Acción tomada</label><textarea class="form-control" id="accion_<%= child.id %>" name="accion_tomada" rows="2" maxlength="2000" required placeholder="Describe la atención o seguimiento realizado."></textarea></div>
+                            <div class="col-12"><button class="btn btn-primary" type="submit">Guardar registro</button></div>
+                        </form>
+                    </details>
+                    <% if (entries.length) { %>
+                        <ol class="list-unstyled border-top mt-3 mb-0 pt-2">
+                            <% for (const entry of entries) { %>
+                                <li class="d-flex gap-3 py-2 border-bottom">
+                                    <time class="small text-secondary text-nowrap" datetime="<%= entry.fecha %>T<%= entry.hora %>"><%= entry.hora %></time>
+                                    <div><span class="badge text-bg-<%= entry.tipo === 'incidente' ? 'warning' : 'info' %>"><%= entry.tipo === 'incidente' ? 'Incidente' : 'Actividad' %></span><p class="mb-1 mt-1"><%= entry.descripcion %></p><p class="small mb-1"><strong>Acción tomada:</strong> <%= entry.accion_tomada %></p><small class="text-secondary"><%= entry.responsable_nombre || 'Personal' %><%= entry.responsable_apellido ? ` ${entry.responsable_apellido}` : '' %></small></div>
+                                </li>
+                            <% } %>
+                        </ol>
+                    <% } else { %><p class="small text-secondary mt-3 mb-0">No hay registros para hoy.</p><% } %>
+                    <% const supplies = suppliesByChild.get(String(child.id)) || {}; %>
+                    <details class="mt-3 border-top pt-3">
+                        <summary class="fw-semibold">Control de pañales y leche</summary>
+                        <p class="small text-secondary mt-2">Actualiza la estimación de días que quedan. El sistema avisa con tres días o menos y bloquea la recepción cuando se agotan.</p>
+                        <div class="row g-3">
+                            <% for (const material of [
+                                { key: 'panales', label: 'Pañales' }, { key: 'leche', label: 'Leche' }
+                            ]) { const supply = supplies[material.key]; const enabled = supply ? Boolean(supply.activo) : false; %>
+                                <div class="col-lg-6">
+                                    <% if (enabled && Number(supply.dias_restantes) === 0) { %><div class="alert alert-danger small py-2 mb-2">Se agotó: la recepción queda bloqueada hasta actualizar la existencia.</div>
+                                    <% } else if (enabled && Number(supply.dias_restantes) <= 3) { %><div class="alert alert-warning small py-2 mb-2">Quedan <%= supply.dias_restantes %> días; hay que reponer <%= material.label.toLowerCase('es-MX') %>.</div><% } %>
+                                    <form action="/guarderia/mis-grupos/<%= group.id %>/materiales" method="post" class="border rounded-3 p-3">
+                                        <input type="hidden" name="_csrf" value="<%= csrfToken %>"><input type="hidden" name="menor_id" value="<%= child.id %>"><input type="hidden" name="tipo" value="<%= material.key %>">
+                                        <div class="d-flex align-items-center justify-content-between gap-2 mb-2"><strong><%= material.label %></strong><div class="form-check"><input class="form-check-input" id="activo_<%= child.id %>_<%= material.key %>" name="activo" type="checkbox" <%= enabled ? 'checked' : '' %>><label class="form-check-label small" for="activo_<%= child.id %>_<%= material.key %>">Requiere seguimiento</label></div></div>
+                                        <label class="form-label small" for="dias_<%= child.id %>_<%= material.key %>">Días restantes</label>
+                                        <div class="input-group"><input class="form-control" id="dias_<%= child.id %>_<%= material.key %>" name="dias_restantes" type="number" min="0" max="365" value="<%= enabled ? supply.dias_restantes : 0 %>" required><button class="btn btn-outline-primary" type="submit">Actualizar</button></div>
+                                        <% if (enabled && supply.actualizado) { %><small class="text-secondary d-block mt-1">Actualizado: <%= supply.actualizado %></small><% } %>
+                                    </form>
+                                </div>
+                            <% } %>
+                        </div>
+                    </details>
+                    <% const doses = schedulesByChild.get(String(child.id)) || []; %>
+                    <% if (doses.length) { %>
+                        <details class="mt-3 border-top pt-3">
+                            <summary class="fw-semibold">Medicamentos de hoy (<%= doses.length %> horarios)</summary>
+                            <div class="d-grid gap-2 mt-2">
+                                <% for (const dose of doses) { %>
+                                    <div class="border rounded-3 p-3">
+                                        <div class="d-flex flex-wrap justify-content-between gap-2"><strong><%= dose.medicamento_nombre %> · <%= dose.medicamento_dosis_cantidad %> <%= dose.medicamento_dosis_unidad %> · vía <%= dose.medicamento_via %></strong><span class="badge text-bg-light border">Indicado: <%= dose.horario_programado %></span></div>
+                                        <% if (dose.administration) { %>
+                                            <p class="small mt-2 mb-1"><span class="badge text-bg-<%= dose.administration.administrado ? 'success' : 'warning' %>"><%= dose.administration.administrado ? 'Administrada' : 'No administrada' %></span> · <%= dose.administration.hora_administracion %></p>
+                                            <p class="small mb-1"><%= dose.administration.observacion %></p>
+                                            <small class="text-secondary">Registró <%= dose.administration.registrado_nombre || 'personal' %><%= dose.administration.registrado_apellido ? ` ${dose.administration.registrado_apellido}` : '' %></small>
+                                        <% } else if (dose.horario_programado <= currentTime) { %>
+                                            <form action="/guarderia/mis-grupos/<%= group.id %>/medicamentos/<%= dose.recepcion_id %>" method="post" class="row g-2 mt-1">
+                                                <input type="hidden" name="_csrf" value="<%= csrfToken %>"><input type="hidden" name="horario_programado" value="<%= dose.horario_programado %>">
+                                                <div class="col-md-4"><label class="form-label small" for="resultado_<%= dose.recepcion_id %>_<%= dose.horario_programado.replace(':', '') %>">Resultado</label><select class="form-select form-select-sm" id="resultado_<%= dose.recepcion_id %>_<%= dose.horario_programado.replace(':', '') %>" name="administrado" required><option value="">Selecciona</option><option value="si">Se administró</option><option value="no">No se administró</option></select></div>
+                                                <div class="col-md-4"><label class="form-label small" for="hora_dosis_<%= dose.recepcion_id %>_<%= dose.horario_programado.replace(':', '') %>">Hora real</label><input class="form-control form-control-sm" id="hora_dosis_<%= dose.recepcion_id %>_<%= dose.horario_programado.replace(':', '') %>" name="hora_administracion" type="time" min="<%= dose.horario_programado %>" max="<%= currentTime %>" value="<%= currentTime %>" required></div>
+                                                <div class="col-md-4"><label class="form-label small" for="observacion_<%= dose.recepcion_id %>_<%= dose.horario_programado.replace(':', '') %>">Observación</label><input class="form-control form-control-sm" id="observacion_<%= dose.recepcion_id %>_<%= dose.horario_programado.replace(':', '') %>" name="observacion" maxlength="2000" required></div>
+                                                <div class="col-12"><button class="btn btn-sm btn-primary" type="submit">Guardar dosis</button></div>
+                                            </form>
+                                        <% } else { %><p class="small text-secondary mb-0 mt-2">La dosis todavía no corresponde.</p><% } %>
+                                    </div>
+                                <% } %>
+                            </div>
+                        </details>
+                    <% } %>
+                </article>
+            <% } %>
+        </div>
+    <% } %>
+</section>
+
+<%- include('_bottom') %>

@@ -46,6 +46,7 @@
                                 <tr>
                                     <th class="ps-4" scope="col">Usuario</th>
                                     <th scope="col">Correo electrónico</th>
+                                    <th scope="col">Rol</th>
                                     <th scope="col">Fecha de alta</th>
                                     <th class="text-end pe-4" scope="col">Acciones</th>
                                 </tr>
@@ -55,7 +56,7 @@
                                     <tr>
                                         <td class="ps-4">
                                             <div class="d-flex align-items-center gap-3">
-                                                <span class="user-table-avatar"><%= `${(usuario.nombre || '?').charAt(0)}${(usuario.apellido || '').charAt(0)}`.toUpperCase() %></span>
+                                                <span class="user-table-avatar"><% if (usuario.tiene_foto) { %><img src="/usuarios/<%= usuario.id %>/foto" alt="" width="40" height="40" style="object-fit:cover;border-radius:50%"><% } else { %><%= `${(usuario.nombre || '?').charAt(0)}${(usuario.apellido || '').charAt(0)}`.toUpperCase() %><% } %></span>
                                                 <div>
                                                     <div class="fw-semibold">
                                                         <%= usuario.nombre %> <%= usuario.apellido %>
@@ -68,6 +69,7 @@
                                             </div>
                                         </td>
                                         <td><a class="text-decoration-none" href="mailto:<%= usuario.email %>"><%= usuario.email %></a></td>
+                                        <td><span class="badge text-bg-light border"><%= usuario.rol %></span></td>
                                         <td class="text-secondary"><%= formatearFecha(usuario.created_at) %></td>
                                         <td class="text-end pe-4 text-nowrap">
                                             <a class="btn btn-sm btn-light border" href="/usuarios/<%= usuario.id %>/editar" aria-label="Editar a <%= usuario.nombre %>">

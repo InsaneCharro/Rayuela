@@ -8,9 +8,16 @@ import { localOperationTime } from '../src/guarderia/rules.js';
 
 const base = process.env.SMOKE_BASE_URL || 'http://127.0.0.1:3000';
 const email = `qa-guarderia-${randomBytes(5).toString('hex')}@example.test`;
+const staffEmail = `qa-responsable-${randomBytes(5).toString('hex')}@example.test`;
+const secondStaffEmail = `qa-responsable-${randomBytes(5).toString('hex')}@example.test`;
 const password = randomBytes(18).toString('hex');
 let cookie = '';
 let childId = null;
+let secondChildId = null;
+let roomId = null;
+let groupId = null;
+let secondRoomId = null;
+let secondGroupId = null;
 
 async function request(path, { method = 'GET', fields, files } = {}) {
     const headers = cookie ? { Cookie: cookie } : {};
@@ -247,6 +254,167 @@ try {
     assert.equal(editedRows[0].apellidos, 'TEMPORAL REVISADO');
     assert.equal(editedRows[0].madre_telefono, '4779999999');
 
+    const beforeEnrollment = await request(`/guarderia/menores/${childId}/simular`);
+    const unassigned = await request(`/guarderia/menores/${childId}/simular`, {
+        method: 'POST', fields: {
+            _csrf: csrf(beforeEnrollment.html), fecha_simulada: today,
+            hora_simulada: '08:30', portador_opcion: 'madre'
+        }
+    });
+    assert.match(unassigned.html, /se rechazaría la recepción/);
+    assert.match(unassigned.html, /inscripción activa en un grupo/);
+
+    const staffForm = await request('/usuarios/nuevo');
+    const staffCreated = await request('/usuarios', { method: 'POST', fields: {
+        _csrf: csrf(staffForm.html), nombre: 'Responsable', apellido: 'QA',
+        email: staffEmail, password, rol: 'responsable'
+    } });
+    assert.equal(staffCreated.response.status, 302);
+    const [[staff]] = await database.execute('SELECT id, rol FROM usuarios WHERE email = ?', [staffEmail]);
+    assert.equal(staff.rol, 'responsable');
+    const staffEdit = await request(`/usuarios/${staff.id}/editar`);
+    assert.match(staffEdit.html, /Foto de identificación/);
+    const staffPhoto = await sharp({ create: {
+        width: 3, height: 3, channels: 3, background: '#6e8f82'
+    } }).png().toBuffer();
+    const staffPhotoSaved = await request(`/usuarios/${staff.id}/foto`, {
+        method: 'POST', fields: { _csrf: csrf(staffEdit.html) },
+        files: { foto: new Blob([staffPhoto], { type: 'image/png' }) }
+    });
+    assert.equal(staffPhotoSaved.response.status, 302);
+    assert.equal((await request(`/usuarios/${staff.id}/foto`)).response.status, 200);
+
+    const roomName = `SALA QA ${randomBytes(4).toString('hex')}`.toUpperCase();
+    const groupName = `GRUPO QA ${randomBytes(4).toString('hex')}`.toUpperCase();
+    const groupsPage = await request('/guarderia/grupos');
+    assert.equal(groupsPage.response.status, 200);
+    const roomCreated = await request('/guarderia/grupos/salas', { method: 'POST', fields: {
+        _csrf: csrf(groupsPage.html), nombre: roomName, cupo: '1'
+    } });
+    assert.equal(roomCreated.response.status, 302);
+    const [[room]] = await database.execute('SELECT id FROM salas WHERE nombre = ?', [roomName]);
+    roomId = room.id;
+    const groupCreated = await request('/guarderia/grupos', { method: 'POST', fields: {
+        _csrf: csrf(groupsPage.html), nombre: groupName, banda_edad: 'DOS_TRES',
+        sala_id: String(roomId), responsable_id: String(staff.id)
+    } });
+    assert.equal(groupCreated.response.status, 302);
+    const [[group]] = await database.execute('SELECT id FROM grupos WHERE nombre = ? AND sala_id = ?', [groupName, roomId]);
+    groupId = group.id;
+    const assigned = await request(`/guarderia/menores/${childId}/grupo`, { method: 'POST', fields: {
+        _csrf: csrf(groupsPage.html), grupo_id: String(groupId)
+    } });
+    assert.equal(assigned.response.status, 302);
+    const [[assignment]] = await database.execute(`
+        SELECT grupo_id FROM inscripciones_grupo WHERE menor_id = ? AND fin_at IS NULL
+    `, [childId]);
+    assert.equal(Number(assignment.grupo_id), Number(groupId));
+
+    const adminCookie = cookie;
+    cookie = '';
+    const staffLoginForm = await request('/login');
+    const staffLogin = await request('/login', { method: 'POST', fields: {
+        _csrf: csrf(staffLoginForm.html), email: staffEmail, password
+    } });
+    assert.equal(staffLogin.response.status, 302);
+    const staffHome = await request('/');
+    assert.match(staffHome.html, /Ver mis grupos/);
+    assert.doesNotMatch(staffHome.html, /Registrar menor/);
+    assert.equal((await request('/guarderia')).response.headers.get('location'), '/guarderia/mis-grupos');
+    const staffGroups = await request('/guarderia/mis-grupos');
+    assert.equal(staffGroups.response.status, 200);
+    assert.match(staffGroups.html, new RegExp(groupName));
+    const staffRoster = await request(`/guarderia/mis-grupos/${groupId}`);
+    assert.equal(staffRoster.response.status, 200);
+    assert.match(staffRoster.html, /MENOR QA TEMPORAL REVISADO/);
+    assert.equal((await request(`/guarderia/menores/${childId}`)).response.status, 403);
+    assert.equal((await request('/usuarios')).response.status, 403);
+    const firstStaffCookie = cookie;
+    cookie = adminCookie;
+
+    const [otherChild] = await database.execute(`
+        INSERT INTO menores (nombre, apellidos, fecha_nacimiento)
+        VALUES ('OTRO QA', 'CUPO', '2024-07-01')
+    `);
+    secondChildId = otherChild.insertId;
+    const fullRoom = await request(`/guarderia/menores/${secondChildId}/grupo`, {
+        method: 'POST', fields: { _csrf: csrf(groupsPage.html), grupo_id: String(groupId) }
+    });
+    assert.equal(fullRoom.response.status, 302);
+    const [[fullRoomCount]] = await database.execute(`
+        SELECT COUNT(*) AS total FROM inscripciones_grupo WHERE menor_id = ? AND fin_at IS NULL
+    `, [secondChildId]);
+    assert.equal(Number(fullRoomCount.total), 0, 'Una sala llena no admite otra inscripción');
+
+    const secondRoomName = `SALA QA ${randomBytes(4).toString('hex')}`.toUpperCase();
+    const secondGroupName = `GRUPO QA ${randomBytes(4).toString('hex')}`.toUpperCase();
+    const secondRoomCreated = await request('/guarderia/grupos/salas', { method: 'POST', fields: {
+        _csrf: csrf(groupsPage.html), nombre: secondRoomName, cupo: '2'
+    } });
+    assert.equal(secondRoomCreated.response.status, 302);
+    const [[secondRoom]] = await database.execute('SELECT id FROM salas WHERE nombre = ?', [secondRoomName]);
+    secondRoomId = secondRoom.id;
+    const secondGroupCreated = await request('/guarderia/grupos', { method: 'POST', fields: {
+        _csrf: csrf(groupsPage.html), nombre: secondGroupName, banda_edad: 'DOS_TRES',
+        sala_id: String(secondRoomId), responsable_id: String(staff.id)
+    } });
+    assert.equal(secondGroupCreated.response.status, 302);
+    const [[secondGroup]] = await database.execute('SELECT id FROM grupos WHERE nombre = ? AND sala_id = ?',
+        [secondGroupName, secondRoomId]);
+    secondGroupId = secondGroup.id;
+    await request(`/guarderia/menores/${childId}/grupo`, { method: 'POST', fields: {
+        _csrf: csrf(groupsPage.html), grupo_id: String(secondGroupId)
+    } });
+    const [[beforeTransfer]] = await database.execute(`
+        SELECT grupo_id FROM inscripciones_grupo WHERE menor_id = ? AND fin_at IS NULL
+    `, [childId]);
+    assert.equal(Number(beforeTransfer.grupo_id), Number(groupId), 'El traslado exige motivo');
+    const transferred = await request(`/guarderia/menores/${childId}/grupo`, { method: 'POST', fields: {
+        _csrf: csrf(groupsPage.html), grupo_id: String(secondGroupId), motivo: 'Cambio de sala QA'
+    } });
+    assert.equal(transferred.response.status, 302);
+    const [enrollmentHistory] = await database.execute(`
+        SELECT grupo_id, fin_at, motivo_fin FROM inscripciones_grupo
+        WHERE menor_id = ? ORDER BY id
+    `, [childId]);
+    assert.equal(enrollmentHistory.length, 2);
+    assert.equal(Number(enrollmentHistory[1].grupo_id), Number(secondGroupId));
+    assert.equal(enrollmentHistory[1].fin_at, null);
+    assert.equal(enrollmentHistory[0].motivo_fin, 'CAMBIO DE SALA QA');
+    const transferredProfile = await request(`/guarderia/menores/${childId}`);
+    assert.match(transferredProfile.html, /Historial de grupos \(2\)/);
+    assert.match(transferredProfile.html, /Motivo del cambio: CAMBIO DE SALA QA/);
+
+    const secondStaffForm = await request('/usuarios/nuevo');
+    const secondStaffCreated = await request('/usuarios', { method: 'POST', fields: {
+        _csrf: csrf(secondStaffForm.html), nombre: 'Segunda', apellido: 'Responsable',
+        email: secondStaffEmail, password, rol: 'responsable'
+    } });
+    assert.equal(secondStaffCreated.response.status, 302);
+    const [[secondStaff]] = await database.execute('SELECT id FROM usuarios WHERE email = ?', [secondStaffEmail]);
+    const changedResponsible = await request(`/guarderia/grupos/${secondGroupId}/responsable`, {
+        method: 'POST', fields: {
+            _csrf: csrf(groupsPage.html), responsable_id: String(secondStaff.id)
+        }
+    });
+    assert.equal(changedResponsible.response.status, 302);
+    const [[change]] = await database.execute(`
+        SELECT responsable_anterior_id, responsable_nuevo_id, cambiado_por
+        FROM cambios_responsable_grupo WHERE grupo_id = ? ORDER BY id DESC LIMIT 1
+    `, [secondGroupId]);
+    assert.equal(Number(change.responsable_anterior_id), Number(staff.id));
+    assert.equal(Number(change.responsable_nuevo_id), Number(secondStaff.id));
+    assert.ok(change.cambiado_por);
+    cookie = firstStaffCookie;
+    assert.equal((await request(`/guarderia/mis-grupos/${secondGroupId}`)).response.status, 404);
+    cookie = '';
+    const secondLoginForm = await request('/login');
+    await request('/login', { method: 'POST', fields: {
+        _csrf: csrf(secondLoginForm.html), email: secondStaffEmail, password
+    } });
+    assert.equal((await request(`/guarderia/mis-grupos/${secondGroupId}`)).response.status, 200);
+    cookie = adminCookie;
+
     const simulationForm = await request(`/guarderia/menores/${childId}/simular`);
     const simulation = await request(`/guarderia/menores/${childId}/simular`, {
         method: 'POST',
@@ -360,7 +528,8 @@ try {
             medico_nombre: 'Dra. QA', medico_cedula: '123456',
             fecha_revision: today, receta_vigente_hasta: validTo,
             autoriza_convivencia: 'on', tratamiento: 'Jarabe QA',
-            medicamento_nombre: 'Jarabe QA', medicamento_dosis_cantidad: '5', medicamento_dosis_unidad: 'ML',
+            medicamento_nombre: 'Jarabe QA', medicamento_via: 'ORAL',
+            medicamento_dosis_cantidad: '5', medicamento_dosis_unidad: 'ML',
             medicamento_hora_1_hh: '08', medicamento_hora_1_mm: '30',
             medicamento_hora_2_hh: '14', medicamento_hora_2_mm: '00',
             medicamento_cantidad_numero: '1', medicamento_presentacion: 'FRASCO',
@@ -415,9 +584,19 @@ try {
     assert.equal(secondPage.response.status, 200);
     assert.match(secondPage.html, /Página 2 de 2/);
 
-    console.log('Smoke OK: ficha, miniatura, identificaciones con rol, lesión, horarios, presentación, receta e historial.');
+    console.log('Smoke OK: recepción, fotos, grupos, cupo, traslado, permisos del responsable, receta e historial.');
 } finally {
+    if (childId) await database.execute('DELETE FROM inscripciones_grupo WHERE menor_id = ?', [childId]);
+    if (secondChildId) await database.execute('DELETE FROM inscripciones_grupo WHERE menor_id = ?', [secondChildId]);
     if (childId) await database.execute('DELETE FROM menores WHERE id = ?', [childId]);
+    if (secondChildId) await database.execute('DELETE FROM menores WHERE id = ?', [secondChildId]);
+    if (secondGroupId) await database.execute('DELETE FROM cambios_responsable_grupo WHERE grupo_id = ?', [secondGroupId]);
+    if (secondGroupId) await database.execute('DELETE FROM grupos WHERE id = ?', [secondGroupId]);
+    if (groupId) await database.execute('DELETE FROM grupos WHERE id = ?', [groupId]);
+    if (secondRoomId) await database.execute('DELETE FROM salas WHERE id = ?', [secondRoomId]);
+    if (roomId) await database.execute('DELETE FROM salas WHERE id = ?', [roomId]);
+    await database.execute('DELETE FROM usuarios WHERE email = ?', [staffEmail]);
+    await database.execute('DELETE FROM usuarios WHERE email = ?', [secondStaffEmail]);
     await database.execute('DELETE FROM usuarios WHERE email = ?', [email]);
     await database.end();
 }
