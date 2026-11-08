@@ -4,14 +4,57 @@
 
 <% if (flash) { %><div class="alert alert-<%= flash.type %>" role="status"><%= flash.message %></div><% } %>
 
-<section class="content-card p-4" aria-labelledby="menores-grupo-heading">
+<% if (dosesToday.length) { %>
+    <% const pendientesDosis = dosesToday.filter((dose) => dose.estado === 'atrasada' || dose.estado === 'ahora').length; %>
+    <section class="content-card p-4 mb-4 <%= dosesToday.some((dose) => dose.estado === 'atrasada') ? 'border border-danger' : '' %>" aria-labelledby="dosis-hoy-heading">
+        <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-3">
+            <div><h2 class="h5 fw-bold mb-1" id="dosis-hoy-heading"><i class="bi bi-capsule me-2" aria-hidden="true"></i>Dosis de hoy</h2><p class="text-secondary small mb-0">Indicaciones de las recetas recibidas hoy. Una dosis se marca atrasada 30 minutos después de su horario si no se ha registrado.</p></div>
+            <span class="badge text-bg-<%= pendientesDosis ? 'warning' : 'light border' %>"><%= pendientesDosis %> <%= plural(pendientesDosis, 'pendiente', 'pendientes') %> · <%= currentTime %></span>
+        </div>
+        <ul class="list-unstyled mb-0">
+            <% for (const dose of dosesToday) { const estado = estadosDosis[dose.estado]; %>
+                <li class="d-flex flex-wrap align-items-center gap-2 gap-md-3 py-2 border-top">
+                    <strong class="text-nowrap"><%= dose.horario_programado %></strong>
+                    <span class="badge text-bg-<%= estado.color %>"><%= estado.label %></span>
+                    <span class="flex-grow-1"><strong><%= dose.menor_nombre %></strong> · <%= dose.medicamento_nombre %> <%= Number(dose.medicamento_dosis_cantidad) %> <%= dose.medicamento_dosis_unidad %> · vía <%= dose.medicamento_via %></span>
+                    <% if (dose.estado === 'atrasada' || dose.estado === 'ahora') { %><a class="btn btn-sm btn-<%= dose.estado === 'atrasada' ? 'danger' : 'primary' %>" href="#dosis-<%= dose.menor_id %>">Registrar</a>
+                    <% } else if (dose.administration) { %><small class="text-secondary">Registrada a las <%= dose.administration.hora_administracion %></small><% } %>
+                </li>
+            <% } %>
+        </ul>
+    </section>
+<% } %>
+
+<% const presentes = children.filter((child) => Number(child.presente) === 1); %>
+<% const ausentes = children.filter((child) => Number(child.presente) !== 1); %>
+<section class="content-card p-4 mb-4" aria-labelledby="menores-grupo-heading">
     <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-3">
-        <div><h2 class="h5 fw-bold mb-1" id="menores-grupo-heading">Jornada de hoy</h2><p class="text-secondary small mb-0">Registra actividades e incidentes por menor; cada entrada queda ligada a tu cuenta.</p></div>
-        <span class="badge text-bg-light border"><%= today %></span>
+        <div><h2 class="h5 fw-bold mb-1" id="menores-grupo-heading">Presentes hoy</h2><p class="text-secondary small mb-0">Menores con recepción aceptada hoy. Registra sus actividades, incidentes, síntomas y dosis; cada entrada queda ligada a tu cuenta.</p></div>
+        <span class="badge text-bg-success"><%= presentes.length %> de <%= children.length %> · <%= today %></span>
     </div>
-    <% if (!children.length) { %><p class="text-secondary mb-0">Aún no hay menores inscritos en este grupo.</p><% } else { %>
+    <% if (!children.length) { %><p class="text-secondary mb-0">Aún no hay menores inscritos en este grupo.</p>
+    <% } else if (!presentes.length) { %><p class="text-secondary mb-0">Todavía no se ha recibido a ningún menor de este grupo hoy.</p><% } else { %>
+        <details class="border rounded-4 p-3 p-md-4 mb-3 bg-light-subtle">
+            <summary class="fw-semibold"><i class="bi bi-people-fill me-2" aria-hidden="true"></i>Registrar actividad grupal</summary>
+            <p class="small text-secondary mt-2 mb-3">Una misma actividad para varios menores, por ejemplo "despertaron de la siesta" o "practicaron colores". Se guarda un registro por cada menor marcado. Los incidentes y síntomas se registran de forma individual.</p>
+            <form action="/guarderia/mis-grupos/<%= group.id %>/jornada-grupal" method="post" class="row g-3">
+                <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+                <fieldset class="col-12">
+                    <legend class="form-label fs-6 mb-2">Menores que participaron</legend>
+                    <div class="d-flex flex-wrap gap-3">
+                        <% for (const child of presentes) { %>
+                            <div class="form-check"><input class="form-check-input" type="checkbox" name="menor_ids" value="<%= child.id %>" id="grupal_<%= child.id %>" checked><label class="form-check-label" for="grupal_<%= child.id %>"><%= child.nombre %> <%= child.apellidos %></label></div>
+                        <% } %>
+                    </div>
+                </fieldset>
+                <div class="col-md-4"><label class="form-label" for="grupal_hora">Hora (hoy)</label><input class="form-control" id="grupal_hora" name="hora" type="time" value="<%= currentTime %>" max="<%= currentTime %>" required></div>
+                <div class="col-md-8"><label class="form-label" for="grupal_descripcion">Actividad</label><input class="form-control" id="grupal_descripcion" name="descripcion" maxlength="2000" required placeholder="Ejemplo: despertaron de la siesta"></div>
+                <div class="col-12"><label class="form-label" for="grupal_observacion">Observación (opcional)</label><input class="form-control" id="grupal_observacion" name="accion_tomada" maxlength="2000" placeholder="Algo que aplique a todos los marcados"></div>
+                <div class="col-12"><button class="btn btn-primary" type="submit">Guardar actividad grupal</button></div>
+            </form>
+        </details>
         <div class="d-grid gap-3">
-            <% for (const child of children) { const entries = entriesByChild.get(String(child.id)) || []; %>
+            <% for (const child of presentes) { const entries = entriesByChild.get(String(child.id)) || []; %>
                 <article class="border rounded-4 p-3 p-md-4">
                     <header class="d-flex flex-wrap justify-content-between align-items-start gap-2">
                         <div><h3 class="h6 fw-bold mb-1"><%= child.nombre %> <%= child.apellidos %></h3><small class="text-secondary">Ficha #<%= child.id %> · Nacimiento: <%= child.fecha_nacimiento %></small></div>
@@ -22,9 +65,8 @@
                         <form action="/guarderia/mis-grupos/<%= group.id %>/jornada" method="post" enctype="multipart/form-data" class="row g-3 mt-1">
                             <input type="hidden" name="_csrf" value="<%= csrfToken %>">
                             <input type="hidden" name="menor_id" value="<%= child.id %>">
-                            <div class="col-md-4"><label class="form-label" for="tipo_<%= child.id %>">Tipo de registro</label><select class="form-select" id="tipo_<%= child.id %>" name="tipo" required><option value="actividad">Actividad / observación</option><option value="incidente">Incidente</option><option value="sintoma">Síntoma</option></select></div>
-                            <div class="col-md-4"><label class="form-label" for="fecha_<%= child.id %>">Fecha</label><input class="form-control" id="fecha_<%= child.id %>" name="fecha" type="date" value="<%= today %>" max="<%= today %>" required></div>
-                            <div class="col-md-4"><label class="form-label" for="hora_<%= child.id %>">Hora</label><input class="form-control" id="hora_<%= child.id %>" name="hora" type="time" value="<%= currentTime %>" required></div>
+                            <div class="col-md-6"><label class="form-label" for="tipo_<%= child.id %>">Tipo de registro</label><select class="form-select" id="tipo_<%= child.id %>" name="tipo" required><option value="actividad">Actividad / observación</option><option value="incidente">Incidente</option><option value="sintoma">Síntoma</option></select></div>
+                            <div class="col-md-6"><label class="form-label" for="hora_<%= child.id %>">Hora (hoy)</label><input class="form-control" id="hora_<%= child.id %>" name="hora" type="time" value="<%= currentTime %>" max="<%= currentTime %>" required></div>
                             <div class="col-12"><label class="form-label" for="descripcion_<%= child.id %>">Descripción</label><textarea class="form-control" id="descripcion_<%= child.id %>" name="descripcion" rows="2" maxlength="2000" required placeholder="Describe la actividad o lo ocurrido, por ejemplo, hora de despertar, una caída o fiebre."></textarea><small class="text-secondary">Registra sólo la información de este menor; evita incluir nombres de otros niños.</small></div>
                             <fieldset class="col-12 border rounded-3 p-3">
                                 <legend class="float-none w-auto fs-6 fw-semibold px-1 mb-0">Sólo para incidentes y síntomas</legend>
@@ -47,36 +89,16 @@
                             <% } %>
                         </ol>
                     <% } else { %><p class="small text-secondary mt-3 mb-0">No hay registros para hoy.</p><% } %>
-                    <% const supplies = suppliesByChild.get(String(child.id)) || {}; %>
-                    <details class="mt-3 border-top pt-3">
-                        <summary class="fw-semibold">Control de pañales y leche</summary>
-                        <p class="small text-secondary mt-2">Actualiza la estimación de días que quedan. El sistema da avisos progresivos con tres, dos y un día restantes y bloquea la recepción cuando se agotan.</p>
-                        <div class="row g-3">
-                            <% for (const material of [
-                                { key: 'panales', label: 'Pañales' }, { key: 'leche', label: 'Leche' }
-                            ]) { const supply = supplies[material.key]; const enabled = supply ? Boolean(supply.activo) : false; %>
-                                <div class="col-lg-6">
-                                    <% const alert = enabled ? avisoMaterial(supply) : null; %>
-                                    <% if (alert) { %><div class="alert alert-<%= alert.color %> small py-2 mb-2" role="status"><%= alert.message %></div><% } %>
-                                    <form action="/guarderia/mis-grupos/<%= group.id %>/materiales" method="post" class="border rounded-3 p-3">
-                                        <input type="hidden" name="_csrf" value="<%= csrfToken %>"><input type="hidden" name="menor_id" value="<%= child.id %>"><input type="hidden" name="tipo" value="<%= material.key %>">
-                                        <div class="d-flex align-items-center justify-content-between gap-2 mb-2"><strong><%= material.label %></strong><div class="form-check"><input class="form-check-input" id="activo_<%= child.id %>_<%= material.key %>" name="activo" type="checkbox" <%= enabled ? 'checked' : '' %>><label class="form-check-label small" for="activo_<%= child.id %>_<%= material.key %>">Requiere seguimiento</label></div></div>
-                                        <label class="form-label small" for="dias_<%= child.id %>_<%= material.key %>">Días restantes</label>
-                                        <div class="input-group"><input class="form-control" id="dias_<%= child.id %>_<%= material.key %>" name="dias_restantes" type="number" min="0" max="365" value="<%= enabled ? supply.dias_restantes : 0 %>" required><button class="btn btn-outline-primary" type="submit">Actualizar</button></div>
-                                        <% if (enabled && supply.actualizado) { %><small class="text-secondary d-block mt-1">Actualizado: <%= supply.actualizado %></small><% } %>
-                                    </form>
-                                </div>
-                            <% } %>
-                        </div>
-                    </details>
+                    <%- include('_supply-control', { child }) %>
                     <% const doses = schedulesByChild.get(String(child.id)) || []; %>
                     <% if (doses.length) { %>
-                        <details class="mt-3 border-top pt-3">
-                            <summary class="fw-semibold">Medicamentos de hoy (<%= doses.length %> <%= plural(doses.length, 'horario', 'horarios') %>)</summary>
+                        <% const dosisPendiente = doses.some((dose) => dose.estado === 'atrasada' || dose.estado === 'ahora'); %>
+                        <details class="mt-3 border-top pt-3" id="dosis-<%= child.id %>" <%= dosisPendiente ? 'open' : '' %>>
+                            <summary class="fw-semibold">Medicamentos de hoy (<%= doses.length %> <%= plural(doses.length, 'horario', 'horarios') %>)<% if (dosisPendiente) { %> <span class="badge text-bg-warning ms-1">Pendiente</span><% } %></summary>
                             <div class="d-grid gap-2 mt-2">
                                 <% for (const dose of doses) { %>
                                     <div class="border rounded-3 p-3">
-                                        <div class="d-flex flex-wrap justify-content-between gap-2"><strong><%= dose.medicamento_nombre %> · <%= dose.medicamento_dosis_cantidad %> <%= dose.medicamento_dosis_unidad %> · vía <%= dose.medicamento_via %></strong><span class="badge text-bg-light border">Indicado: <%= dose.horario_programado %></span></div>
+                                        <div class="d-flex flex-wrap justify-content-between gap-2"><strong><%= dose.medicamento_nombre %> · <%= Number(dose.medicamento_dosis_cantidad) %> <%= dose.medicamento_dosis_unidad %> · vía <%= dose.medicamento_via %></strong><span><% if (dose.estado === 'atrasada' || dose.estado === 'ahora') { %><span class="badge text-bg-<%= estadosDosis[dose.estado].color %> me-1"><%= estadosDosis[dose.estado].label %></span><% } %><span class="badge text-bg-light border">Indicado: <%= dose.horario_programado %></span></span></div>
                                         <% if (dose.administration) { %>
                                             <p class="small mt-2 mb-1"><span class="badge text-bg-<%= dose.administration.administrado ? 'success' : 'warning' %>"><%= dose.administration.administrado ? 'Administrada' : 'No administrada' %></span> · <%= dose.administration.hora_administracion %></p>
                                             <p class="small mb-1"><%= dose.administration.observacion %></p>
@@ -100,5 +122,25 @@
         </div>
     <% } %>
 </section>
+
+<% if (ausentes.length) { %>
+    <section class="content-card p-4" aria-labelledby="ausentes-grupo-heading">
+        <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-3">
+            <div><h2 class="h5 fw-bold mb-1" id="ausentes-grupo-heading">Ausentes</h2><p class="text-secondary small mb-0">Sin recepción aceptada hoy, por eso no admiten registros de jornada ni dosis. Puedes actualizar sus materiales cuando la familia los entregue.</p></div>
+            <span class="badge text-bg-light border"><%= ausentes.length %> <%= plural(ausentes.length, 'menor', 'menores') %></span>
+        </div>
+        <div class="d-grid gap-3">
+            <% for (const child of ausentes) { %>
+                <article class="border rounded-4 p-3">
+                    <header class="d-flex flex-wrap justify-content-between align-items-start gap-2">
+                        <div><h3 class="h6 fw-bold mb-1"><%= child.nombre %> <%= child.apellidos %></h3><small class="text-secondary">Ficha #<%= child.id %> · Nacimiento: <%= child.fecha_nacimiento %></small></div>
+                        <span class="badge text-bg-light border">Sin recepción hoy</span>
+                    </header>
+                    <%- include('_supply-control', { child }) %>
+                </article>
+            <% } %>
+        </div>
+    </section>
+<% } %>
 
 <%- include('_bottom') %>

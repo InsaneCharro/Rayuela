@@ -1,0 +1,22 @@
+<% const supplies = suppliesByChild.get(String(child.id)) || {}; %>
+<details class="mt-3 border-top pt-3">
+    <summary class="fw-semibold">Control de pañales y leche</summary>
+    <p class="small text-secondary mt-2">Actualiza la estimación de días que quedan. El sistema da avisos progresivos con tres, dos y un día restantes y bloquea la recepción cuando se agotan.</p>
+    <div class="row g-3">
+        <% for (const material of [
+            { key: 'panales', label: 'Pañales' }, { key: 'leche', label: 'Leche' }
+        ]) { const supply = supplies[material.key]; const enabled = supply ? Boolean(supply.activo) : false; %>
+            <div class="col-lg-6">
+                <% const alert = enabled ? avisoMaterial(supply) : null; %>
+                <% if (alert) { %><div class="alert alert-<%= alert.color %> small py-2 mb-2" role="status"><%= alert.message %></div><% } %>
+                <form action="/guarderia/mis-grupos/<%= group.id %>/materiales" method="post" class="border rounded-3 p-3">
+                    <input type="hidden" name="_csrf" value="<%= csrfToken %>"><input type="hidden" name="menor_id" value="<%= child.id %>"><input type="hidden" name="tipo" value="<%= material.key %>">
+                    <div class="d-flex align-items-center justify-content-between gap-2 mb-2"><strong><%= material.label %></strong><div class="form-check"><input class="form-check-input" id="activo_<%= child.id %>_<%= material.key %>" name="activo" type="checkbox" <%= enabled ? 'checked' : '' %>><label class="form-check-label small" for="activo_<%= child.id %>_<%= material.key %>">Requiere seguimiento</label></div></div>
+                    <label class="form-label small" for="dias_<%= child.id %>_<%= material.key %>">Días restantes</label>
+                    <div class="input-group"><input class="form-control" id="dias_<%= child.id %>_<%= material.key %>" name="dias_restantes" type="number" min="0" max="365" value="<%= enabled ? supply.dias_restantes : 0 %>" required><button class="btn btn-outline-primary" type="submit">Actualizar</button></div>
+                    <% if (enabled && supply.actualizado) { %><small class="text-secondary d-block mt-1">Actualizado: <%= supply.actualizado %></small><% } %>
+                </form>
+            </div>
+        <% } %>
+    </div>
+</details>

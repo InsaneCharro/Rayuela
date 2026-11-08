@@ -674,3 +674,8 @@ a:hover { color: var(--primary-dark); }
 .card-list-grid {
     grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
 }
+
+/* Al saltar desde "Dosis de hoy" al bloque de medicamentos del menor, deja aire arriba. */
+details[id^="dosis-"] {
+    scroll-margin-top: 5rem;
+}

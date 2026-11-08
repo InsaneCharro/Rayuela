@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { validateJournalEntry } from '../src/guarderia/journal.js';
+import { selectedChildIds, validateJournalEntry } from '../src/guarderia/journal.js';
 import { supplyAlert } from '../src/guarderia/supplies.js';
 
 test('una actividad sólo exige descripción y no admite evidencia ni aviso a enfermería', () => {
@@ -44,4 +44,12 @@ test('los avisos de materiales son progresivos con 3, 2 y 1 días y bloquean en 
     assert.match(at(0).badge, /AGOTADO/);
     assert.equal(at(0, false), null, 'un material sin seguimiento no genera avisos');
     assert.match(supplyAlert({ tipo: 'leche', dias_restantes: '2', activo: 1 }).message, /leche/);
+});
+
+test('la selección de una actividad grupal acepta uno o varios ids válidos sin repetir', () => {
+    assert.deepEqual(selectedChildIds('7'), [7]);
+    assert.deepEqual(selectedChildIds(['7', '8', '7', ' 9 ']), [7, 8, 9]);
+    assert.deepEqual(selectedChildIds(['0', '-3', 'abc', '1.5', '']), []);
+    assert.deepEqual(selectedChildIds(undefined), []);
+    assert.equal(selectedChildIds(Array.from({ length: 80 }, (_, i) => String(i + 1))).length, 60);
 });

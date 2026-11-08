@@ -1,5 +1,6 @@
 <% const tipo = tiposJornada[entry.tipo] || { label: entry.tipo, color: 'secondary' }; %>
 <span class="badge text-bg-<%= tipo.color %>"><%= tipo.label %></span>
+<% if (entry.registro_grupal) { %><span class="badge text-bg-light border ms-1"><i class="bi bi-people-fill me-1" aria-hidden="true"></i>Grupal</span><% } %>
 <% if (locals.grupoNombre) { %><span class="small text-secondary ms-2"><%= grupoNombre %></span><% } %>
 <% if (entry.enfermeria_informada !== null && entry.enfermeria_informada !== undefined) { %>
     <span class="badge <%= entry.enfermeria_informada ? 'text-bg-success' : 'text-bg-light border' %> ms-1"><%= entry.enfermeria_informada ? 'Enfermería informada' : 'Sin aviso a enfermería' %></span>

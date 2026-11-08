@@ -5,7 +5,8 @@ import {
     groupInput, roomInput, validateGroup, validateRoom
 } from '../guarderia/groups.js';
 import { upperText } from '../guarderia/text.js';
-import { validateJournalEntry } from '../guarderia/journal.js';
+import { selectedChildIds, validateJournalEntry } from '../guarderia/journal.js';
+import { DOSE_STATUS, doseStatus, sortDoses } from '../guarderia/medication.js';
 import {
     EvidenceError, normalizeEvidence, receiveFile, uploadJournalEvidence
 } from '../guarderia/uploads.js';
@@ -301,15 +302,18 @@ export default function createGroupsRouter(pool, requireCsrf, now = () => new Da
                 WHERE g.id = ? AND g.responsable_id = ? AND g.activo = TRUE AND s.activa = TRUE LIMIT 1
             `, [groupId, req.session.usuario.id]);
             if (!group) return res.status(404).send('Grupo no encontrado entre tus asignaciones.');
+            const operationalTime = localOperationTime(now());
+            // Un menor está presente cuando tiene una recepción aceptada en la fecha operativa de hoy.
             const [children] = await pool.execute(`
                 SELECT m.id, m.nombre, m.apellidos,
                        DATE_FORMAT(m.fecha_nacimiento, '%Y-%m-%d') AS fecha_nacimiento,
-                       (m.foto_mime IS NOT NULL) AS tiene_foto
+                       (m.foto_mime IS NOT NULL) AS tiene_foto,
+                       EXISTS(SELECT 1 FROM recepciones r WHERE r.menor_id = m.id
+                              AND r.fecha_operativa = ? AND r.estado = 'aceptado') AS presente
                 FROM inscripciones_grupo i JOIN menores m ON m.id = i.menor_id
                 WHERE i.grupo_id = ? AND i.fin_at IS NULL
                 ORDER BY m.apellidos, m.nombre
-            `, [groupId]);
-            const operationalTime = localOperationTime(now());
+            `, [operationalTime.date, groupId]);
             const [supplyRows] = await pool.execute(`
                 SELECT sm.menor_id, sm.tipo, sm.dias_restantes, sm.activo,
                        DATE_FORMAT(sm.updated_at, '%Y-%m-%d %H:%i') AS actualizado
@@ -350,15 +354,16 @@ export default function createGroupsRouter(pool, requireCsrf, now = () => new Da
                     const childKey = String(prescription.menor_id);
                     if (!schedulesByChild.has(childKey)) schedulesByChild.set(childKey, []);
                     for (const scheduledTime of medicationTimes(prescription.medicamento_horario)) {
-                        const administration = administrationBySchedule.get(`${prescription.recepcion_id}:${scheduledTime}`);
+                        const administration = administrationBySchedule.get(`${prescription.recepcion_id}:${scheduledTime}`) || null;
                         schedulesByChild.get(childKey).push({
-                            ...prescription, horario_programado: scheduledTime, administration: administration || null
+                            ...prescription, horario_programado: scheduledTime, administration,
+                            estado: doseStatus(scheduledTime, administration, operationalTime.time.slice(0, 5))
                         });
                     }
                 }
             }
             const [entries] = await pool.execute(`
-                SELECT j.id, j.menor_id, j.tipo, j.descripcion, j.accion_tomada, j.enfermeria_informada,
+                SELECT j.id, j.menor_id, j.tipo, j.descripcion, j.accion_tomada, j.enfermeria_informada, j.registro_grupal,
                        EXISTS(SELECT 1 FROM jornada_evidencias e WHERE e.registro_id = j.id) AS tiene_evidencia,
                        DATE_FORMAT(j.ocurrido_at, '%Y-%m-%d') AS fecha,
                        TIME_FORMAT(j.ocurrido_at, '%H:%i') AS hora,
@@ -374,11 +379,16 @@ export default function createGroupsRouter(pool, requireCsrf, now = () => new Da
                 if (!entriesByChild.has(key)) entriesByChild.set(key, []);
                 entriesByChild.get(key).push(entry);
             }
+            // Panel "Dosis de hoy": todas las dosis de los presentes, con lo atrasado primero.
+            const childNames = new Map(children.map((child) => [String(child.id), `${child.nombre} ${child.apellidos}`]));
+            const dosesToday = sortDoses([...schedulesByChild.entries()].flatMap(([childKey, doses]) =>
+                doses.map((dose) => ({ ...dose, menor_nombre: childNames.get(childKey) || '' }))));
             const message = req.session.flash || null;
             delete req.session.flash;
             return res.render('guarderia/mi-grupo', {
                 title: group.nombre, activePage: 'mis-grupos', usuarioActual: req.session.usuario,
-                group, children, entriesByChild, suppliesByChild, schedulesByChild,
+                group, children, entriesByChild, suppliesByChild, schedulesByChild, dosesToday,
+                estadosDosis: DOSE_STATUS,
                 today: operationalTime.date, currentTime: operationalTime.time.slice(0, 5),
                 bandLabel: AGE_BANDS.find((item) => item.key === group.banda_edad)?.label,
                 flash: message
@@ -393,17 +403,18 @@ export default function createGroupsRouter(pool, requireCsrf, now = () => new Da
         receiveFile(uploadJournalEvidence, 'Evidencia'), requireCsrf, async (req, res) => {
         const groupId = positiveId(req.params.id);
         const childId = positiveId(req.body.menor_id);
-        const date = typeof req.body.fecha === 'string' ? req.body.fecha.trim() : '';
         const time = typeof req.body.hora === 'string' ? req.body.hora.trim() : '';
         const backTo = groupId ? `/guarderia/mis-grupos/${groupId}` : '/guarderia/mis-grupos';
         const evidenceFile = req.file?.buffer?.length ? req.file : null;
         const { entry, error: entryError } = validateJournalEntry(req.body, { hasEvidence: Boolean(evidenceFile) });
+        // La bitácora es de la jornada en curso: la fecha siempre es la operativa de hoy.
+        const operationalTime = localOperationTime(now());
+        const date = operationalTime.date;
         if (!groupId || !childId || !validDateTime(date, time) || entryError) {
-            flash(req, 'warning', entryError || 'Completa la fecha y la hora del registro.');
+            flash(req, 'warning', entryError || 'Indica la hora del registro.');
             return res.redirect(backTo);
         }
-        const operationalTime = localOperationTime(now());
-        if (date > operationalTime.date || (date === operationalTime.date && time > operationalTime.time.slice(0, 5))) {
+        if (time > operationalTime.time.slice(0, 5)) {
             flash(req, 'warning', 'La hora del registro no puede estar en el futuro.');
             return res.redirect(backTo);
         }
@@ -432,6 +443,15 @@ export default function createGroupsRouter(pool, requireCsrf, now = () => new Da
                 await db.rollback();
                 return res.status(404).send('El menor ya no pertenece a uno de tus grupos activos.');
             }
+            const [[present]] = await db.execute(`
+                SELECT 1 AS presente FROM recepciones
+                WHERE menor_id = ? AND fecha_operativa = ? AND estado = 'aceptado' LIMIT 1
+            `, [childId, date]);
+            if (!present) {
+                await db.rollback();
+                flash(req, 'warning', 'El menor no tiene una recepción aceptada hoy; no se puede registrar su jornada.');
+                return res.redirect(backTo);
+            }
             const [inserted] = await db.execute(`
                 INSERT INTO jornada_registros
                     (grupo_id, menor_id, tipo, ocurrido_at, descripcion, accion_tomada,
@@ -459,6 +479,75 @@ export default function createGroupsRouter(pool, requireCsrf, now = () => new Da
             db.release();
         }
         return res.redirect(`/guarderia/mis-grupos/${groupId}`);
+    });
+
+    // Actividad grupal (HU 15): una misma actividad para varios menores presentes, un registro por menor.
+    router.post('/mis-grupos/:id/jornada-grupal', responsibleOnly, requireCsrf, async (req, res) => {
+        const groupId = positiveId(req.params.id);
+        const backTo = groupId ? `/guarderia/mis-grupos/${groupId}` : '/guarderia/mis-grupos';
+        const childIds = selectedChildIds(req.body.menor_ids);
+        const time = typeof req.body.hora === 'string' ? req.body.hora.trim() : '';
+        const { entry, error: entryError } = validateJournalEntry({
+            tipo: 'actividad', descripcion: req.body.descripcion, accion_tomada: req.body.accion_tomada
+        });
+        const operationalTime = localOperationTime(now());
+        const date = operationalTime.date;
+        if (!groupId || entryError || !validDateTime(date, time)) {
+            flash(req, 'warning', entryError || 'Indica la hora de la actividad.');
+            return res.redirect(backTo);
+        }
+        if (!childIds.length) {
+            flash(req, 'warning', 'Marca al menos un menor presente para la actividad grupal.');
+            return res.redirect(backTo);
+        }
+        if (time > operationalTime.time.slice(0, 5)) {
+            flash(req, 'warning', 'La hora del registro no puede estar en el futuro.');
+            return res.redirect(backTo);
+        }
+
+        const db = await pool.getConnection();
+        try {
+            await db.beginTransaction();
+            const [[group]] = await db.execute(`
+                SELECT g.id FROM grupos g JOIN salas s ON s.id = g.sala_id
+                WHERE g.id = ? AND g.responsable_id = ? AND g.activo = TRUE AND s.activa = TRUE
+                FOR UPDATE
+            `, [groupId, req.session.usuario.id]);
+            if (!group) {
+                await db.rollback();
+                return res.status(404).send('Grupo no encontrado entre tus asignaciones.');
+            }
+            const placeholders = childIds.map(() => '?').join(', ');
+            const [eligible] = await db.execute(`
+                SELECT i.menor_id FROM inscripciones_grupo i
+                WHERE i.grupo_id = ? AND i.fin_at IS NULL AND i.menor_id IN (${placeholders})
+                  AND EXISTS(SELECT 1 FROM recepciones r WHERE r.menor_id = i.menor_id
+                             AND r.fecha_operativa = ? AND r.estado = 'aceptado')
+            `, [groupId, ...childIds, date]);
+            if (eligible.length !== childIds.length) {
+                await db.rollback();
+                flash(req, 'warning', 'Algún menor marcado ya no está presente o no pertenece al grupo. Recarga la página y vuelve a intentarlo.');
+                return res.redirect(backTo);
+            }
+            const occurredAt = `${date} ${time}:00`;
+            await db.execute(`
+                INSERT INTO jornada_registros
+                    (grupo_id, menor_id, tipo, ocurrido_at, descripcion, accion_tomada,
+                     enfermeria_informada, registro_grupal, registrado_por)
+                VALUES ${childIds.map(() => '(?, ?, ?, ?, ?, ?, NULL, TRUE, ?)').join(', ')}
+            `, childIds.flatMap((childId) => [
+                groupId, childId, 'actividad', occurredAt, entry.description, entry.actionTaken, req.session.usuario.id
+            ]));
+            await db.commit();
+            flash(req, 'success', `Actividad grupal registrada para ${childIds.length} ${childIds.length === 1 ? 'menor' : 'menores'}.`);
+        } catch (error) {
+            await db.rollback();
+            console.error('Error al registrar actividad grupal:', error);
+            flash(req, 'warning', 'No fue posible guardar la actividad grupal.');
+        } finally {
+            db.release();
+        }
+        return res.redirect(backTo);
     });
 
     router.get('/mis-grupos/:id/jornada/:registroId/evidencia', responsibleOnly, async (req, res) => {

@@ -349,6 +349,7 @@ export async function initializeGuarderiaTables(pool) {
             descripcion TEXT NOT NULL,
             accion_tomada TEXT NULL,
             enfermeria_informada BOOLEAN NULL,
+            registro_grupal BOOLEAN NOT NULL DEFAULT FALSE,
             registrado_por INT UNSIGNED NULL,
             created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
             PRIMARY KEY (id),
@@ -370,6 +371,12 @@ export async function initializeGuarderiaTables(pool) {
     }
     if (!journalColumns.some((row) => row.COLUMN_NAME === 'enfermeria_informada')) {
         await pool.query('ALTER TABLE jornada_registros ADD COLUMN enfermeria_informada BOOLEAN NULL AFTER accion_tomada');
+    }
+    if (!journalColumns.some((row) => row.COLUMN_NAME === 'registro_grupal')) {
+        await pool.query(`
+            ALTER TABLE jornada_registros
+            ADD COLUMN registro_grupal BOOLEAN NOT NULL DEFAULT FALSE AFTER enfermeria_informada
+        `);
     }
     const journalType = journalColumns.find((row) => row.COLUMN_NAME === 'tipo')?.COLUMN_TYPE || '';
     if (!journalType.includes("'sintoma'")) {

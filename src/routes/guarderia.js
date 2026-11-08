@@ -634,7 +634,7 @@ export default function createGuarderiaRouter(pool, requireCsrf, { now = () => n
                     WHERE i.menor_id = ? ORDER BY i.id DESC
                 `, [id]),
                 pool.execute(`
-                    SELECT j.id, j.tipo, j.descripcion, j.accion_tomada, j.enfermeria_informada,
+                    SELECT j.id, j.tipo, j.descripcion, j.accion_tomada, j.enfermeria_informada, j.registro_grupal,
                            EXISTS(SELECT 1 FROM jornada_evidencias e WHERE e.registro_id = j.id) AS tiene_evidencia,
                            DATE_FORMAT(j.ocurrido_at, '%Y-%m-%d') AS fecha,
                            TIME_FORMAT(j.ocurrido_at, '%H:%i') AS hora,
