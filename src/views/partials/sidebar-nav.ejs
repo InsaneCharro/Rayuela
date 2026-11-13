@@ -18,6 +18,10 @@
                 <i class="bi bi-balloon-heart-fill" aria-hidden="true"></i>
                 <span>Recepción</span>
             </a>
+            <a class="sidebar-link <%= activePage === 'salida' ? 'active' : '' %>" href="/guarderia/salida" title="Salida" <%- activePage === 'salida' ? 'aria-current="page"' : '' %>>
+                <i class="bi bi-door-open-fill" aria-hidden="true"></i>
+                <span>Salida</span>
+            </a>
             <a class="sidebar-link <%= activePage === 'menores' ? 'active' : '' %>" href="/guarderia/menores/nuevo" title="Registrar menor" <%- activePage === 'menores' ? 'aria-current="page"' : '' %>>
                 <i class="bi bi-person-hearts" aria-hidden="true"></i>
                 <span>Registrar menor</span>

@@ -16,9 +16,12 @@ import {
     validateReceptionForm
 } from '../guarderia/rules.js';
 import {
-    AUTHORIZED_COLUMNS, authorizedName, authorizedValues, emptyAuthorizedPeople,
+    AUTHORIZED_SLOTS, HELPER_RELATIONSHIPS, SLOT_KEYS, TUTOR_RELATIONS, applyAuthorizedChanges,
+    authorizedFormData, emptyAuthorizedPeople, loadAuthorized, planAuthorizedChanges,
     readAuthorizedPeople, validateAuthorizedPeople
 } from '../guarderia/authorized-people.js';
+import createDeliveryRouter from './delivery.js';
+import { loadDeliveryToday, loadRestrictions } from '../guarderia/delivery.js';
 import { ADDRESS_COLUMNS, addressValues, emptyAddress, readAddress, validateAddress } from '../guarderia/address.js';
 import { plural, upperText } from '../guarderia/text.js';
 import { createStreetCatalog } from '../guarderia/streets.js';
@@ -47,7 +50,7 @@ const EMPTY_CHILD = {
 };
 const CHILD_COLUMNS = [
     'nombre', 'apellidos', 'apellido_paterno', 'apellido_materno', 'fecha_nacimiento',
-    ...AUTHORIZED_COLUMNS, ...ADDRESS_COLUMNS
+    ...ADDRESS_COLUMNS
 ];
 
 function parseId(value) {
@@ -74,11 +77,11 @@ function childForm(body = {}) {
     };
 }
 
-function validateChildForm(datos, today, { requireAddress = true } = {}) {
+function validateChildForm(datos, today, { requireAddress = true, currentAuthorized = [] } = {}) {
     if (!datos.nombre || !datos.apellido_paterno || !datos.fecha_nacimiento) {
         return 'Completa nombre, apellido paterno y fecha de nacimiento.';
     }
-    const personError = validateAuthorizedPeople(datos);
+    const personError = validateAuthorizedPeople(datos, currentAuthorized);
     if (personError) return personError;
     const addressError = validateAddress(datos, { required: requireAddress });
     if (addressError) return addressError;
@@ -105,7 +108,7 @@ async function loadChild(db, id) {
     const [rows] = await db.execute(`
         SELECT id, nombre, apellidos, apellido_paterno, apellido_materno,
                DATE_FORMAT(fecha_nacimiento, '%Y-%m-%d') AS fecha_nacimiento,
-               ${AUTHORIZED_COLUMNS.join(', ')}, ${ADDRESS_COLUMNS.join(', ')},
+               ${ADDRESS_COLUMNS.join(', ')},
                (foto_mime IS NOT NULL) AS tiene_foto, created_at
         FROM menores WHERE id = ? LIMIT 1
     `, [id]);
@@ -204,11 +207,21 @@ async function loadRecentPrescription(db, id, date) {
 }
 
 async function loadReceptionContext(db, id, date) {
-    const [pendientes, ultimaLesion, recetaPrevia, inscripcion, suministros] = await Promise.all([
+    const [pendientes, ultimaLesion, recetaPrevia, inscripcion, suministros, autorizados] = await Promise.all([
         loadPending(db, id), loadLastInjury(db, id), loadRecentPrescription(db, id, date),
-        loadActiveEnrollment(db, id), loadSupplies(db, id)
+        loadActiveEnrollment(db, id), loadSupplies(db, id), loadAuthorized(db, id)
     ]);
-    return { pendientes, ultimaLesion, recetaPrevia, inscripcion, suministros };
+    return { pendientes, ultimaLesion, recetaPrevia, inscripcion, suministros, autorizados };
+}
+
+// Datos para el formulario de la ficha: los 5 lugares y las listas de relación de tutores y ayudantes.
+function childFormLocals(autorizados = []) {
+    return {
+        lugaresAutorizados: AUTHORIZED_SLOTS,
+        relacionesTutor: TUTOR_RELATIONS,
+        parentescosAyudante: HELPER_RELATIONSHIPS,
+        autorizadosActuales: new Map(autorizados.map((person) => [person.lugar, person]))
+    };
 }
 
 export default function createGuarderiaRouter(pool, requireCsrf, { now = () => new Date() } = {}) {
@@ -261,6 +274,7 @@ export default function createGuarderiaRouter(pool, requireCsrf, { now = () => n
     router.use(createGroupsRouter(pool, requireCsrf, now));
     router.use('/enfermeria', createNursingRouter(pool, requireCsrf, now));
     router.use(createDietsRouter(pool, requireCsrf, now));
+    router.use(createDeliveryRouter(pool, requireCsrf, now));
 
     router.get('/', async (req, res) => {
         try {
@@ -275,14 +289,16 @@ export default function createGuarderiaRouter(pool, requireCsrf, { now = () => n
                        (SELECT COUNT(*) FROM recepciones r
                         WHERE r.menor_id = m.id AND r.fecha_operativa = ? AND r.estado = 'rechazado') AS rechazos_hoy,
                        EXISTS(SELECT 1 FROM enfermeria_atenciones a WHERE a.menor_id = m.id
-                              AND DATE(a.atendido_at) = ? AND a.decision = 'familia_recoge') AS enfermeria_recoger
+                              AND DATE(a.atendido_at) = ? AND a.decision = 'familia_recoge') AS enfermeria_recoger,
+                       (SELECT TIME_FORMAT(e.hora_entrega, '%H:%i') FROM entregas e
+                        WHERE e.menor_id = m.id AND e.fecha_operativa = ? LIMIT 1) AS hora_entregado
                 FROM menores m
                 LEFT JOIN inscripciones_grupo i ON i.menor_id = m.id AND i.fin_at IS NULL
                 LEFT JOIN grupos g ON g.id = i.grupo_id
                 LEFT JOIN salas s ON s.id = g.sala_id
                 LEFT JOIN usuarios u ON u.id = g.responsable_id
                 ORDER BY m.apellidos, m.nombre LIMIT 500
-            `, [fechaActual, fechaActual, fechaActual]);
+            `, [fechaActual, fechaActual, fechaActual, fechaActual]);
             const resumenHoy = await loadTodaySummary(pool, fechaActual);
             const [recientes] = await pool.query(`
                 SELECT r.id, r.menor_id, r.estado,
@@ -350,7 +366,8 @@ export default function createGuarderiaRouter(pool, requireCsrf, { now = () => n
     router.get('/menores/nuevo', (req, res) => res.render('guarderia/menor-form', {
         title: 'Registrar menor', activePage: 'guarderia',
         usuarioActual: req.session.usuario, datos: EMPTY_CHILD, error: null,
-        modoEdicion: false, menor: null, fechaActual: localOperationTime(now()).date
+        modoEdicion: false, menor: null, fechaActual: localOperationTime(now()).date,
+        ...childFormLocals()
     }));
 
     router.post('/menores', requireCsrf, async (req, res) => {
@@ -361,28 +378,36 @@ export default function createGuarderiaRouter(pool, requireCsrf, { now = () => n
             return res.status(400).render('guarderia/menor-form', {
                 title: 'Registrar menor', activePage: 'guarderia',
                 usuarioActual: req.session.usuario, datos, error,
-                modoEdicion: false, menor: null, fechaActual: today
+                modoEdicion: false, menor: null, fechaActual: today, ...childFormLocals()
             });
         }
+        const connection = await pool.getConnection();
         try {
-            const [result] = await pool.execute(`
+            await connection.beginTransaction();
+            const [result] = await connection.execute(`
                 INSERT INTO menores (${CHILD_COLUMNS.join(', ')})
                 VALUES (${CHILD_COLUMNS.map(() => '?').join(', ')})
             `, [
                 datos.nombre, fullSurnames(datos), datos.apellido_paterno,
                 emptyToNull(datos.apellido_materno), datos.fecha_nacimiento,
-                ...authorizedValues(datos), ...addressValues(datos)
+                ...addressValues(datos)
             ]);
+            await applyAuthorizedChanges(connection, result.insertId,
+                planAuthorizedChanges(datos, []), req.session.usuario.id);
+            await connection.commit();
             req.session.flash = { type: 'success', message: 'Ficha guardada. Inscríbelo en un grupo antes de registrar su recepción; la edad y el horario se validarán en cada intento.' };
             return res.redirect(`/guarderia/menores/${result.insertId}`);
         } catch (dbError) {
+            await connection.rollback();
             console.error('Error al registrar menor:', dbError);
             return res.status(500).render('guarderia/menor-form', {
                 title: 'Registrar menor', activePage: 'guarderia',
                 usuarioActual: req.session.usuario, datos,
                 error: 'No fue posible registrar al menor.',
-                modoEdicion: false, menor: null, fechaActual: today
+                modoEdicion: false, menor: null, fechaActual: today, ...childFormLocals()
             });
+        } finally {
+            connection.release();
         }
     });
 
@@ -392,10 +417,12 @@ export default function createGuarderiaRouter(pool, requireCsrf, { now = () => n
         try {
             const menor = await loadChild(pool, id);
             if (!menor) return res.status(404).send('Menor no encontrado.');
+            const autorizados = await loadAuthorized(pool, id);
             return res.render('guarderia/menor-form', {
                 title: 'Editar ficha', activePage: 'guarderia',
-                usuarioActual: req.session.usuario, datos: menor, menor,
-                error: null, modoEdicion: true, fechaActual: localOperationTime(now()).date
+                usuarioActual: req.session.usuario, datos: { ...menor, ...authorizedFormData(autorizados) }, menor,
+                error: null, modoEdicion: true, fechaActual: localOperationTime(now()).date,
+                ...childFormLocals(autorizados)
             });
         } catch (error) {
             console.error('Error al consultar ficha para edición:', error);
@@ -408,54 +435,47 @@ export default function createGuarderiaRouter(pool, requireCsrf, { now = () => n
         if (!id) return res.status(404).send('Menor no encontrado.');
         const datos = childForm(req.body);
         const fechaActual = localOperationTime(now()).date;
+        const connection = await pool.getConnection();
         try {
-            const menor = await loadChild(pool, id);
-            if (!menor) return res.status(404).send('Menor no encontrado.');
+            await connection.beginTransaction();
+            // Bloquea la ficha y sus autorizados vigentes para que dos ediciones no se pisen.
+            const [lockedRows] = await connection.execute('SELECT id FROM menores WHERE id = ? FOR UPDATE', [id]);
+            if (!lockedRows.length) {
+                await connection.rollback();
+                return res.status(404).send('Menor no encontrado.');
+            }
+            const menor = await loadChild(connection, id);
+            const autorizados = await loadAuthorized(connection, id, { lock: true });
             const validationError = validateChildForm(datos, fechaActual, {
-                requireAddress: Boolean(menor.codigo_postal)
+                requireAddress: Boolean(menor.codigo_postal), currentAuthorized: autorizados
             });
             if (validationError) {
+                await connection.rollback();
                 return res.status(400).render('guarderia/menor-form', {
                     title: 'Editar ficha', activePage: 'guarderia',
                     usuarioActual: req.session.usuario, datos, menor,
-                    error: validationError, modoEdicion: true, fechaActual
+                    error: validationError, modoEdicion: true, fechaActual, ...childFormLocals(autorizados)
                 });
             }
-            const connection = await pool.getConnection();
-            try {
-                await connection.beginTransaction();
-                await connection.execute(`
-                    UPDATE menores SET ${CHILD_COLUMNS.map((column) => `${column} = ?`).join(', ')}
-                    WHERE id = ?
-                `, [
-                    datos.nombre, fullSurnames(datos), datos.apellido_paterno,
-                    emptyToNull(datos.apellido_materno), datos.fecha_nacimiento,
-                    ...authorizedValues(datos, menor), ...addressValues(datos), id
-                ]);
-                const changedPeople = ['madre', 'padre', 'tercero'].filter((key) => {
-                    const previousName = upperText(menor[key === 'madre' ? 'madre_autorizada' : `${key}_autorizado`], 160);
-                    const enteredName = authorizedName(datos, key);
-                    const keepLegacy = !enteredName && !datos[`${key}_eliminar`] && !menor[`${key}_nombre`];
-                    return previousName && (enteredName || (keepLegacy ? previousName : '')) !== previousName;
-                });
-                if (changedPeople.length) {
-                    await connection.execute(`
-                        DELETE FROM identificaciones_autorizados WHERE menor_id = ?
-                          AND persona IN (${changedPeople.map(() => '?').join(', ')})
-                    `, [id, ...changedPeople]);
-                }
-                await connection.commit();
-            } catch (error) {
-                await connection.rollback();
-                throw error;
-            } finally {
-                connection.release();
-            }
+            await connection.execute(`
+                UPDATE menores SET ${CHILD_COLUMNS.map((column) => `${column} = ?`).join(', ')}
+                WHERE id = ?
+            `, [
+                datos.nombre, fullSurnames(datos), datos.apellido_paterno,
+                emptyToNull(datos.apellido_materno), datos.fecha_nacimiento,
+                ...addressValues(datos), id
+            ]);
+            // Quien deja la ficha o es reemplazado queda dado de baja y su identificación se elimina.
+            await applyAuthorizedChanges(connection, id, planAuthorizedChanges(datos, autorizados), req.session.usuario.id);
+            await connection.commit();
             req.session.flash = { type: 'success', message: 'Ficha del menor actualizada.' };
             return res.redirect(`/guarderia/menores/${id}`);
         } catch (error) {
+            await connection.rollback();
             console.error('Error al actualizar ficha:', error);
             return res.status(500).send('No fue posible actualizar la ficha.');
+        } finally {
+            connection.release();
         }
     });
 
@@ -521,19 +541,16 @@ export default function createGuarderiaRouter(pool, requireCsrf, { now = () => n
         }
     });
 
+    // Identificación oficial de una persona autorizada vigente (tutor1 … ayudante3). Sólo administrador.
     router.get('/menores/:id/identificaciones/:persona', requireAdmin, async (req, res) => {
         const id = parseId(req.params.id);
         const persona = req.params.persona;
-        if (!id || !['madre', 'padre', 'tercero'].includes(persona)) return res.status(404).send('Identificación no encontrada.');
+        if (!id || !SLOT_KEYS.includes(persona)) return res.status(404).send('Identificación no encontrada.');
         try {
             const [rows] = await pool.execute(`
-                SELECT i.contenido FROM identificaciones_autorizados i
-                JOIN menores m ON m.id = i.menor_id
-                WHERE i.menor_id = ? AND i.persona = ?
-                  AND CASE i.persona
-                      WHEN 'madre' THEN m.madre_autorizada
-                      WHEN 'padre' THEN m.padre_autorizado
-                      ELSE m.tercero_autorizado END IS NOT NULL
+                SELECT i.contenido FROM autorizados_identificaciones i
+                JOIN autorizados_menor a ON a.id = i.autorizado_id
+                WHERE a.menor_id = ? AND a.lugar = ? AND a.baja_at IS NULL
                 LIMIT 1
             `, [id, persona]);
             if (!rows.length) return res.status(404).send('Identificación no encontrada.');
@@ -551,18 +568,17 @@ export default function createGuarderiaRouter(pool, requireCsrf, { now = () => n
         receiveFile(uploadOfficialId, 'Identificación PDF'), requireCsrf, async (req, res) => {
             const id = parseId(req.params.id);
             const persona = req.params.persona;
-            if (!id || !['madre', 'padre', 'tercero'].includes(persona)) return res.status(404).send('Persona no encontrada.');
+            if (!id || !SLOT_KEYS.includes(persona)) return res.status(404).send('Persona no encontrada.');
             if (!isPdf(req.file?.buffer)) return res.status(400).send('Selecciona una identificación en PDF válida (máximo 5 MB).');
             try {
-                const menor = await loadChild(pool, id);
-                const authorizedField = persona === 'madre' ? 'madre_autorizada' : `${persona}_autorizado`;
-                if (!menor || !menor[authorizedField]) return res.status(404).send('Persona no registrada en la ficha.');
+                const person = (await loadAuthorized(pool, id)).find((item) => item.lugar === persona);
+                if (!person) return res.status(404).send('Persona no registrada en la ficha.');
                 await pool.execute(`
-                    INSERT INTO identificaciones_autorizados (menor_id, persona, contenido, registrado_por)
-                    VALUES (?, ?, ?, ?)
+                    INSERT INTO autorizados_identificaciones (autorizado_id, contenido, registrado_por)
+                    VALUES (?, ?, ?)
                     ON DUPLICATE KEY UPDATE contenido = VALUES(contenido),
                         registrado_por = VALUES(registrado_por), updated_at = CURRENT_TIMESTAMP
-                `, [id, persona, req.file.buffer, req.session.usuario.id]);
+                `, [person.id, req.file.buffer, req.session.usuario.id]);
                 req.session.flash = { type: 'success', message: 'Identificación oficial guardada.' };
                 return res.redirect(`/guarderia/menores/${id}`);
             } catch (error) {
@@ -574,9 +590,13 @@ export default function createGuarderiaRouter(pool, requireCsrf, { now = () => n
     router.post('/menores/:id/identificaciones/:persona/eliminar', requireAdmin, requireCsrf, async (req, res) => {
         const id = parseId(req.params.id);
         const persona = req.params.persona;
-        if (!id || !['madre', 'padre', 'tercero'].includes(persona)) return res.status(404).send('Identificación no encontrada.');
+        if (!id || !SLOT_KEYS.includes(persona)) return res.status(404).send('Identificación no encontrada.');
         try {
-            await pool.execute('DELETE FROM identificaciones_autorizados WHERE menor_id = ? AND persona = ?', [id, persona]);
+            await pool.execute(`
+                DELETE i FROM autorizados_identificaciones i
+                JOIN autorizados_menor a ON a.id = i.autorizado_id
+                WHERE a.menor_id = ? AND a.lugar = ? AND a.baja_at IS NULL
+            `, [id, persona]);
             req.session.flash = { type: 'success', message: 'Identificación oficial eliminada.' };
             return res.redirect(`/guarderia/menores/${id}`);
         } catch (error) {
@@ -671,12 +691,14 @@ export default function createGuarderiaRouter(pool, requireCsrf, { now = () => n
             const menor = await loadChild(pool, id);
             if (!menor) return res.status(404).send('Menor no encontrado.');
             const today = localOperationTime(now()).date;
-            const [pendientes, history, identifications, inscripcion, gruposDisponibles,
+            const [pendientes, history, autorizados, restriccionesAutorizados, salidaHoy, inscripcion, gruposDisponibles,
                 [historialGrupos], [jornadaHoy], suministros, [administracionesHoy],
                 [dietas], restricciones, [alimentacionHoy], [atenciones], [mediciones]] = await Promise.all([
                 loadPending(pool, id),
                 loadHistory(pool, id, parseId(req.query.pagina) || 1),
-                pool.execute('SELECT persona FROM identificaciones_autorizados WHERE menor_id = ?', [id]),
+                loadAuthorized(pool, id),
+                loadRestrictions(pool, id, today),
+                loadDeliveryToday(pool, id, today),
                 loadActiveEnrollment(pool, id),
                 req.session.usuario.rol === 'administrador'
                     ? loadGroupOptions(pool, menor.fecha_nacimiento, today) : Promise.resolve([]),
@@ -765,6 +787,8 @@ export default function createGuarderiaRouter(pool, requireCsrf, { now = () => n
             const evolucion = growthEvolution(mediciones);
             const borradorDieta = req.session.formDieta?.menorId === id ? req.session.formDieta.data : null;
             delete req.session.formDieta;
+            const borradorRestriccion = req.session.formRestriccion?.menorId === id ? req.session.formRestriccion.data : null;
+            delete req.session.formRestriccion;
             const flash = req.session.flash || null;
             delete req.session.flash;
             return res.render('guarderia/menor', {
@@ -776,7 +800,7 @@ export default function createGuarderiaRouter(pool, requireCsrf, { now = () => n
                 alimentacionHoy, atenciones, evolucion,
                 estadoMensual: monthlyStatus(evolucion[0]?.medido_at, today),
                 problemaGrupo: groupAdmissionIssue(inscripcion, menor.fecha_nacimiento, today),
-                identificaciones: new Set(identifications[0].map((row) => row.persona)),
+                autorizados, restriccionesAutorizados, salidaHoy, borradorRestriccion,
                 historial: history.items, historiaPaginacion: history, flash,
                 edadDias: ageInDays(menor.fecha_nacimiento, today),
                 edadTexto: ageLabel(menor.fecha_nacimiento, today)
@@ -878,10 +902,10 @@ export default function createGuarderiaRouter(pool, requireCsrf, { now = () => n
         try {
             const menor = await loadChild(pool, id);
             if (!menor) return res.status(404).send('Menor no encontrado.');
-            const resolved = resolveReceptionCarrier(datos, menor);
-            datos = resolved.form;
             const context = await loadReceptionContext(pool, id,
                 validDateTime ? date : localOperationTime(now()).date);
+            const resolved = resolveReceptionCarrier(datos, context.autorizados);
+            datos = resolved.form;
             const materialSelection = resolvePendingItems(datos, context.pendientes);
             let error = resolved.error || validateReceptionForm(datos) || materialSelection.error;
             if (!error && !validDateTime) {
@@ -953,7 +977,7 @@ export default function createGuarderiaRouter(pool, requireCsrf, { now = () => n
                 return res.status(404).send('Menor no encontrado.');
             }
             const menor = await loadChild(connection, id);
-            const resolved = resolveReceptionCarrier(submitted, menor);
+            const resolved = resolveReceptionCarrier(submitted, await loadAuthorized(connection, id));
             const datos = resolved.form;
             const [pendingRows] = await connection.execute(`
                 SELECT id, descripcion, bloqueante FROM pendientes_menor

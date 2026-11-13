@@ -127,23 +127,25 @@ test('la restricción alimenticia necesita receta y periodo vigente', () => {
 });
 
 test('el portador registrado se toma de la ficha y no de los datos enviados', () => {
-    const child = {
-        madre_autorizada: 'Ana López', padre_autorizado: '',
-        tercero_autorizado: 'Elena Ruiz', tercero_parentesco: 'Tía'
-    };
+    const authorized = [
+        { lugar: 'tutor1', nombre_completo: 'Ana López', relacion: 'MAMÁ' },
+        { lugar: 'ayudante1', nombre_completo: 'Elena Ruiz', relacion: 'TÍA' },
+        { lugar: 'ayudante3', nombre_completo: 'Rosa Gil', relacion: null }
+    ];
     const submitted = receptionForm({
-        portador_opcion: 'madre', portador_nombre: 'Nombre alterado',
+        portador_opcion: 'tutor1', portador_nombre: 'Nombre alterado',
         portador_relacion: 'Desconocida', gafete_invitado: 'INV-1'
     });
-    const resolved = resolveReceptionCarrier(submitted, child);
+    const resolved = resolveReceptionCarrier(submitted, authorized);
     assert.equal(resolved.error, null);
     assert.equal(resolved.form.portador_nombre, 'ANA LÓPEZ');
     assert.equal(resolved.form.portador_relacion, 'MAMÁ');
     assert.equal(resolved.form.gafete_invitado, '');
-    assert.equal(resolveReceptionCarrier({ ...submitted, portador_opcion: 'tercero' }, child).form.portador_relacion, 'TÍA');
-    assert.match(resolveReceptionCarrier({ ...submitted, portador_opcion: 'padre' }, child).error, /ya no está registrada/);
-    assert.match(resolveReceptionCarrier({ ...submitted, portador_opcion: 'invalido' }, child).error, /Selecciona/);
-    assert.equal(resolveReceptionCarrier({ ...submitted, portador_opcion: 'otro' }, child).form.portador_nombre, 'NOMBRE ALTERADO');
+    assert.equal(resolveReceptionCarrier({ ...submitted, portador_opcion: 'ayudante1' }, authorized).form.portador_relacion, 'TÍA');
+    assert.equal(resolveReceptionCarrier({ ...submitted, portador_opcion: 'ayudante3' }, authorized).form.portador_relacion, 'AYUDANTE');
+    assert.match(resolveReceptionCarrier({ ...submitted, portador_opcion: 'tutor2' }, authorized).error, /ya no está registrada/);
+    assert.match(resolveReceptionCarrier({ ...submitted, portador_opcion: 'madre' }, authorized).error, /Selecciona/);
+    assert.equal(resolveReceptionCarrier({ ...submitted, portador_opcion: 'otro' }, authorized).form.portador_nombre, 'NOMBRE ALTERADO');
 });
 
 test('la edad se muestra en años y meses, o en días antes del primer mes', () => {

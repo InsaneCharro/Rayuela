@@ -1,6 +1,6 @@
-# Guardería — recepción, grupos, alimentación y enfermería con Node.js y MySQL
+# Guardería — recepción, grupos, alimentación, enfermería y entrega con Node.js y MySQL
 
-Aplicación web para registrar menores, organizarlos en grupos, documentar su recepción y su jornada, y llevar la alimentación y la atención de enfermería. Las cuentas del personal las crea el administrador y las contraseñas se guardan con hash.
+Aplicación web para registrar menores, organizarlos en grupos, documentar su recepción y su jornada, llevar la alimentación y la atención de enfermería, y entregarlos al final del día sólo a una persona autorizada. Las cuentas del personal las crea el administrador y las contraseñas se guardan con hash.
 
 ## Tecnologías
 
@@ -19,10 +19,10 @@ Aplicación web para registrar menores, organizarlos en grupos, documentar su re
 - Rutas de usuarios, fotos e identificaciones reservadas al administrador; operadores pueden trabajar con fichas, recepciones, recetas y evidencias.
 - Barra lateral retráctil y navegación adaptable a móviles.
 - Alta, consulta y edición de menores con apellidos separados, domicilio y datos individuales de las personas autorizadas para recogerlos.
-- Teléfonos de contacto de exactamente 10 dígitos y parentesco del tercer familiar mediante una lista.
+- Hasta 5 personas autorizadas para recoger al menor: 2 tutores (relación Mamá, Papá, Tutora legal o Tutor legal) y 3 ayudantes con parentesco de una lista (familiares, vecina o vecino, amiga o amigo de la familia). Cada persona lleva nombre, apellidos y teléfono de exactamente 10 dígitos.
 - Los textos capturados se guardan en mayúsculas; correos, contraseñas, fechas, códigos y teléfonos conservan su formato funcional.
 - Búsqueda local del código postal para completar municipio y estado y sugerir las colonias correspondientes.
-- En la recepción, selección rápida de mamá, papá o tercer familiar cuando estén registrados; para otra persona se captura nombre, relación y, si aplica, gafete de invitado.
+- En la recepción, selección rápida de cualquier tutor o ayudante registrado; para otra persona se captura nombre, relación y, si aplica, gafete de invitado.
 - Pendientes de materiales que pueden funcionar como aviso o impedir la recepción.
 - Revisión de lesiones y consulta de la última lesión registrada.
 - Validación de edad, horario, receta, medicamento y restricciones alimenticias.
@@ -32,7 +32,7 @@ Aplicación web para registrar menores, organizarlos en grupos, documentar su re
 - Bitácora diaria por menor con actividad o incidente, fecha, hora, descripción y acción tomada. Sólo el responsable del grupo activo puede crear entradas en sus grupos.
 - Seguimiento de pañales y leche por días estimados restantes. El responsable actualiza la existencia y el sistema muestra avisos progresivos: primer aviso con tres días, segundo con dos y último con uno. Al llegar a cero, recepción bloquea el ingreso. Cada recepción aceptada descuenta un día.
 - Evidencia opcional de lesiones en imagen o PDF vinculada al intento de recepción. La lista de menores muestra miniaturas cuando hay foto.
-- Identificaciones oficiales en PDF opcionales para mamá, papá y tercer familiar, con carga y consulta reservadas al administrador.
+- Identificación oficial en PDF por persona autorizada, con carga y consulta reservadas al administrador.
 - Ingreso después de las 09:00 mediante un interruptor de prueba exclusivo del administrador, con motivo y etiqueta de atraso en el historial.
 - Historial de intentos aceptados y rechazados con motivos.
 - Simulador de reglas con fecha y hora elegidas para la revisión; muestra el resultado sin guardar una recepción.
@@ -47,7 +47,14 @@ Aplicación web para registrar menores, organizarlos en grupos, documentar su re
 - **Enfermería (HU 21):** el rol `enfermeria` sólo entra a su panel. Ahí aparecen como pendientes los incidentes y síntomas marcados "Se informó a enfermería". Cada atención registra hora, motivo, atención o primeros auxilios, medicamento opcional sólo por vía oral o tópica (nunca inyectado), evidencia cuando proceda y la decisión: regresa al grupo o se avisa a la familia, con a quién y a qué hora. El responsable, recepción y la ficha del menor ven esa decisión.
 - **Peso y talla (HU 22):** enfermería registra mediciones con fecha y responsable, al menos una por mes calendario. En cada visita se pesa y mide salvo que exista una medición de los últimos 7 días. La ficha muestra la evolución con la diferencia respecto a la medición anterior y el panel indica quién falta de medir este mes.
 
-Las historias de usuario y el calendario actualizado están en [PLAN_GUARDERIA_2026-10-26.md](PLAN_GUARDERIA_2026-10-26.md). La salida y la gestión ordinaria de retrasos siguen documentadas para una etapa posterior.
+- **Entrega a persona autorizada (HU 23):** **Salida** lista a los menores presentes por entregar y a los ya entregados. Sólo se entrega a un tutor o ayudante de la ficha, con la identificación oficial revisada. Un ayudante sólo recoge si un tutor avisó ese día que irá él; vale el último aviso, con qué tutor avisó, cómo y a qué hora.
+- **Restricción documentada (HU 24):** el administrador registra, para una persona autorizada, el motivo, el documento que lo acredita (por ejemplo, una orden judicial) con su archivo y la vigencia. Mientras esté vigente, a esa persona no se le entrega el menor ni su aviso autoriza a un ayudante. Se ve en la ficha, en la salida y en enfermería; revocarla exige motivo y queda en el historial.
+- **Avisos del día (HU 25):** al entregarlo se muestra lo de ese menor y nada de otros: atención de enfermería, incidentes y síntomas, actividades, alimentación, dosis y materiales por agotarse. Cada aviso se marca como comunicado y se guarda con la entrega.
+- **Devolución de medicamento (HU 26):** si recepción recibió medicamento o dosificador, se registra su devolución, porque no se queda nada en la guardería, y quien recoge confirma con una casilla en pantalla que sustituye la firma o la huella.
+- **Registro de la entrega (HU 27):** fecha, hora, quién recibió, su relación y quién entregó. Hay una sola entrega por menor y por día. Antes de las 15:00 es salida anticipada y pide motivo. Al entregarlo deja de estar presente: ya no admite jornada, alimentación, dosis ni atenciones, y recepción, Mis grupos y la ficha muestran "Entregado".
+- **Recogida tardía (HU 28):** después de las 16:00 se documenta antes de entregar, en orden: aviso de la familia, justificación, reporte y canalización al DIF. Sólo un retraso avisado y justificado usa una de las 3 oportunidades por menor y año calendario; sin aviso, sin justificación aceptada o con las 3 usadas se exige el reporte. Un caso canalizado puede entregarse al DIF con el nombre de quien recibe y el folio. Para probarlo antes de las 16:00, el administrador tiene un interruptor de prueba que desaparece en `NODE_ENV=production`.
+
+Las historias de usuario y el calendario actualizado están en [PLAN_GUARDERIA_2026-10-26.md](PLAN_GUARDERIA_2026-10-26.md).
 
 ## Ejecución con Docker
 
@@ -80,7 +87,11 @@ npm install
 npm start
 ```
 
-Las tablas y columnas necesarias se crean automáticamente al iniciar la aplicación. El módulo de recepción está en `/guarderia` y requiere iniciar sesión. Las fotos y los PDF se guardan en MySQL. La foto de perfil admite hasta 3 MB; los PDF y evidencias de lesión, hasta 5 MB por archivo. La carga y eliminación de fotos, así como toda consulta o gestión de identificaciones, requiere el rol administrador. El operador puede registrar o editar menores, documentar recepciones, consultar recetas y evidencias y consultar las dietas especiales; autorizarlas o revocarlas es del administrador. La cuenta de enfermería sólo usa `/guarderia/enfermeria`. La excepción de horario de prueba también exige administrador y desaparece en `NODE_ENV=production`. Si cambia el nombre de una persona autorizada, su identificación anterior se elimina para evitar asociarla a otra persona.
+Las tablas y columnas necesarias se crean automáticamente al iniciar la aplicación. El módulo de recepción está en `/guarderia` y requiere iniciar sesión. Las fotos y los PDF se guardan en MySQL. La foto de perfil admite hasta 3 MB; los PDF y evidencias de lesión, hasta 5 MB por archivo. La carga y eliminación de fotos, así como toda consulta o gestión de identificaciones, requiere el rol administrador. El operador puede registrar o editar menores, documentar recepciones, consultar recetas y evidencias y consultar las dietas especiales; autorizarlas o revocarlas es del administrador. La cuenta de enfermería sólo usa `/guarderia/enfermeria`. La excepción de horario de prueba también exige administrador y desaparece en `NODE_ENV=production`. Si en un lugar de la ficha se escribe a otra persona, la anterior queda dada de baja (se conserva para el historial de entregas) y su identificación se elimina para evitar asociarla a otra persona. La salida (`/guarderia/salida`) es del operador y del administrador; el responsable y enfermería no entregan menores.
+
+### Migración a 5 autorizados
+
+Antes del Sprint 6 la ficha guardaba a mamá, papá y un tercer familiar en columnas de `menores`. Al arrancar, la aplicación copia una sola vez a mamá como tutor 1, a papá como tutor 2 y al tercer familiar como ayudante 1 en la tabla `autorizados_menor`, con sus identificaciones. La copia ocurre en una transacción y queda marcada en `schema_migraciones`, así que no se repite. Las columnas originales no se modifican y quedan como respaldo. Un nombre anterior sin apellidos separados se conserva tal cual hasta que se capturen sus datos en **Editar ficha**.
 
 Las fichas creadas antes de separar los apellidos conservan el texto original. Desde **Editar ficha** se pueden completar los campos paterno y materno sin que el sistema adivine cómo dividirlos.
 
@@ -96,7 +107,14 @@ Las fichas creadas antes de separar los apellidos conservan el texto original. D
 1. En la ficha del menor, el administrador abre **Dieta especial → Registrar dieta autorizada**, adjunta la indicación médica y la autoriza. **Dietas especiales**, en el menú de administración y operación, reúne las instrucciones activas de hoy para el personal de alimentación.
 2. En **Mis grupos**, el responsable ve las dietas vigentes de sus menores presentes y usa **Registrar alimentación** para anotar una comida o toma para varios menores a la vez, con el consumo de cada uno.
 3. Si un incidente o síntoma requiere enfermería, el responsable lo marca como "Se informó a enfermería". En **Usuarios**, el administrador crea la cuenta con rol **Enfermería**; esa cuenta atiende el reporte desde su panel, pesa y mide si no hay una medición reciente y registra la decisión.
-4. Enfermería registra además la **medición de control** mensual de cada menor presente. Sólo se atiende y se mide a menores con recepción aceptada hoy.
+4. Enfermería registra además la **medición de control** mensual de cada menor presente. Sólo se atiende y se mide a menores con recepción aceptada hoy que todavía no se entregan.
+
+### Flujo de salida
+
+1. En **Editar ficha** se registran hasta 2 tutores y 3 ayudantes. El administrador sube la identificación de cada uno y, si un juez lo ordena, registra una restricción documentada desde la ficha.
+2. En **Salida**, el operador abre **Entregar**. Si recoge un ayudante, primero registra el aviso del tutor que indicó que hoy va él.
+3. Elige a la persona que recoge, confirma que revisó su identificación, comunica y marca cada aviso del día, registra la devolución del medicamento y del dosificador, y marca el acuse de recibido.
+4. Después de las 16:00 documenta primero la recogida tardía; si el caso se canaliza al DIF, la entrega se registra a nombre de quien recibe por el DIF, con su folio.
 
 Los menores registrados antes del Sprint 3 conservan sus fichas, pero requieren una inscripción de grupo antes de aceptar otra recepción. El límite actual de recepción sigue siendo anterior al cuarto cumpleaños; la permanencia hasta agosto está planificada para un sprint posterior.
 
@@ -121,7 +139,7 @@ npm test
 npm run smoke:guarderia
 ```
 
-`npm test` verifica las reglas de admisión, los rangos de grupos, la validación de la jornada, los avisos de materiales, la vigencia de las dietas, la bitácora de alimentación, la atención de enfermería y la medición de peso y talla con fechas fijas. La prueba `smoke:guarderia` requiere la aplicación, MySQL y el catálogo postal cargado; crea cuentas (incluida una de enfermería), salas, grupos y menores temporales, prueba el flujo web (la jornada con evidencia, el bloqueo por material agotado, el registro de dosis, la dieta autorizada y revocada, la alimentación en comedor y cunero, la atención de un reporte, el rechazo de medicamento inyectado y la evolución de peso y talla) y elimina esos datos al terminar.
+`npm test` verifica las reglas de admisión, los 5 autorizados y su reemplazo, los rangos de grupos, la validación de la jornada, los avisos de materiales, la vigencia de las dietas, la bitácora de alimentación, la atención de enfermería, la medición de peso y talla y las reglas de la entrega (ventana de salida, aviso del tutor, restricción, avisos del día, devolución de medicamento y oportunidades de la recogida tardía) con fechas fijas. La prueba `smoke:guarderia` requiere la aplicación, MySQL y el catálogo postal cargado; crea cuentas (incluida una de enfermería), salas, grupos y menores temporales, prueba el flujo web (la jornada con evidencia, el bloqueo por material agotado, el registro de dosis, la dieta autorizada y revocada, la alimentación en comedor y cunero, la atención de un reporte, el rechazo de medicamento inyectado, la evolución de peso y talla, el reemplazo de un ayudante, la restricción documentada, el aviso del tutor, la entrega con avisos y devolución de medicamento, el cierre de la jornada y la recogida tardía canalizada al DIF) y elimina esos datos al terminar. Las ramas de horario de la entrega dependen de la hora en que se ejecuta.
 
 ## Seguridad
 

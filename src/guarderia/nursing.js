@@ -145,9 +145,12 @@ export async function loadNursingSummary(db, today) {
             (SELECT COUNT(*) FROM jornada_registros j
              WHERE DATE(j.ocurrido_at) = ? AND j.enfermeria_informada = TRUE
                AND j.tipo IN ('incidente', 'sintoma')
-               AND NOT EXISTS (SELECT 1 FROM enfermeria_atenciones a WHERE a.jornada_registro_id = j.id)) AS pendientes,
+               AND NOT EXISTS (SELECT 1 FROM enfermeria_atenciones a WHERE a.jornada_registro_id = j.id)
+               AND NOT EXISTS (SELECT 1 FROM entregas ent WHERE ent.menor_id = j.menor_id
+                               AND ent.fecha_operativa = DATE(j.ocurrido_at))) AS pendientes,
             (SELECT COUNT(DISTINCT r.menor_id) FROM recepciones r
-             WHERE r.fecha_operativa = ? AND r.estado = 'aceptado') AS presentes,
+             WHERE r.fecha_operativa = ? AND r.estado = 'aceptado'
+               AND NOT EXISTS (SELECT 1 FROM entregas ent WHERE ent.menor_id = r.menor_id AND ent.fecha_operativa = r.fecha_operativa)) AS presentes,
             (SELECT COUNT(*) FROM enfermeria_atenciones a WHERE DATE(a.atendido_at) = ?) AS atenciones,
             (SELECT COUNT(*) FROM inscripciones_grupo i JOIN grupos g ON g.id = i.grupo_id
              WHERE i.fin_at IS NULL AND g.activo = TRUE) AS inscritos,

@@ -2,6 +2,8 @@ import { Router } from 'express';
 import { ageLabel, localOperationTime } from '../guarderia/rules.js';
 import { loadActiveEnrollment } from '../guarderia/groups.js';
 import { loadActiveRestrictions } from '../guarderia/diets.js';
+import { loadAuthorized } from '../guarderia/authorized-people.js';
+import { blockedPersonIds, loadRestrictions } from '../guarderia/delivery.js';
 import {
     RECENT_MEASUREMENT_DAYS, attentionInput, growthEvolution, isRecentMeasurement,
     loadNursingSummary, measurementInput, monthRange, monthlyStatus, validateAttention, validateMeasurement
@@ -40,8 +42,9 @@ export function sendNursingEvidence(res, file, attentionId) {
 
 async function isPresentToday(db, childId, date) {
     const [[row]] = await db.execute(`
-        SELECT 1 AS presente FROM recepciones
-        WHERE menor_id = ? AND fecha_operativa = ? AND estado = 'aceptado' LIMIT 1
+        SELECT 1 AS presente FROM recepciones r
+        WHERE r.menor_id = ? AND r.fecha_operativa = ? AND r.estado = 'aceptado'
+          AND NOT EXISTS (SELECT 1 FROM entregas e WHERE e.menor_id = r.menor_id AND e.fecha_operativa = r.fecha_operativa) LIMIT 1
     `, [childId, date]);
     return Boolean(row);
 }
@@ -71,6 +74,8 @@ const PENDING_REPORTS_SQL = `
     WHERE DATE(j.ocurrido_at) = ? AND j.enfermeria_informada = TRUE
       AND j.tipo IN ('incidente', 'sintoma')
       AND NOT EXISTS (SELECT 1 FROM enfermeria_atenciones a WHERE a.jornada_registro_id = j.id)
+      AND NOT EXISTS (SELECT 1 FROM entregas ent WHERE ent.menor_id = j.menor_id
+                      AND ent.fecha_operativa = DATE(j.ocurrido_at))
 `;
 
 export default function createNursingRouter(pool, requireCsrf, now = () => new Date()) {
@@ -96,7 +101,8 @@ export default function createNursingRouter(pool, requireCsrf, now = () => new D
                 LEFT JOIN inscripciones_grupo i ON i.menor_id = m.id AND i.fin_at IS NULL
                 LEFT JOIN grupos g ON g.id = i.grupo_id
                 WHERE EXISTS (SELECT 1 FROM recepciones r WHERE r.menor_id = m.id
-                              AND r.fecha_operativa = ? AND r.estado = 'aceptado')
+                              AND r.fecha_operativa = ? AND r.estado = 'aceptado'
+                              AND NOT EXISTS (SELECT 1 FROM entregas ent WHERE ent.menor_id = r.menor_id AND ent.fecha_operativa = r.fecha_operativa))
                 ORDER BY g.nombre, m.apellidos, m.nombre
             `, [start, end, date, date]);
             const [atencionesHoy] = await pool.execute(`
@@ -134,13 +140,12 @@ export default function createNursingRouter(pool, requireCsrf, now = () => new D
             const date = operationalTime.date;
             const [[menor]] = await pool.execute(`
                 SELECT id, nombre, apellidos, (foto_mime IS NOT NULL) AS tiene_foto,
-                       DATE_FORMAT(fecha_nacimiento, '%Y-%m-%d') AS fecha_nacimiento,
-                       madre_autorizada, madre_telefono, padre_autorizado, padre_telefono,
-                       tercero_autorizado, tercero_telefono, tercero_parentesco
+                       DATE_FORMAT(fecha_nacimiento, '%Y-%m-%d') AS fecha_nacimiento
                 FROM menores WHERE id = ? LIMIT 1
             `, [childId]);
             if (!menor) return res.status(404).send('Menor no encontrado.');
-            const [presente, inscripcion, ultima, restricciones, [reportesHoy], [atenciones], [mediciones]] = await Promise.all([
+            const [presente, inscripcion, ultima, restricciones, [reportesHoy], [atenciones], [mediciones],
+                autorizados, restriccionesAutorizados] = await Promise.all([
                 isPresentToday(pool, childId, date),
                 loadActiveEnrollment(pool, childId),
                 lastMeasurement(pool, childId),
@@ -181,7 +186,9 @@ export default function createNursingRouter(pool, requireCsrf, now = () => new D
                     LEFT JOIN usuarios u ON u.id = mc.registrado_por
                     WHERE mc.menor_id = ?
                     ORDER BY mc.medido_at, mc.id
-                `, [childId])
+                `, [childId]),
+                loadAuthorized(pool, childId),
+                loadRestrictions(pool, childId, date)
             ]);
             const reportId = positiveId(req.query.reporte);
             const reporteSeleccionado = reportId
@@ -195,6 +202,7 @@ export default function createNursingRouter(pool, requireCsrf, now = () => new D
             return res.render('guarderia/enfermeria-menor', {
                 title: `Enfermería · ${menor.nombre} ${menor.apellidos}`, activePage: 'enfermeria',
                 usuarioActual: req.session.usuario, menor, presente, inscripcion, ultima,
+                autorizados, bloqueados: blockedPersonIds(restriccionesAutorizados),
                 restricciones: restricciones.get(String(childId)) || [],
                 reportesHoy, reporteSeleccionado, atenciones, borrador,
                 evolucion: growthEvolution(mediciones),

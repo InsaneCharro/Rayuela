@@ -1,4 +1,5 @@
 import { upperText } from './text.js';
+import { SLOT_KEYS, isTutorSlot } from './authorized-people.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const TIME_ZONE = 'America/Mexico_City';
@@ -154,19 +155,15 @@ export function resolvePendingItems(form, pendingItems) {
     };
 }
 
-export function resolveReceptionCarrier(form, child) {
+// `authorized` son las personas vigentes de la ficha (tutores y ayudantes). El nombre y la relación se
+// toman de la ficha, nunca de los datos enviados en el formulario.
+export function resolveReceptionCarrier(form, authorized = []) {
     if (form.portador_opcion === 'otro') return { form, error: null };
-
-    const registered = {
-        madre: { field: 'madre_autorizada', relation: 'MAMÁ' },
-        padre: { field: 'padre_autorizado', relation: 'PAPÁ' },
-        tercero: { field: 'tercero_autorizado', relation: child?.tercero_parentesco || 'TERCER FAMILIAR' }
-    }[form.portador_opcion];
-
-    if (!registered) {
+    if (!SLOT_KEYS.includes(form.portador_opcion)) {
         return { form, error: 'Selecciona quién lleva al menor.' };
     }
-    const name = upperText(child?.[registered.field], 160);
+    const person = authorized.find((item) => item.lugar === form.portador_opcion);
+    const name = upperText(person?.nombre_completo, 160);
     if (!name) {
         return { form, error: 'La persona seleccionada ya no está registrada en la ficha del menor.' };
     }
@@ -174,7 +171,7 @@ export function resolveReceptionCarrier(form, child) {
         form: {
             ...form,
             portador_nombre: name,
-            portador_relacion: upperText(registered.relation, 100),
+            portador_relacion: upperText(person.relacion || (isTutorSlot(person.lugar) ? 'TUTOR' : 'AYUDANTE'), 100),
             gafete_invitado: ''
         },
         error: null

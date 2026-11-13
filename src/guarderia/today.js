@@ -4,12 +4,15 @@ export const TODAY_STATUS = {
     pendiente: { label: 'Por recibir', color: 'warning', order: 0 },
     rechazado: { label: 'Rechazado', color: 'danger', order: 1 },
     recibido: { label: 'Recibido', color: 'success', order: 2 },
-    sin_grupo: { label: 'Sin grupo', color: 'light border', order: 3 }
+    entregado: { label: 'Entregado', color: 'secondary', order: 3 },
+    sin_grupo: { label: 'Sin grupo', color: 'light border', order: 4 }
 };
 
-// Estado del menor hoy: recibido si tiene una recepción aceptada, rechazado si sólo tiene rechazos,
-// por recibir si está inscrito sin intentos y sin grupo si no puede recibirse todavía.
-export function todayStatus({ grupo_nombre: groupName, hora_recibido: acceptedAt, rechazos_hoy: rejections }) {
+// Estado del menor hoy: entregado si ya salió con una persona autorizada, recibido si tiene una recepción
+// aceptada, rechazado si sólo tiene rechazos, por recibir si está inscrito sin intentos y sin grupo si no
+// puede recibirse todavía.
+export function todayStatus({ grupo_nombre: groupName, hora_recibido: acceptedAt, rechazos_hoy: rejections, hora_entregado: deliveredAt }) {
+    if (acceptedAt && deliveredAt) return 'entregado';
     if (acceptedAt) return 'recibido';
     if (Number(rejections) > 0) return 'rechazado';
     return groupName ? 'pendiente' : 'sin_grupo';
@@ -44,12 +47,14 @@ export async function loadTodaySummary(db, date) {
             (SELECT COUNT(DISTINCT r.menor_id) FROM recepciones r
              WHERE r.fecha_operativa = ? AND r.estado = 'rechazado'
                AND NOT EXISTS (SELECT 1 FROM recepciones a WHERE a.menor_id = r.menor_id
-                               AND a.fecha_operativa = r.fecha_operativa AND a.estado = 'aceptado')) AS rechazados
-    `, [date, date, date]);
+                               AND a.fecha_operativa = r.fecha_operativa AND a.estado = 'aceptado')) AS rechazados,
+            (SELECT COUNT(*) FROM entregas e WHERE e.fecha_operativa = ?) AS entregados
+    `, [date, date, date, date]);
     return {
         inscritos: Number(row.inscritos),
         recibidos: Number(row.recibidos),
         faltan: Number(row.faltan),
-        rechazados: Number(row.rechazados)
+        rechazados: Number(row.rechazados),
+        entregados: Number(row.entregados)
     };
 }

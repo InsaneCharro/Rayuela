@@ -1,0 +1,202 @@
+<%- include('_top') %>
+
+<% const recepcion = salida.reception; const entrega = salida.delivery; const tardia = salida.late; %>
+<% const ayudantes = autorizados.filter((persona) => persona.tipo === 'ayudante'); %>
+<% const tutores = autorizados.filter((persona) => persona.tipo === 'tutor'); %>
+<% const t = borradorTardia || {}; %>
+
+<header class="d-flex flex-wrap align-items-start justify-content-between gap-3 mb-4">
+    <div class="d-flex align-items-center gap-3">
+        <span class="child-avatar child-avatar-lg"><% if (Number(menor.tiene_foto)) { %><img src="/guarderia/menores/<%= menor.id %>/foto" alt="Foto de <%= menor.nombre %>"><% } else { %><i class="bi bi-person-heart" aria-hidden="true"></i><% } %></span>
+        <div>
+            <a class="small text-decoration-none" href="/guarderia/salida"><i class="bi bi-arrow-left me-1" aria-hidden="true"></i>Salida de hoy</a>
+            <div class="page-eyebrow mt-2">Entrega del menor · <%= operacion.date %> · <%= operacion.time %> h</div>
+            <h1 class="page-title mb-1"><%= menor.nombre %> <%= menor.apellidos %></h1>
+            <p class="page-description mb-0"><%= edadTexto %> · <%= inscripcion ? inscripcion.grupo_nombre : 'Sin grupo' %><% if (recepcion) { %> · recibido a las <%= recepcion.hora_recepcion %> por <%= recepcion.portador_nombre %><% } %></p>
+        </div>
+    </div>
+    <% if (recepcion && !entrega) { const v = ventanasSalida[ventana]; %><span class="badge text-bg-<%= v.color %> fs-6"><%= v.label %></span><% } %>
+</header>
+
+<% if (flash) { %><div class="alert alert-<%= flash.type %>" role="status"><%= flash.message %></div><% } %>
+<% if (errores.length) { %>
+    <div class="alert alert-danger" role="alert"><strong>No se puede entregar todavía:</strong><ul class="mb-0 mt-1"><% for (const motivo of errores) { %><li><%= motivo %></li><% } %></ul></div>
+<% } %>
+
+<% if (!recepcion) { %>
+    <div class="alert alert-secondary" role="status">El menor no tiene una recepción aceptada hoy, así que no hay jornada que cerrar.</div>
+<% } else if (entrega) { const v = ventanasSalida[entrega.horario]; %>
+    <section class="content-card p-4" aria-labelledby="entregado-heading">
+        <h2 class="h5 fw-bold" id="entregado-heading"><i class="bi bi-check-circle-fill text-success me-2" aria-hidden="true"></i>Entregado a las <%= entrega.hora_entrega %></h2>
+        <p class="mb-1"><span class="badge text-bg-<%= v.color %>"><%= v.label %></span></p>
+        <p class="mb-1">Lo recogió <strong><%= entrega.receptor_nombre %></strong> (<%= entrega.receptor_relacion %>)<%= entrega.dif_folio ? ` · folio ${entrega.dif_folio}` : '' %>.</p>
+        <p class="small text-secondary mb-0">Avisos comunicados: <%= entrega.avisos.length ? entrega.avisos.map((aviso) => aviso.titulo).join(', ') : 'no hubo avisos del día' %>. La jornada del menor quedó cerrada; no se le registran más actividades hoy.</p>
+    </section>
+<% } else { %>
+
+    <% if (enfermeriaPideRecoger.length) { %>
+        <div class="alert alert-danger" role="alert"><i class="bi bi-bandaid me-2" aria-hidden="true"></i><strong>Enfermería pidió que lo recojan.</strong> <% for (const atencion of enfermeriaPideRecoger) { %>Se avisó a <%= atencion.familiar_avisado %> a las <%= atencion.aviso_hora %>. <% } %>Si la situación fue compleja, enfermería la explica en persona a quien recoge.</div>
+    <% } %>
+    <% if (restriccionesVigentes.length) { %>
+        <div class="alert alert-danger" role="alert"><strong><i class="bi bi-slash-circle me-1" aria-hidden="true"></i>Restricción vigente:</strong>
+            <ul class="mb-0 mt-1"><% for (const restriccion of restriccionesVigentes) { %><li>No se entrega a <strong><%= restriccion.nombre_completo %></strong>: <%= restriccion.motivo %> (<%= restriccion.documento %>).</li><% } %></ul>
+        </div>
+    <% } %>
+
+    <% if (ventana === 'tardia' || tardia || puedeRecogidaTardiaPrueba) { %>
+        <section class="content-card p-4 mb-4" aria-labelledby="tardia-heading">
+            <h2 class="h5 form-step-title" id="tardia-heading"><span class="form-step-title__number"><i class="bi bi-alarm" aria-hidden="true"></i></span>Recogida tardía</h2>
+            <% if (tardia) { %>
+                <ol class="small mb-0">
+                    <li><strong>Aviso:</strong> <%= tardia.aviso_familia ? `${tardia.aviso_por} avisó a las ${tardia.aviso_hora}.` : 'la familia no avisó del retraso.' %></li>
+                    <li><strong>Justificación:</strong> <%= tardia.justificacion ? `${tardia.justificacion} (${tardia.justificada ? 'aceptada' : 'no aceptada'})` : 'sin justificación' %>.</li>
+                    <li><strong>Reporte:</strong> <%= tardia.reporte_descripcion ? `${tardia.reporte_hora} · ${tardia.reporte_descripcion}` : `no aplica: se usó la oportunidad ${tardia.oportunidad_numero} de ${oportunidadesPorAnio}` %>.</li>
+                    <li><strong>DIF:</strong> <%= tardia.canalizar_dif ? 'caso canalizado; se puede entregar al DIF con su folio' : 'no se canalizó' %>.</li>
+                </ol>
+                <% if (tardia.prueba) { %><span class="badge text-bg-warning mt-2">Registro de prueba</span><% } %>
+            <% } else { %>
+                <p class="text-secondary small">Después de las <%= horarioSalida.fin %> documenta, en orden, el aviso de la familia, su justificación, el reporte y, cuando corresponda, la canalización al DIF. Este año el menor ha usado <strong><%= oportunidadesUsadas %> de <%= oportunidadesPorAnio %></strong> oportunidades; sólo un retraso avisado y justificado usa una.</p>
+                <% const soloPrueba = ventana !== 'tardia'; %>
+                <% if (soloPrueba) { %><details <%= borradorTardia ? 'open' : '' %>><summary class="fw-semibold small">Probar una recogida tardía antes de las <%= horarioSalida.fin %> (sólo administrador, fuera de producción)</summary><% } %>
+                <form action="/guarderia/menores/<%= menor.id %>/recogida-tardia" method="post" class="row g-3<%= soloPrueba ? ' mt-1' : '' %>" id="form-tardia">
+                    <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+                    <% if (ventana !== 'tardia' && puedeRecogidaTardiaPrueba) { %>
+                        <div class="col-12"><div class="form-check form-switch"><input class="form-check-input" type="checkbox" role="switch" id="recogida_tardia_prueba" name="recogida_tardia_prueba" <%= t.prueba ? 'checked' : '' %> required><label class="form-check-label" for="recogida_tardia_prueba">Documentar como recogida tardía de prueba (antes de las <%= horarioSalida.fin %>, sólo administrador)</label></div></div>
+                    <% } %>
+                    <fieldset class="col-12">
+                        <legend class="form-label fw-semibold fs-6">1. ¿La familia avisó del retraso?</legend>
+                        <div class="form-check form-check-inline"><input class="form-check-input" type="radio" name="aviso_familia" id="aviso_familia_si" value="si" <%= t.aviso_familia ? 'checked' : '' %> required><label class="form-check-label" for="aviso_familia_si">Sí avisó</label></div>
+                        <div class="form-check form-check-inline"><input class="form-check-input" type="radio" name="aviso_familia" id="aviso_familia_no" value="no" <%= borradorTardia && !t.aviso_familia ? 'checked' : '' %>><label class="form-check-label" for="aviso_familia_no">No avisó</label></div>
+                    </fieldset>
+                    <div class="col-md-8"><label class="form-label" for="aviso_por">¿Quién avisó?</label><input class="form-control" id="aviso_por" name="aviso_por" maxlength="160" list="tutores-lista" value="<%= t.aviso_por || '' %>"><datalist id="tutores-lista"><% for (const persona of autorizados) { %><option value="<%= persona.nombre_completo %>"><% } %></datalist></div>
+                    <div class="col-md-4"><label class="form-label" for="aviso_hora_familia">Hora del aviso</label><input class="form-control" id="aviso_hora_familia" name="aviso_hora_familia" type="time" value="<%= t.aviso_hora || '' %>"></div>
+                    <div class="col-12"><label class="form-label fw-semibold" for="justificacion">2. Justificación</label><textarea class="form-control" id="justificacion" name="justificacion" rows="2" maxlength="1000" placeholder="Ejemplo: tráfico por un accidente en la carretera"><%= t.justificacion || '' %></textarea>
+                        <div class="form-check mt-2"><input class="form-check-input" type="checkbox" id="justificada" name="justificada" <%= t.justificada ? 'checked' : '' %>><label class="form-check-label" for="justificada">La justificación se acepta</label></div></div>
+                    <div class="col-md-8"><label class="form-label fw-semibold" for="reporte_descripcion">3. Reporte <span class="fw-normal text-secondary">(sin aviso, sin justificación o sin oportunidades)</span></label><textarea class="form-control" id="reporte_descripcion" name="reporte_descripcion" rows="2" maxlength="1000"><%= t.reporte_descripcion || '' %></textarea></div>
+                    <div class="col-md-4"><label class="form-label" for="reporte_hora">Hora del reporte</label><input class="form-control" id="reporte_hora" name="reporte_hora" type="time" value="<%= t.reporte_hora || '' %>"></div>
+                    <div class="col-12"><div class="form-check"><input class="form-check-input" type="checkbox" id="canalizar_dif" name="canalizar_dif" <%= t.canalizar_dif ? 'checked' : '' %>><label class="form-check-label" for="canalizar_dif">4. Canalizar el caso al DIF (sólo con reporte)</label></div></div>
+                    <div class="col-12"><button class="btn btn-danger" type="submit">Documentar recogida tardía</button></div>
+                </form>
+                <% if (soloPrueba) { %></details><% } %>
+            <% } %>
+        </section>
+    <% } %>
+
+    <% if (ayudantes.length) { %>
+        <section class="content-card p-4 mb-4" aria-labelledby="aviso-heading">
+            <h2 class="h5 form-step-title" id="aviso-heading"><span class="form-step-title__number"><i class="bi bi-telephone-inbound" aria-hidden="true"></i></span>Aviso del tutor para un ayudante</h2>
+            <p class="text-secondary small">Un ayudante sólo recoge si un tutor avisó hoy que irá él. Vale el último aviso: si avisó que iría el tío y llega la abuela, no se le entrega.</p>
+            <% if (avisoVigente) { %>
+                <p class="mb-2"><span class="badge text-bg-info">Hoy recoge: <%= avisoVigente.ayudante_nombre %></span> <small class="text-secondary">Avisó <%= avisoVigente.tutor_nombre %> a las <%= avisoVigente.hora_aviso %> · <%= mediosAviso[avisoVigente.medio] %></small></p>
+            <% } else { %><p class="small text-secondary mb-2">Sin aviso del tutor hoy.</p><% } %>
+            <% if (avisos.length > 1) { %><details class="small mb-2"><summary>Avisos anteriores de hoy (<%= avisos.length - 1 %>)</summary><ul class="mb-0 mt-1"><% for (const aviso of avisos.slice(1)) { %><li><%= aviso.hora_aviso %> · <%= aviso.tutor_nombre %> avisó que recogería <%= aviso.ayudante_nombre %> (reemplazado)</li><% } %></ul></details><% } %>
+            <% if (tutores.length) { %>
+                <form action="/guarderia/menores/<%= menor.id %>/entrega/aviso" method="post" class="row g-2 align-items-end">
+                    <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+                    <div class="col-md-6"><label class="form-label small" for="aviso_ayudante">Ayudante que recoge</label><select class="form-select form-select-sm" id="aviso_ayudante" name="aviso_ayudante" required><option value="">Selecciona</option><% for (const persona of ayudantes) { %><option value="<%= persona.lugar %>" <%= bloqueados.has(Number(persona.id)) ? 'disabled' : '' %>><%= persona.nombre_completo %> · <%= persona.relacion || persona.etiqueta %><%= bloqueados.has(Number(persona.id)) ? ' (restricción)' : '' %></option><% } %></select></div>
+                    <div class="col-md-6"><label class="form-label small" for="aviso_tutor">Tutor que avisó</label><select class="form-select form-select-sm" id="aviso_tutor" name="aviso_tutor" required><option value="">Selecciona</option><% for (const persona of tutores) { %><option value="<%= persona.lugar %>" <%= bloqueados.has(Number(persona.id)) ? 'disabled' : '' %>><%= persona.nombre_completo %> · <%= persona.relacion || persona.etiqueta %></option><% } %></select></div>
+                    <div class="col-md-4"><label class="form-label small" for="aviso_medio">Medio</label><select class="form-select form-select-sm" id="aviso_medio" name="aviso_medio" required><% for (const [clave, medio] of Object.entries(mediosAviso)) { %><option value="<%= clave %>"><%= medio %></option><% } %></select></div>
+                    <div class="col-md-4"><label class="form-label small" for="aviso_hora">Hora</label><input class="form-control form-control-sm" id="aviso_hora" name="aviso_hora" type="time" value="<%= operacion.time %>" required></div>
+                    <div class="col-md-4"><button class="btn btn-sm btn-outline-primary w-100" type="submit">Guardar aviso</button></div>
+                </form>
+            <% } else { %><p class="small text-warning-emphasis mb-0">La ficha no tiene tutores registrados: nadie puede avisar por un ayudante.</p><% } %>
+        </section>
+    <% } %>
+
+    <form action="/guarderia/menores/<%= menor.id %>/entrega" method="post" id="form-entrega">
+        <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+
+        <section class="content-card p-4 mb-4" aria-labelledby="receptor-heading">
+            <h2 class="h5 form-step-title" id="receptor-heading"><span class="form-step-title__number">1</span>¿Quién lo recoge?</h2>
+            <p class="text-secondary small">Sólo se entrega a una persona autorizada de la ficha. Revisa su identificación oficial antes de entregarlo.</p>
+            <% if (!autorizados.length && !tardia?.canalizar_dif) { %><div class="alert alert-warning small">La ficha no tiene personas autorizadas. Agrégalas desde Editar ficha antes de entregar al menor.</div><% } %>
+            <fieldset>
+                <legend class="visually-hidden">Persona que recoge</legend>
+                <div class="row g-2">
+                    <% for (const persona of autorizados) {
+                        const restringida = bloqueados.has(Number(persona.id));
+                        const sinAviso = persona.tipo === 'ayudante' && Number(avisoVigente?.ayudante_id) !== Number(persona.id); %>
+                        <div class="col-md-6 col-xl-4">
+                            <input class="btn-check carrier-input" type="radio" name="receptor" id="receptor_<%= persona.lugar %>" value="<%= persona.lugar %>" <%= datos.receptor === persona.lugar ? 'checked' : '' %> <%= restringida ? 'disabled' : '' %> required>
+                            <label class="carrier-option" for="receptor_<%= persona.lugar %>"><i class="bi bi-<%= persona.tipo === 'tutor' ? 'person-heart' : 'people' %>" aria-hidden="true"></i><span><strong><%= persona.nombre_completo %></strong><small><%= persona.etiqueta %><%= persona.relacion ? ` · ${persona.relacion}` : '' %><%= persona.telefono ? ` · ${persona.telefono}` : '' %></small>
+                                <small class="<%= Number(persona.tiene_identificacion) ? 'text-success' : 'text-warning-emphasis' %>"><%= Number(persona.tiene_identificacion) ? 'Identificación en expediente' : 'Sin identificación en expediente' %></small>
+                                <% if (restringida) { %><small class="text-danger fw-semibold">Restricción vigente: no se le entrega</small><% } else if (sinAviso) { %><small class="text-danger">Sin aviso del tutor hoy</small><% } else if (persona.tipo === 'ayudante') { %><small class="text-success">Con aviso del tutor</small><% } %>
+                            </span></label>
+                        </div>
+                    <% } %>
+                    <% if (tardia?.canalizar_dif) { %>
+                        <div class="col-md-6 col-xl-4">
+                            <input class="btn-check carrier-input" type="radio" name="receptor" id="receptor_dif" value="dif" <%= datos.receptor === 'dif' ? 'checked' : '' %> required>
+                            <label class="carrier-option" for="receptor_dif"><i class="bi bi-building" aria-hidden="true"></i><span><strong>DIF</strong><small>Canalizado por la recogida tardía</small></span></label>
+                        </div>
+                    <% } %>
+                </div>
+            </fieldset>
+            <% if (tardia?.canalizar_dif) { %>
+                <div class="row g-2 mt-2">
+                    <div class="col-md-7"><label class="form-label small" for="dif_funcionario">Quién recibe por el DIF</label><input class="form-control form-control-sm" id="dif_funcionario" name="dif_funcionario" maxlength="160" value="<%= datos.dif_funcionario %>"></div>
+                    <div class="col-md-5"><label class="form-label small" for="dif_folio">Folio del reporte</label><input class="form-control form-control-sm" id="dif_folio" name="dif_folio" maxlength="80" value="<%= datos.dif_folio %>"></div>
+                </div>
+            <% } %>
+            <div class="form-check mt-3">
+                <input class="form-check-input" type="checkbox" id="identidad_verificada" name="identidad_verificada" <%= datos.identidad_verificada ? 'checked' : '' %> required>
+                <label class="form-check-label" for="identidad_verificada">Revisé su identificación oficial y coincide con la persona registrada</label>
+            </div>
+            <% if (ventana === 'anticipada') { %>
+                <div class="mt-3">
+                    <label class="form-label" for="motivo_anticipada">Motivo de la salida anticipada (antes de las <%= horarioSalida.inicio %>) *</label>
+                    <textarea class="form-control" id="motivo_anticipada" name="motivo_anticipada" rows="2" maxlength="500" required placeholder="<%= enfermeriaPideRecoger.length ? 'Ejemplo: enfermería pidió que lo recojan' : 'Ejemplo: cita médica' %>"><%= datos.motivo_anticipada || (enfermeriaPideRecoger.length ? 'ENFERMERÍA PIDIÓ QUE LO RECOJAN' : '') %></textarea>
+                </div>
+            <% } %>
+        </section>
+
+        <section class="content-card p-4 mb-4" aria-labelledby="avisos-heading">
+            <h2 class="h5 form-step-title" id="avisos-heading"><span class="form-step-title__number">2</span>Avisos del día</h2>
+            <p class="text-secondary small">Da el informe rápido a quien recoge y marca cada aviso al comunicarlo. Sólo aparece lo de este menor.</p>
+            <% if (resumen.length) { %>
+                <div class="d-grid gap-3">
+                    <% for (const categoria of resumen) { %>
+                        <div class="day-notice <%= categoria.important ? 'day-notice--important' : '' %>" data-aviso="<%= categoria.key %>">
+                            <h3 class="h6 fw-bold mb-2"><i class="bi bi-<%= categoria.icon %> me-2" aria-hidden="true"></i><%= categoria.title %></h3>
+                            <% if (categoria.hint) { %><p class="small text-secondary mb-2"><%= categoria.hint %></p><% } %>
+                            <ul class="list-unstyled small mb-2">
+                                <% for (const item of categoria.items) { %><li class="py-1 border-bottom"><% if (item.time) { %><span class="text-secondary me-2"><%= item.time %></span><% } %><%= item.text %></li><% } %>
+                            </ul>
+                            <div class="form-check">
+                                <input class="form-check-input" type="checkbox" id="aviso_<%= categoria.key %>" name="avisos_comunicados" value="<%= categoria.key %>" <%= datos.avisos_comunicados.includes(categoria.key) ? 'checked' : '' %> required>
+                                <label class="form-check-label fw-semibold" for="aviso_<%= categoria.key %>">Comunicado a quien recoge</label>
+                            </div>
+                        </div>
+                    <% } %>
+                </div>
+            <% } else { %><p class="small text-secondary mb-0">Hoy no hay alimentación, actividades, incidentes, atenciones, dosis ni avisos de materiales registrados para este menor.</p><% } %>
+        </section>
+
+        <section class="content-card p-4 mb-4" aria-labelledby="devolucion-heading">
+            <h2 class="h5 form-step-title" id="devolucion-heading"><span class="form-step-title__number">3</span>Medicamento y dosificador</h2>
+            <% if (recepcion.medicamento_entregado || recepcion.dosificador_entregado) { %>
+                <p class="text-secondary small">El medicamento no se queda en la guardería: se devuelve todos los días y se vuelve a revisar con la receta en la siguiente recepción.</p>
+                <p class="mb-2"><strong><%= recepcion.medicamento_nombre %></strong><%= recepcion.medicamento_cantidad ? ` · se recibió ${recepcion.medicamento_cantidad}` : '' %></p>
+                <% if (recepcion.medicamento_entregado) { %><div class="form-check"><input class="form-check-input" type="checkbox" id="medicamento_devuelto" name="medicamento_devuelto" <%= datos.medicamento_devuelto ? 'checked' : '' %> required><label class="form-check-label" for="medicamento_devuelto">Se devolvió el medicamento</label></div><% } %>
+                <% if (recepcion.dosificador_entregado) { %><div class="form-check"><input class="form-check-input" type="checkbox" id="dosificador_devuelto" name="dosificador_devuelto" <%= datos.dosificador_devuelto ? 'checked' : '' %> required><label class="form-check-label" for="dosificador_devuelto">Se devolvió el dosificador</label></div><% } %>
+                <label class="form-label small mt-2" for="devolucion_observacion">Observación <span class="text-secondary">(opcional)</span></label>
+                <input class="form-control form-control-sm" id="devolucion_observacion" name="devolucion_observacion" maxlength="500" value="<%= datos.devolucion_observacion %>" placeholder="Ejemplo: queda medio frasco">
+            <% } else { %><p class="small text-secondary mb-0">Hoy no se recibió medicamento en recepción; no hay nada que devolver.</p><% } %>
+        </section>
+
+        <section class="content-card p-4 mb-4" aria-labelledby="acuse-heading">
+            <h2 class="h5 form-step-title" id="acuse-heading"><span class="form-step-title__number">4</span>Acuse de recibido</h2>
+            <div class="form-check">
+                <input class="form-check-input" type="checkbox" id="acuse_recibido" name="acuse_recibido" <%= datos.acuse_recibido ? 'checked' : '' %> required>
+                <label class="form-check-label" for="acuse_recibido">Quien recoge confirma que recibió al menor, sus avisos y lo devuelto (sustituye la firma o la huella)</label>
+            </div>
+        </section>
+
+        <div class="form-actions mb-4">
+            <button class="btn btn-primary px-4" type="submit"><i class="bi bi-door-open me-2" aria-hidden="true"></i>Registrar entrega</button>
+            <a class="btn btn-outline-secondary" href="/guarderia/salida">Cancelar</a>
+        </div>
+    </form>
+<% } %>
+
+<%- include('_bottom') %>

@@ -1,0 +1,72 @@
+<%- include('_top') %>
+
+<header class="d-flex flex-wrap align-items-end justify-content-between gap-3 mb-4">
+    <div>
+        <div class="page-eyebrow">Salida de hoy · <%= horaActual %> h</div>
+        <h1 class="page-title text-capitalize-first"><%= fechaLarga %></h1>
+        <p class="page-description">Entrega a cada menor presente sólo a una persona autorizada, con sus avisos del día y lo que trajo. La salida ordinaria es de <%= horarioSalida.inicio %> a <%= horarioSalida.fin %>.</p>
+    </div>
+    <span class="badge text-bg-<%= ventanasSalida[ventanaActual].color %> fs-6"><%= ventanaActual === 'ordinaria' ? 'Horario de salida' : ventanaActual === 'anticipada' ? `Antes de las ${horarioSalida.inicio}: salida anticipada` : `Después de las ${horarioSalida.fin}: recogida tardía` %></span>
+</header>
+
+<% if (flash) { %><div class="alert alert-<%= flash.type %>" role="status"><%= flash.message %></div><% } %>
+<% if (ventanaActual === 'tardia' && porEntregar.length) { %>
+    <div class="alert alert-danger" role="alert"><strong><%= porEntregar.length %> <%= plural(porEntregar.length, 'menor sigue', 'menores siguen') %> sin recoger.</strong> Documenta cada recogida tardía: aviso → justificación → reporte → DIF. Cada menor tiene <%= oportunidadesPorAnio %> oportunidades por año para un retraso avisado y justificado.</div>
+<% } %>
+
+<section class="row g-3 mb-4" aria-label="Resumen de la salida">
+    <div class="col-md-6"><div class="content-card nursery-summary h-100"><span class="stat-icon yellow"><i class="bi bi-hourglass-split" aria-hidden="true"></i></span><div><strong><%= porEntregar.length %></strong><small><%= plural(porEntregar.length, 'menor por entregar', 'menores por entregar') %></small></div></div></div>
+    <div class="col-md-6"><div class="content-card nursery-summary h-100"><span class="stat-icon"><i class="bi bi-door-open-fill" aria-hidden="true"></i></span><div><strong><%= entregados.length %></strong><small><%= plural(entregados.length, 'entregado hoy', 'entregados hoy') %></small></div></div></div>
+</section>
+
+<section class="content-card p-4 mb-4" aria-labelledby="por-entregar-heading">
+    <div class="section-heading"><div><span class="section-kicker">Presentes</span><h2 class="h4" id="por-entregar-heading">Por entregar</h2></div></div>
+    <% if (porEntregar.length) { %>
+        <div class="d-grid gap-3 card-list-grid">
+            <% for (const menor of porEntregar) { %>
+                <article class="child-mobile-card" data-salida="<%= menor.id %>">
+                    <div class="d-flex flex-wrap align-items-center gap-3">
+                        <span class="child-avatar"><% if (Number(menor.tiene_foto)) { %><img src="/guarderia/menores/<%= menor.id %>/foto" alt="" loading="lazy"><% } else { %><i class="bi bi-person-heart" aria-hidden="true"></i><% } %></span>
+                        <div class="min-w-0 flex-grow-1">
+                            <strong class="d-block"><%= menor.nombre %> <%= menor.apellidos %></strong>
+                            <small class="text-secondary">Ficha #<%= menor.id %> · <%= menor.grupo_nombre || 'Sin grupo' %> · recibido <%= menor.hora_recibido %></small>
+                            <div class="d-flex flex-wrap gap-1 mt-1">
+                                <% if (Number(menor.enfermeria_recoger)) { %><span class="badge text-bg-danger"><i class="bi bi-bandaid me-1" aria-hidden="true"></i>Enfermería pidió que lo recojan</span><% } %>
+                                <% if (menor.medicamento_entregado) { %><span class="badge text-bg-warning"><i class="bi bi-capsule me-1" aria-hidden="true"></i>Devolver medicamento</span><% } %>
+                                <% if (menor.aviso_ayudante) { %><span class="badge text-bg-info">Hoy recoge: <%= menor.aviso_ayudante %></span><% } %>
+                                <% if (Number(menor.restriccion_vigente)) { %><span class="badge text-bg-danger"><i class="bi bi-slash-circle me-1" aria-hidden="true"></i>Restricción vigente</span><% } %>
+                                <% if (menor.tardia_id) { %><span class="badge text-bg-danger">Recogida tardía<%= menor.oportunidad_numero ? ` · oportunidad ${menor.oportunidad_numero}` : ' · reporte' %><%= Number(menor.canalizar_dif) ? ' · DIF' : '' %></span><% } %>
+                            </div>
+                        </div>
+                        <div class="d-flex gap-2"><a class="btn btn-sm btn-outline-primary" href="/guarderia/menores/<%= menor.id %>">Ficha</a><a class="btn btn-sm btn-primary" href="/guarderia/menores/<%= menor.id %>/entrega">Entregar <i class="bi bi-arrow-right ms-1" aria-hidden="true"></i></a></div>
+                    </div>
+                </article>
+            <% } %>
+        </div>
+    <% } else { %>
+        <div class="empty-state"><i class="bi bi-emoji-smile" aria-hidden="true"></i><div><strong class="d-block mb-1">No hay menores por entregar</strong><p class="mb-0">Sólo aparecen aquí los menores con recepción aceptada hoy que todavía no se entregan.</p></div></div>
+    <% } %>
+</section>
+
+<section class="content-card p-4" aria-labelledby="entregados-heading">
+    <div class="section-heading"><div><span class="section-kicker">Jornadas cerradas</span><h2 class="h4" id="entregados-heading">Entregados hoy</h2></div></div>
+    <% if (entregados.length) { %>
+        <div class="table-responsive">
+            <table class="table table-modern align-middle mb-0">
+                <thead><tr><th>Hora</th><th>Menor</th><th>Lo recogió</th><th>Salida</th></tr></thead>
+                <tbody>
+                    <% for (const menor of entregados) { const ventana = ventanasSalida[menor.horario]; %>
+                        <tr>
+                            <td class="text-nowrap"><%= menor.hora_entrega %></td>
+                            <td><a class="fw-semibold text-decoration-none" href="/guarderia/menores/<%= menor.id %>"><%= menor.nombre %> <%= menor.apellidos %></a></td>
+                            <td><%= menor.receptor_nombre %><br><small class="text-secondary"><%= menor.receptor_relacion %></small></td>
+                            <td><span class="badge text-bg-<%= ventana.color %>"><%= ventana.label %></span></td>
+                        </tr>
+                    <% } %>
+                </tbody>
+            </table>
+        </div>
+    <% } else { %><p class="text-secondary mb-0">Todavía no se entrega a ningún menor hoy.</p><% } %>
+</section>
+
+<%- include('_bottom') %>

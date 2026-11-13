@@ -73,11 +73,11 @@
 
         <hr class="my-4">
         <h2 class="h5 form-step-title"><span class="form-step-title__number"><i class="bi bi-people-fill" aria-hidden="true"></i></span>Personas autorizadas para recogerlo</h2>
-        <p class="text-secondary small">Registra por separado a cada persona autorizada para recogerlo. Si agregas una persona, completa nombre, apellido paterno y teléfono de 10 dígitos; para el tercer familiar, indica también el parentesco. Cualquier familiar, allegado o conocido puede llevarlo a recepción.</p>
+        <p class="text-secondary small">Sólo estas personas pueden recogerlo: hasta 2 tutores y 3 ayudantes, 5 en total. Si agregas a alguien, completa nombre, apellido paterno, teléfono de 10 dígitos y su relación o parentesco. Un ayudante sólo recoge cuando un tutor avisa ese día que irá él. Cualquier familiar, allegado o conocido puede llevarlo a recepción.</p>
         <div class="authorized-person-list">
-            <%- include('_authorized-person-fields', { key: 'madre', label: 'Mamá', displayColumn: 'madre_autorizada' }) %>
-            <%- include('_authorized-person-fields', { key: 'padre', label: 'Papá', displayColumn: 'padre_autorizado' }) %>
-            <%- include('_authorized-person-fields', { key: 'tercero', label: 'Tercer familiar', displayColumn: 'tercero_autorizado' }) %>
+            <% for (const slot of lugaresAutorizados) { %>
+                <%- include('_authorized-person-fields', { slot, actual: autorizadosActuales.get(slot.key) }) %>
+            <% } %>
         </div>
         <div class="form-actions mt-4">
             <button class="btn btn-primary px-4" type="submit"><%= modoEdicion ? 'Guardar cambios' : 'Guardar ficha' %></button>

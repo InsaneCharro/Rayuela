@@ -31,16 +31,20 @@ if (birthInput && ageMessage) {
     updateAge();
 }
 
+// Los datos de una persona se vuelven obligatorios al escribir su nombre o teléfono. La relación sola no
+// cuenta: un registro anterior conserva su relación aunque sus campos de nombre estén vacíos.
 for (const card of document.querySelectorAll('.authorized-person-card')) {
     const fields = [...card.querySelectorAll('[data-person-value]')];
+    const relation = card.querySelector('[id$="_relacion"]');
+    const textFields = fields.filter((field) => field !== relation);
     const required = [
         card.querySelector('[id$="_nombre"]'),
         card.querySelector('[id$="_apellido_paterno"]'),
         card.querySelector('[id$="_telefono"]'),
-        card.querySelector('#tercero_parentesco')
+        relation
     ].filter(Boolean);
     function updateRequired() {
-        const entered = fields.some((field) => field.value.trim());
+        const entered = textFields.some((field) => field.value.trim());
         for (const field of required) field.required = entered;
     }
     for (const field of fields) {

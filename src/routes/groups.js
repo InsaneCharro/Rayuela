@@ -305,17 +305,20 @@ export default function createGroupsRouter(pool, requireCsrf, now = () => new Da
             `, [groupId, req.session.usuario.id]);
             if (!group) return res.status(404).send('Grupo no encontrado entre tus asignaciones.');
             const operationalTime = localOperationTime(now());
-            // Un menor está presente cuando tiene una recepción aceptada en la fecha operativa de hoy.
+            // Un menor está presente cuando tiene una recepción aceptada hoy y todavía no se entrega (Sprint 6).
             const [children] = await pool.execute(`
                 SELECT m.id, m.nombre, m.apellidos,
                        DATE_FORMAT(m.fecha_nacimiento, '%Y-%m-%d') AS fecha_nacimiento,
                        (m.foto_mime IS NOT NULL) AS tiene_foto,
                        EXISTS(SELECT 1 FROM recepciones r WHERE r.menor_id = m.id
-                              AND r.fecha_operativa = ? AND r.estado = 'aceptado') AS presente
+                              AND r.fecha_operativa = ? AND r.estado = 'aceptado'
+                              AND NOT EXISTS (SELECT 1 FROM entregas ent WHERE ent.menor_id = r.menor_id AND ent.fecha_operativa = r.fecha_operativa)) AS presente,
+                       (SELECT TIME_FORMAT(e.hora_entrega, '%H:%i') FROM entregas e
+                        WHERE e.menor_id = m.id AND e.fecha_operativa = ? LIMIT 1) AS entregado_hora
                 FROM inscripciones_grupo i JOIN menores m ON m.id = i.menor_id
                 WHERE i.grupo_id = ? AND i.fin_at IS NULL
                 ORDER BY m.apellidos, m.nombre
-            `, [operationalTime.date, groupId]);
+            `, [operationalTime.date, operationalTime.date, groupId]);
             const [supplyRows] = await pool.execute(`
                 SELECT sm.menor_id, sm.tipo, sm.dias_restantes, sm.activo,
                        DATE_FORMAT(sm.updated_at, '%Y-%m-%d %H:%i') AS actualizado
@@ -336,6 +339,7 @@ export default function createGroupsRouter(pool, requireCsrf, now = () => new Da
                 FROM recepciones r
                 JOIN inscripciones_grupo i ON i.menor_id = r.menor_id AND i.fin_at IS NULL
                 WHERE i.grupo_id = ? AND r.fecha_operativa = ? AND r.estado = 'aceptado'
+                  AND NOT EXISTS (SELECT 1 FROM entregas ent WHERE ent.menor_id = r.menor_id AND ent.fecha_operativa = r.fecha_operativa)
                   AND r.medicamento_nombre IS NOT NULL AND r.medicamento_entregado = TRUE
                   AND r.dosificador_entregado = TRUE AND r.medicamento_inicio <= ? AND r.medicamento_fin >= ?
                 ORDER BY r.id DESC
@@ -481,8 +485,9 @@ export default function createGroupsRouter(pool, requireCsrf, now = () => new Da
                 return res.status(404).send('El menor ya no pertenece a uno de tus grupos activos.');
             }
             const [[present]] = await db.execute(`
-                SELECT 1 AS presente FROM recepciones
-                WHERE menor_id = ? AND fecha_operativa = ? AND estado = 'aceptado' LIMIT 1
+                SELECT 1 AS presente FROM recepciones r
+                WHERE r.menor_id = ? AND r.fecha_operativa = ? AND r.estado = 'aceptado'
+                  AND NOT EXISTS (SELECT 1 FROM entregas ent WHERE ent.menor_id = r.menor_id AND ent.fecha_operativa = r.fecha_operativa) LIMIT 1
             `, [childId, date]);
             if (!present) {
                 await db.rollback();
@@ -559,7 +564,8 @@ export default function createGroupsRouter(pool, requireCsrf, now = () => new Da
                 SELECT i.menor_id FROM inscripciones_grupo i
                 WHERE i.grupo_id = ? AND i.fin_at IS NULL AND i.menor_id IN (${placeholders})
                   AND EXISTS(SELECT 1 FROM recepciones r WHERE r.menor_id = i.menor_id
-                             AND r.fecha_operativa = ? AND r.estado = 'aceptado')
+                             AND r.fecha_operativa = ? AND r.estado = 'aceptado'
+                             AND NOT EXISTS (SELECT 1 FROM entregas ent WHERE ent.menor_id = r.menor_id AND ent.fecha_operativa = r.fecha_operativa))
             `, [groupId, ...childIds, date]);
             if (eligible.length !== childIds.length) {
                 await db.rollback();
@@ -621,7 +627,8 @@ export default function createGroupsRouter(pool, requireCsrf, now = () => new Da
                 FROM inscripciones_grupo i JOIN menores m ON m.id = i.menor_id
                 WHERE i.grupo_id = ? AND i.fin_at IS NULL AND i.menor_id IN (${childIds.map(() => '?').join(', ')})
                   AND EXISTS(SELECT 1 FROM recepciones r WHERE r.menor_id = i.menor_id
-                             AND r.fecha_operativa = ? AND r.estado = 'aceptado')
+                             AND r.fecha_operativa = ? AND r.estado = 'aceptado'
+                             AND NOT EXISTS (SELECT 1 FROM entregas ent WHERE ent.menor_id = r.menor_id AND ent.fecha_operativa = r.fecha_operativa))
             `, [groupId, ...childIds, date]);
             if (eligible.length !== childIds.length) {
                 await db.rollback();
@@ -775,6 +782,7 @@ export default function createGroupsRouter(pool, requireCsrf, now = () => new Da
                 JOIN salas s ON s.id = g.sala_id AND s.activa = TRUE
                 JOIN inscripciones_grupo i ON i.grupo_id = g.id AND i.menor_id = r.menor_id AND i.fin_at IS NULL
                 WHERE r.id = ? AND r.fecha_operativa = ? AND r.estado = 'aceptado'
+                  AND NOT EXISTS (SELECT 1 FROM entregas ent WHERE ent.menor_id = r.menor_id AND ent.fecha_operativa = r.fecha_operativa)
                   AND r.medicamento_nombre IS NOT NULL AND r.medicamento_entregado = TRUE
                   AND r.dosificador_entregado = TRUE AND r.medicamento_inicio <= ? AND r.medicamento_fin >= ?
                 FOR UPDATE

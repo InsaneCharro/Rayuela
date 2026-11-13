@@ -1,0 +1,40 @@
+<%# HU 24: restricción documentada de una persona autorizada. Todos la ven; sólo el administrador la registra, revoca y descarga su documento. %>
+<% const esAdmin = usuarioActual.rol === 'administrador'; const r = borrador || {}; %>
+<hr class="my-3">
+<h3 class="h6 fw-bold" id="restricciones-heading"><i class="bi bi-slash-circle me-1" aria-hidden="true"></i>Restricciones para recoger</h3>
+<p class="text-secondary small">Una restricción vigente impide entregar al menor a esa persona, por ejemplo por una orden judicial. Se muestra al verificar la salida.</p>
+<% if (restricciones.length) { %>
+    <ul class="list-unstyled small mb-2">
+        <% for (const restriccion of restricciones) { const estado = estadosRestriccion[restriccion.estado]; %>
+            <li class="border-top py-2" data-restriccion="<%= restriccion.estado %>">
+                <div class="d-flex flex-wrap gap-2 align-items-center"><strong><%= restriccion.nombre_completo %></strong><span class="badge text-bg-<%= estado.color %>"><%= estado.label %></span><% if (Number(restriccion.persona_de_baja)) { %><span class="badge text-bg-light border">Ya no está en la ficha</span><% } %></div>
+                <p class="mb-1"><%= restriccion.motivo %></p>
+                <span class="text-secondary d-block">Documento: <%= restriccion.documento %> · del <%= restriccion.fecha_inicio %> <%= restriccion.fecha_fin ? `al ${restriccion.fecha_fin}` : 'sin fecha de fin' %> · registró <%= restriccion.registrada_nombre || 'administración' %><%= restriccion.registrada_apellido ? ` ${restriccion.registrada_apellido}` : '' %></span>
+                <% if (restriccion.revocada_at) { %><span class="text-secondary d-block">Revocada el <%= restriccion.revocada_at %>: <%= restriccion.motivo_revocacion %></span><% } %>
+                <% if (esAdmin && Number(restriccion.tiene_documento)) { %><a href="/guarderia/menores/<%= menor.id %>/restricciones/<%= restriccion.id %>/documento"><i class="bi bi-paperclip me-1" aria-hidden="true"></i>Descargar documento</a><% } %>
+                <% if (esAdmin && (restriccion.estado === 'vigente' || restriccion.estado === 'programada')) { %>
+                    <form action="/guarderia/menores/<%= menor.id %>/restricciones/<%= restriccion.id %>/revocar" method="post" class="row g-2 align-items-end mt-1">
+                        <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+                        <div class="col-md-8"><label class="form-label small" for="revocar_restriccion_<%= restriccion.id %>">Motivo para revocarla</label><input class="form-control form-control-sm" id="revocar_restriccion_<%= restriccion.id %>" name="motivo_revocacion" maxlength="255" required></div>
+                        <div class="col-md-4"><button class="btn btn-sm btn-outline-danger w-100" type="submit">Revocar</button></div>
+                    </form>
+                <% } %>
+            </li>
+        <% } %>
+    </ul>
+<% } else { %><p class="small text-secondary mb-2">Sin restricciones registradas.</p><% } %>
+<% if (esAdmin && autorizados.length) { %>
+    <details class="mt-2" <%= borrador ? 'open' : '' %>>
+        <summary class="fw-semibold small">Registrar restricción documentada</summary>
+        <form action="/guarderia/menores/<%= menor.id %>/restricciones" method="post" enctype="multipart/form-data" class="row g-2 mt-1">
+            <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+            <div class="col-12"><label class="form-label small" for="restriccion_persona">Persona</label><select class="form-select form-select-sm" id="restriccion_persona" name="autorizado_id" required><option value="">Selecciona</option><% for (const persona of autorizados) { %><option value="<%= persona.id %>" <%= String(r.autorizado_id) === String(persona.id) ? 'selected' : '' %>><%= persona.etiqueta %> · <%= persona.nombre_completo %></option><% } %></select></div>
+            <div class="col-12"><label class="form-label small" for="restriccion_motivo">Motivo del impedimento</label><textarea class="form-control form-control-sm" id="restriccion_motivo" name="motivo" rows="2" maxlength="1000" required placeholder="Ejemplo: un juez le prohíbe recoger al menor"><%= r.motivo || '' %></textarea></div>
+            <div class="col-12"><label class="form-label small" for="restriccion_documento">Documento que lo acredita</label><input class="form-control form-control-sm" id="restriccion_documento" name="documento" maxlength="160" value="<%= r.documento || '' %>" required placeholder="Ejemplo: orden judicial, expediente 123/2026"></div>
+            <div class="col-6"><label class="form-label small" for="restriccion_inicio">Desde</label><input class="form-control form-control-sm" id="restriccion_inicio" name="fecha_inicio" type="date" value="<%= r.fecha_inicio || today %>" required></div>
+            <div class="col-6"><label class="form-label small" for="restriccion_fin">Hasta <span class="text-secondary">(vacío = indefinida)</span></label><input class="form-control form-control-sm" id="restriccion_fin" name="fecha_fin" type="date" min="<%= today %>" value="<%= r.fecha_fin || '' %>"></div>
+            <div class="col-12"><label class="form-label small" for="restriccion_archivo">Documento escaneado</label><input class="form-control form-control-sm" id="restriccion_archivo" name="documento_archivo" type="file" accept="image/jpeg,image/png,image/webp,application/pdf" required><small class="text-secondary">Imagen o PDF, máximo 5 MB.</small></div>
+            <div class="col-12"><button class="btn btn-sm btn-danger" type="submit">Registrar restricción</button></div>
+        </form>
+    </details>
+<% } %>

@@ -5,6 +5,7 @@ import mysql from 'mysql2/promise';
 import sharp from 'sharp';
 import bcrypt from 'bcryptjs';
 import { localOperationTime } from '../src/guarderia/rules.js';
+import { migrateAuthorizedPeople } from '../src/guarderia/schema.js';
 
 const base = process.env.SMOKE_BASE_URL || 'http://127.0.0.1:3000';
 const email = `qa-guarderia-${randomBytes(5).toString('hex')}@example.test`;
@@ -93,9 +94,12 @@ try {
     assert.match(dashboard.html, /Recepción de hoy/);
 
     const registrationForm = await request('/guarderia/menores/nuevo');
-    assert.match(registrationForm.html, /name="madre_nombre"/);
-    assert.match(registrationForm.html, /name="padre_telefono"/);
-    assert.match(registrationForm.html, /name="tercero_parentesco"/);
+    // Preparación del Sprint 6: 2 tutores y 3 ayudantes.
+    for (const field of ['tutor1_nombre', 'tutor2_telefono', 'tutor1_relacion', 'ayudante1_relacion', 'ayudante3_nombre']) {
+        assert.match(registrationForm.html, new RegExp(`name="${field}"`));
+    }
+    assert.match(registrationForm.html, /TUTORA LEGAL/);
+    assert.match(registrationForm.html, /AMIGO DE LA FAMILIA/);
     assert.match(registrationForm.html, /name="codigo_postal"/);
     assert.match(registrationForm.html, /list="calles-sugeridas"/);
     const invalidStreetSearch = await request('/guarderia/calles?estado=GUANAJUATO&municipio=LE%C3%93N&q=A');
@@ -118,7 +122,7 @@ try {
             apellido_paterno: 'Temporal', fecha_nacimiento: '2024-06-01',
             calle: 'Álamos', numero_exterior: '12', codigo_postal: '37000',
             colonia: 'Centro', municipio: 'León', estado: 'Guanajuato',
-            madre_nombre: 'Ana', madre_apellido_paterno: 'López', madre_telefono: '47712345'
+            tutor1_nombre: 'Ana', tutor1_apellido_paterno: 'López', tutor1_telefono: '47712345', tutor1_relacion: 'MAMÁ'
         }
     });
     assert.equal(invalidPhone.response.status, 400);
@@ -131,13 +135,16 @@ try {
             fecha_nacimiento: '2024-06-01',
             calle: 'Av. Álamos', numero_exterior: '12a', numero_interior: 'b',
             codigo_postal: '37000', colonia: 'Centro', municipio: 'León', estado: 'Guanajuato',
-            madre_nombre: 'Ana', madre_apellido_paterno: 'López',
-            madre_apellido_materno: 'García', madre_telefono: '4771234567',
-            padre_nombre: 'Luis', padre_apellido_paterno: 'Pérez',
-            padre_apellido_materno: 'Ruiz', padre_telefono: '4772345678',
-            tercero_nombre: 'Elena', tercero_apellido_paterno: 'Martínez',
-            tercero_apellido_materno: 'Soto', tercero_telefono: '4773456789',
-            tercero_parentesco: 'Tía'
+            tutor1_nombre: 'Ana', tutor1_apellido_paterno: 'López',
+            tutor1_apellido_materno: 'García', tutor1_telefono: '4771234567', tutor1_relacion: 'MAMÁ',
+            tutor2_nombre: 'Luis', tutor2_apellido_paterno: 'Pérez',
+            tutor2_apellido_materno: 'Ruiz', tutor2_telefono: '4772345678', tutor2_relacion: 'PAPÁ',
+            ayudante1_nombre: 'Elena', ayudante1_apellido_paterno: 'Martínez',
+            ayudante1_apellido_materno: 'Soto', ayudante1_telefono: '4773456789', ayudante1_relacion: 'Tía',
+            ayudante2_nombre: 'Rosa', ayudante2_apellido_paterno: 'Díaz',
+            ayudante2_telefono: '4774567890', ayudante2_relacion: 'ABUELA',
+            ayudante3_nombre: 'Juan', ayudante3_apellido_paterno: 'Soto',
+            ayudante3_telefono: '4775678901', ayudante3_relacion: 'VECINO'
         }
     });
     assert.equal(child.response.status, 302);
@@ -151,6 +158,9 @@ try {
     assert.match(childPage.html, /ANA LÓPEZ GARCÍA/);
     assert.match(childPage.html, /4771234567/);
     assert.match(childPage.html, /ELENA MARTÍNEZ SOTO/);
+    assert.match(childPage.html, /ROSA DÍAZ/);
+    assert.match(childPage.html, /JUAN SOTO/);
+    assert.match(childPage.html, /Ayudante 3/);
     assert.match(childPage.html, /AV. ÁLAMOS #12A/);
     const operatorPhoto = await request(`/guarderia/menores/${childId}/foto`, {
         method: 'POST', fields: { _csrf: csrf(childPage.html) },
@@ -159,7 +169,7 @@ try {
     assert.equal(operatorPhoto.response.status, 403);
     const operatorLate = await request(`/guarderia/menores/${childId}/recepciones`, {
         method: 'POST', fields: {
-            _csrf: csrf(childPage.html), portador_opcion: 'madre',
+            _csrf: csrf(childPage.html), portador_opcion: 'tutor1',
             permitir_tarde_prueba: 'on', motivo_atraso: 'Intento sin permiso'
         }
     });
@@ -187,7 +197,7 @@ try {
     assert.match(childrenWithPhoto.html, new RegExp(`src="/guarderia/menores/${childId}/foto"`));
     const photoPage = await request(`/guarderia/menores/${childId}`);
     const pdfBlob = new Blob([Buffer.from('%PDF-1.7\n1 0 obj\n<<>>\nendobj\n%%EOF')], { type: 'application/pdf' });
-    for (const persona of ['madre', 'padre', 'tercero']) {
+    for (const persona of ['tutor1', 'tutor2', 'ayudante1', 'ayudante3']) {
         const uploadedId = await request(`/guarderia/menores/${childId}/identificaciones/${persona}`, {
             method: 'POST', fields: { _csrf: csrf(photoPage.html) },
             files: { identificacion_pdf: pdfBlob }
@@ -199,35 +209,44 @@ try {
     await database.execute("UPDATE usuarios SET rol = 'operador' WHERE email = ?", [email]);
     const restrictedPage = await request(`/guarderia/menores/${childId}`);
     assert.doesNotMatch(restrictedPage.html, /Identificaciones oficiales/);
-    assert.equal((await request(`/guarderia/menores/${childId}/identificaciones/madre`)).response.status, 403);
+    assert.equal((await request(`/guarderia/menores/${childId}/identificaciones/tutor1`)).response.status, 403);
     await database.execute("UPDATE usuarios SET rol = 'administrador' WHERE email = ?", [email]);
     const identityPage = await request(`/guarderia/menores/${childId}`);
     assert.match(identityPage.html, /Reemplazar PDF/);
-    const deletedId = await request(`/guarderia/menores/${childId}/identificaciones/tercero/eliminar`, {
+    const deletedId = await request(`/guarderia/menores/${childId}/identificaciones/ayudante1/eliminar`, {
         method: 'POST', fields: { _csrf: csrf(identityPage.html) }
     });
     assert.equal(deletedId.response.status, 302);
-    assert.equal((await request(`/guarderia/menores/${childId}/identificaciones/tercero`)).response.status, 404);
+    assert.equal((await request(`/guarderia/menores/${childId}/identificaciones/ayudante1`)).response.status, 404);
+    assert.equal((await request(`/guarderia/menores/${childId}/identificaciones/madre`)).response.status, 404,
+        'Las rutas de la ficha de 3 personas ya no existen');
     const removedPhoto = await request(`/guarderia/menores/${childId}/foto/eliminar`, {
         method: 'POST', fields: { _csrf: csrf(photoPage.html) }
     });
     assert.equal(removedPhoto.response.status, 302);
     const [surnameRows] = await database.execute(
         `SELECT apellidos, apellido_paterno, apellido_materno,
-                madre_nombre, madre_apellido_paterno, madre_apellido_materno,
-                madre_telefono, tercero_parentesco,
                 calle, numero_exterior, numero_interior, codigo_postal,
                 colonia, municipio, estado
          FROM menores WHERE id = ?`, [childId]
     );
+    const [peopleRows] = await database.execute(`
+        SELECT id, lugar, nombre, apellido_paterno, apellido_materno, nombre_completo, relacion, telefono
+        FROM autorizados_menor WHERE menor_id = ? AND baja_at IS NULL ORDER BY lugar
+    `, [childId]);
+    const people = Object.fromEntries(peopleRows.map((row) => [row.lugar, row]));
+    assert.deepEqual(Object.keys(people), ['tutor1', 'tutor2', 'ayudante1', 'ayudante2', 'ayudante3']);
     assert.equal(surnameRows[0].apellidos, 'TEMPORAL PRUEBA');
     assert.equal(surnameRows[0].apellido_paterno, 'TEMPORAL');
     assert.equal(surnameRows[0].apellido_materno, 'PRUEBA');
-    assert.equal(surnameRows[0].madre_nombre, 'ANA');
-    assert.equal(surnameRows[0].madre_apellido_paterno, 'LÓPEZ');
-    assert.equal(surnameRows[0].madre_apellido_materno, 'GARCÍA');
-    assert.equal(surnameRows[0].madre_telefono, '4771234567');
-    assert.equal(surnameRows[0].tercero_parentesco, 'TÍA');
+    assert.equal(people.tutor1.nombre, 'ANA');
+    assert.equal(people.tutor1.apellido_paterno, 'LÓPEZ');
+    assert.equal(people.tutor1.apellido_materno, 'GARCÍA');
+    assert.equal(people.tutor1.nombre_completo, 'ANA LÓPEZ GARCÍA');
+    assert.equal(people.tutor1.telefono, '4771234567');
+    assert.equal(people.tutor1.relacion, 'MAMÁ');
+    assert.equal(people.ayudante1.relacion, 'TÍA');
+    assert.equal(people.ayudante3.relacion, 'VECINO');
     assert.deepEqual([
         surnameRows[0].calle, surnameRows[0].numero_exterior,
         surnameRows[0].numero_interior, surnameRows[0].codigo_postal,
@@ -244,25 +263,62 @@ try {
             fecha_nacimiento: '2024-06-01',
             calle: 'Av. Álamos', numero_exterior: '12a', numero_interior: 'b',
             codigo_postal: '37000', colonia: 'Centro', municipio: 'León', estado: 'Guanajuato',
-            madre_nombre: 'Ana', madre_apellido_paterno: 'López',
-            madre_apellido_materno: 'García', madre_telefono: '4779999999',
-            padre_nombre: 'Luis', padre_apellido_paterno: 'Pérez',
-            padre_apellido_materno: 'Ruiz', padre_telefono: '4772345678',
-            tercero_nombre: 'Elena', tercero_apellido_paterno: 'Martínez',
-            tercero_apellido_materno: 'Soto', tercero_telefono: '4773456789',
-            tercero_parentesco: 'Tía'
+            tutor1_nombre: 'Ana', tutor1_apellido_paterno: 'López',
+            tutor1_apellido_materno: 'García', tutor1_telefono: '4779999999', tutor1_relacion: 'MAMÁ',
+            tutor2_nombre: 'Luis', tutor2_apellido_paterno: 'Pérez',
+            tutor2_apellido_materno: 'Ruiz', tutor2_telefono: '4772345678', tutor2_relacion: 'PAPÁ',
+            ayudante1_nombre: 'Elena', ayudante1_apellido_paterno: 'Martínez',
+            ayudante1_apellido_materno: 'Soto', ayudante1_telefono: '4773456789', ayudante1_relacion: 'Tía',
+            ayudante2_nombre: 'Rosa', ayudante2_apellido_paterno: 'Díaz',
+            ayudante2_telefono: '4774567890', ayudante2_relacion: 'ABUELA',
+            ayudante3_nombre: 'Pedro', ayudante3_apellido_paterno: 'Gil',
+            ayudante3_telefono: '4776789012', ayudante3_relacion: 'VECINO'
         }
     });
     assert.equal(updated.response.status, 302);
-    const [editedRows] = await database.execute('SELECT apellidos, madre_telefono FROM menores WHERE id = ?', [childId]);
+    const [editedRows] = await database.execute('SELECT apellidos FROM menores WHERE id = ?', [childId]);
     assert.equal(editedRows[0].apellidos, 'TEMPORAL REVISADO');
-    assert.equal(editedRows[0].madre_telefono, '4779999999');
+    // La misma persona se actualiza en su fila; otra persona en el mismo lugar da de baja a la anterior.
+    const [[editedTutor]] = await database.execute('SELECT id, telefono FROM autorizados_menor WHERE id = ?', [people.tutor1.id]);
+    assert.equal(editedTutor.telefono, '4779999999');
+    const [[replacedHelper]] = await database.execute('SELECT baja_at, baja_motivo FROM autorizados_menor WHERE id = ?', [people.ayudante3.id]);
+    assert.ok(replacedHelper.baja_at, 'El ayudante reemplazado queda dado de baja, no se borra');
+    assert.equal(replacedHelper.baja_motivo, 'REEMPLAZADO POR OTRA PERSONA');
+    const [[newHelper]] = await database.execute(
+        "SELECT nombre_completo FROM autorizados_menor WHERE menor_id = ? AND lugar = 'ayudante3' AND baja_at IS NULL", [childId]);
+    assert.equal(newHelper.nombre_completo, 'PEDRO GIL');
+    assert.equal((await request(`/guarderia/menores/${childId}/identificaciones/ayudante3`)).response.status, 404,
+        'La identificación de quien deja la ficha se elimina');
+    assert.equal((await request(`/guarderia/menores/${childId}/identificaciones/tutor1`)).response.status, 200,
+        'Actualizar el teléfono conserva la identificación de la misma persona');
+    const duplicated = await request(`/guarderia/menores/${childId}/editar`, { method: 'POST', fields: {
+        _csrf: csrf(editForm.html), nombre: 'Menor QA', apellido_paterno: 'Temporal', fecha_nacimiento: '2024-06-01',
+        calle: 'Av. Álamos', numero_exterior: '12a', codigo_postal: '37000', colonia: 'Centro', municipio: 'León', estado: 'Guanajuato',
+        tutor1_nombre: 'Ana', tutor1_apellido_paterno: 'López', tutor1_telefono: '4771234567', tutor1_relacion: 'MAMÁ',
+        ayudante2_nombre: 'Ana', ayudante2_apellido_paterno: 'López', ayudante2_telefono: '4771234567', ayudante2_relacion: 'OTRO FAMILIAR'
+    } });
+    assert.equal(duplicated.response.status, 400);
+    assert.match(duplicated.html, /misma persona/);
+    // La migración de 3 a 5 autorizados ya está aplicada y no se repite al volver a arrancar.
+    const migrationPool = mysql.createPool({
+        host: process.env.DB_HOST || 'localhost', port: Number(process.env.DB_PORT || 3308),
+        user: process.env.DB_USER || 'root', password: process.env.DB_PASSWORD || process.env.MYSQL_ROOT_PASSWORD,
+        database: process.env.DB_NAME || 'ug', connectionLimit: 1
+    });
+    try {
+        assert.equal((await migrateAuthorizedPeople(migrationPool)).applied, false);
+    } finally {
+        await migrationPool.end();
+    }
+    const [[migrationMark]] = await database.execute(
+        "SELECT detalle FROM schema_migraciones WHERE nombre = 'autorizados_5_personas'");
+    assert.match(migrationMark.detalle, /personas/);
 
     const beforeEnrollment = await request(`/guarderia/menores/${childId}/simular`);
     const unassigned = await request(`/guarderia/menores/${childId}/simular`, {
         method: 'POST', fields: {
             _csrf: csrf(beforeEnrollment.html), fecha_simulada: today,
-            hora_simulada: '08:30', portador_opcion: 'madre'
+            hora_simulada: '08:30', portador_opcion: 'tutor1'
         }
     });
     assert.match(unassigned.html, /se rechazaría la recepción/);
@@ -448,7 +504,7 @@ try {
     assert.match(exhaustedProfile.html, /Pañales: AGOTADO/);
     const exhaustedForm = await request(`/guarderia/menores/${childId}/simular`);
     const exhaustedSimulation = await request(`/guarderia/menores/${childId}/simular`, { method: 'POST', fields: {
-        _csrf: csrf(exhaustedForm.html), fecha_simulada: today, hora_simulada: '08:30', portador_opcion: 'madre'
+        _csrf: csrf(exhaustedForm.html), fecha_simulada: today, hora_simulada: '08:30', portador_opcion: 'tutor1'
     } });
     assert.match(exhaustedSimulation.html, /se rechazaría la recepción/);
     assert.match(exhaustedSimulation.html, /PAÑALES/);
@@ -487,7 +543,7 @@ try {
         method: 'POST',
         fields: {
             _csrf: csrf(pendingSimulationForm.html), fecha_simulada: today,
-            hora_simulada: '08:30', portador_opcion: 'madre',
+            hora_simulada: '08:30', portador_opcion: 'tutor1',
             pendientes_entregados: pendingId
         }
     });
@@ -540,7 +596,7 @@ try {
     const lateNow = localOperationTime().time > '09:00:00';
     const delivered = await request(`/guarderia/menores/${childId}/recepciones`, {
         method: 'POST', fields: {
-            _csrf: csrf(retryForm.html), portador_opcion: 'madre',
+            _csrf: csrf(retryForm.html), portador_opcion: 'tutor1',
             pendientes_entregados: pendingId,
             ...(lateNow ? { permitir_tarde_prueba: 'on', motivo_atraso: 'Tráfico de prueba' } : {})
         }
@@ -581,7 +637,7 @@ try {
         method: 'POST',
         fields: {
             _csrf: csrf(medicalForm.html),
-            portador_opcion: 'tercero', portador_nombre: 'Nombre alterado',
+            portador_opcion: 'ayudante1', portador_nombre: 'Nombre alterado',
             portador_relacion: 'Otra relación', gafete_invitado: 'INV-2',
             enfermo: 'on', receta_presentada: 'on',
             medico_nombre: 'Dra. QA', medico_cedula: '123456',
@@ -903,6 +959,7 @@ try {
         _csrf: csrf(nurseLoginForm.html), email: nurseEmail, password
     } });
     assert.equal(nurseLogin.response.status, 302);
+    const nurseCookie = cookie;
     const nurseHome = await request('/');
     assert.match(nurseHome.html, /Ir a enfermería/);
     assert.doesNotMatch(nurseHome.html, /Registrar menor/);
@@ -1030,10 +1087,244 @@ try {
     assert.doesNotMatch(dietsAfterRevoke.html, /diet-badge">GLUTEN QA/, 'Una dieta revocada deja de ser instrucción activa');
     assert.match(dietsAfterRevoke.html, /Revocada/);
 
-    console.log('Smoke OK: recepción, fotos, grupos, cupo, traslado, permisos del responsable, jornada, materiales, dosis, receta, historial, dietas, alimentación, enfermería y peso y talla.');
+    // Sprint 6 · entrega del menor (HU 23 a HU 28). El menor sigue presente con medicamento y aviso de enfermería.
+    const deliveryTime = localOperationTime().time;
+    const afterHours = deliveryTime > '16:00:00';
+    const earlyPickup = deliveryTime < '15:00:00';
+    // Varias casillas con el mismo nombre (avisos comunicados) se envían como pares repetidos.
+    const formPairs = (fields) => Object.entries(fields)
+        .flatMap(([key, value]) => (Array.isArray(value) ? value.map((item) => [key, item]) : [[key, value]]));
+    cookie = adminCookie;
+    const exitList = await request('/guarderia/salida');
+    assert.equal(exitList.response.status, 200);
+    assert.match(exitList.html, /Salida de hoy/);
+    assert.match(exitList.html, new RegExp(`data-salida="${childId}"`));
+    assert.match(exitList.html, new RegExp(`data-salida="${babyChildId}"`));
+    assert.match(exitList.html, /Enfermería pidió que lo recojan/);
+    assert.match(exitList.html, /Devolver medicamento/);
+    cookie = secondStaffCookie;
+    assert.equal((await request('/guarderia/salida')).response.status, 403, 'El responsable no entrega menores');
+    cookie = nurseCookie;
+    assert.equal((await request(`/guarderia/menores/${childId}/entrega`)).response.status, 403, 'Enfermería no entrega menores');
+    cookie = adminCookie;
+
+    // HU 24: restricción documentada para el tutor 2; sin documento de respaldo no se registra.
+    const [[fatherRow]] = await database.execute(
+        "SELECT id FROM autorizados_menor WHERE menor_id = ? AND lugar = 'tutor2' AND baja_at IS NULL", [childId]);
+    const restrictionUrl = `/guarderia/menores/${childId}/restricciones`;
+    const restrictionProfile = await request(`/guarderia/menores/${childId}`);
+    assert.match(restrictionProfile.html, /Registrar restricción documentada/);
+    const restrictionFields = {
+        _csrf: csrf(restrictionProfile.html), autorizado_id: String(fatherRow.id),
+        motivo: 'Orden judicial QA', documento: 'Expediente QA 123/2026', fecha_inicio: today
+    };
+    await request(restrictionUrl, { method: 'POST', fields: restrictionFields, files: {} });
+    assert.equal(await countRows('restricciones_autorizado'), 0, 'Sin documento de respaldo no hay restricción');
+    await request(restrictionUrl, { method: 'POST', fields: restrictionFields, files: { documento_archivo: pdfBlob } });
+    const [[restrictionRow]] = await database.execute(`
+        SELECT r.id, r.motivo, d.mime FROM restricciones_autorizado r
+        JOIN restricciones_documentos d ON d.restriccion_id = r.id WHERE r.menor_id = ?
+    `, [childId]);
+    assert.equal(restrictionRow.motivo, 'ORDEN JUDICIAL QA');
+    assert.equal(restrictionRow.mime, 'application/pdf');
+    assert.equal((await request(`${restrictionUrl}/${restrictionRow.id}/documento`)).response.status, 200);
+
+    // El personal de salida (operador) ve la restricción, pero no la registra ni descarga su documento.
+    await database.execute("UPDATE usuarios SET rol = 'operador' WHERE email = ?", [email]);
+    const operatorRestriction = await request(`/guarderia/menores/${childId}`);
+    assert.match(operatorRestriction.html, /Restricción vigente/);
+    assert.doesNotMatch(operatorRestriction.html, /Registrar restricción documentada/);
+    assert.equal((await request(`${restrictionUrl}/${restrictionRow.id}/documento`)).response.status, 403);
+    assert.equal((await request(restrictionUrl, { method: 'POST', fields: restrictionFields,
+        files: { documento_archivo: pdfBlob } })).response.status, 403);
+
+    // HU 25: avisos del día del menor, sin datos de otros menores.
+    const deliveryUrl = `/guarderia/menores/${childId}/entrega`;
+    let deliveryPage = await request(deliveryUrl);
+    assert.equal(deliveryPage.response.status, 200);
+    assert.match(deliveryPage.html, /Avisos del día/);
+    assert.match(deliveryPage.html, /Enfermería pidió que lo recojan/);
+    assert.match(deliveryPage.html, /No se entrega a <strong>LUIS PÉREZ RUIZ<\/strong>/);
+    assert.match(deliveryPage.html, /PARACETAMOL QA/);
+    assert.doesNotMatch(deliveryPage.html, /BEBÉ QA|OTRO QA/, 'El resumen de salida no revela a otros menores');
+    const noticeKeys = [...deliveryPage.html.matchAll(/data-aviso="([a-z]+)"/g)].map((match) => match[1]);
+    for (const key of ['enfermeria', 'incidentes', 'actividades', 'alimentacion', 'medicamento']) {
+        assert.ok(noticeKeys.includes(key), `El resumen de salida incluye ${key}`);
+    }
+
+    // HU 28: después de las 16:00 se documenta primero el retraso; avisado y justificado usa 1 de 3 oportunidades.
+    if (afterHours) {
+        const lateDelivery = await request(`/guarderia/menores/${childId}/recogida-tardia`, { method: 'POST', fields: {
+            _csrf: csrf(deliveryPage.html), aviso_familia: 'si', aviso_por: 'Ana López García',
+            aviso_hora_familia: '15:45', justificacion: 'Tráfico QA', justificada: 'on'
+        } });
+        assert.equal(lateDelivery.response.status, 302);
+        const [[lateRow]] = await database.execute('SELECT oportunidad_numero FROM recogidas_tardias WHERE menor_id = ?', [childId]);
+        assert.equal(lateRow.oportunidad_numero, 1);
+        deliveryPage = await request(deliveryUrl);
+    }
+
+    // HU 23: sólo a una persona autorizada, sin restricción y, si es ayudante, con aviso del tutor.
+    const deliveryToken = csrf(deliveryPage.html);
+    const fullDelivery = {
+        _csrf: deliveryToken, identidad_verificada: 'on', acuse_recibido: 'on',
+        medicamento_devuelto: 'on', dosificador_devuelto: 'on',
+        motivo_anticipada: 'Enfermería pidió que lo recojan', avisos_comunicados: noticeKeys
+    };
+    const deliver = (fields) => request(deliveryUrl, { method: 'POST', fields: formPairs({ ...fullDelivery, ...fields }) });
+    const restrictedPickup = await deliver({ receptor: 'tutor2' });
+    assert.equal(restrictedPickup.response.status, 400);
+    assert.match(restrictedPickup.html, /LUIS PÉREZ RUIZ tiene una restricción vigente/);
+    assert.match((await deliver({ receptor: 'madre' })).html, /personas autorizadas/);
+    assert.match((await deliver({ receptor: 'ayudante2' })).html, /tutor avisó hoy/);
+    const noticeUrl = `${deliveryUrl}/aviso`;
+    const noticeFields = { _csrf: deliveryToken, aviso_ayudante: 'ayudante3', aviso_medio: 'llamada', aviso_hora: '13:30' };
+    await request(noticeUrl, { method: 'POST', fields: { ...noticeFields, aviso_tutor: 'tutor2' } });
+    assert.equal(await countRows('avisos_recogida'), 0, 'Un tutor con restricción no autoriza a un ayudante');
+    await request(noticeUrl, { method: 'POST', fields: { ...noticeFields, aviso_tutor: 'tutor1' } });
+    assert.equal(await countRows('avisos_recogida'), 1);
+    assert.match((await request(deliveryUrl)).html, /Hoy recoge: PEDRO GIL/);
+    assert.match((await deliver({ receptor: 'ayudante2' })).html, /lo recoge PEDRO GIL; a nadie más se le entrega/);
+
+    // HU 25 y 26: sin avisos comunicados, devolución de medicamento y acuse no se entrega.
+    const incompleteDelivery = await deliver({
+        receptor: 'ayudante3', avisos_comunicados: [], medicamento_devuelto: '', acuse_recibido: '', identidad_verificada: ''
+    });
+    assert.equal(incompleteDelivery.response.status, 400);
+    assert.match(incompleteDelivery.html, /Marca cada aviso del día/);
+    assert.match(incompleteDelivery.html, /devolución del medicamento/);
+    assert.match(incompleteDelivery.html, /acuse de recibido/);
+    assert.match(incompleteDelivery.html, /identificación oficial/);
+    if (earlyPickup) {
+        assert.match((await deliver({ receptor: 'ayudante3', motivo_anticipada: '' })).html, /salida anticipada/);
+    }
+    assert.equal(await countRows('entregas'), 0);
+
+    // HU 27: la entrega registra hora, persona, personal y cierra la jornada; no admite una segunda salida.
+    const deliveredChild = await deliver({ receptor: 'ayudante3' });
+    assert.equal(deliveredChild.response.status, 302);
+    assert.equal(deliveredChild.response.headers.get('location'), '/guarderia/salida');
+    const [[deliveryRow]] = await database.execute(`
+        SELECT receptor_tipo, receptor_nombre, receptor_relacion, horario, motivo_anticipada, aviso_recogida_id,
+               medicamento_devuelto, dosificador_devuelto, acuse_recibido, identidad_verificada,
+               identificacion_en_expediente, avisos_json, entregado_por, recogida_tardia_id
+        FROM entregas WHERE menor_id = ?
+    `, [childId]);
+    assert.equal(deliveryRow.receptor_tipo, 'ayudante');
+    assert.equal(deliveryRow.receptor_nombre, 'PEDRO GIL');
+    assert.equal(deliveryRow.receptor_relacion, 'VECINO');
+    assert.equal(deliveryRow.horario, afterHours ? 'tardia' : (earlyPickup ? 'anticipada' : 'ordinaria'));
+    assert.equal(deliveryRow.motivo_anticipada, earlyPickup && !afterHours ? 'ENFERMERÍA PIDIÓ QUE LO RECOJAN' : null);
+    assert.ok(deliveryRow.aviso_recogida_id, 'La entrega a un ayudante enlaza el aviso del tutor');
+    assert.equal(Boolean(deliveryRow.recogida_tardia_id), afterHours);
+    assert.deepEqual([deliveryRow.medicamento_devuelto, deliveryRow.dosificador_devuelto,
+        deliveryRow.acuse_recibido, deliveryRow.identidad_verificada], [1, 1, 1, 1]);
+    assert.equal(deliveryRow.identificacion_en_expediente, 0, 'El ayudante nuevo aún no tiene identificación en expediente');
+    assert.ok(deliveryRow.entregado_por);
+    const savedNotices = typeof deliveryRow.avisos_json === 'string' ? JSON.parse(deliveryRow.avisos_json) : deliveryRow.avisos_json;
+    assert.deepEqual(savedNotices.map((item) => item.clave).sort(), [...noticeKeys].sort());
+    const secondExit = await deliver({ receptor: 'tutor1' });
+    assert.equal(secondExit.response.status, 400);
+    assert.match(secondExit.html, /ya se entregó hoy/);
+    assert.equal(await countRows('entregas'), 1);
+
+    // Al entregarlo deja de estar presente: recepción, salida, ficha, responsable y enfermería lo reflejan.
+    const exitAfter = await request('/guarderia/salida');
+    assert.match(exitAfter.html, /Entregados hoy/);
+    assert.match(exitAfter.html, /PEDRO GIL/);
+    assert.doesNotMatch(exitAfter.html, new RegExp(`data-salida="${childId}"`));
+    assert.match((await request('/guarderia')).html, new RegExp(`data-estado="entregado" data-search="[^"]* ${childId}"`));
+    assert.match((await request(`/guarderia/menores/${childId}`)).html, /Lo recogió <strong>PEDRO GIL<\/strong>/);
+    cookie = secondStaffCookie;
+    const groupAfterExit = await request(`/guarderia/mis-grupos/${secondGroupId}`);
+    assert.match(groupAfterExit.html, /Entregado · \d{2}:\d{2}/);
+    const journalBeforeExit = await countRows('jornada_registros');
+    await request(journalUrl, { method: 'POST', files: {}, fields: {
+        _csrf: csrf(groupAfterExit.html), menor_id: String(childId), tipo: 'actividad',
+        hora: nowTime(), descripcion: 'Después de la salida QA'
+    } });
+    assert.equal(await countRows('jornada_registros'), journalBeforeExit, 'Un menor entregado ya no admite registros de jornada');
+    cookie = nurseCookie;
+    assert.match((await request(nurseChildUrl)).html, /ya se entregó/);
+    cookie = adminCookie;
+
+    // HU 28: sin aviso de la familia se exige el reporte; el caso canalizado se entrega al DIF con folio.
+    const babyDeliveryUrl = `/guarderia/menores/${babyChildId}/entrega`;
+    let babyDelivery = await request(babyDeliveryUrl);
+    assert.match(babyDelivery.html, /La ficha no tiene personas autorizadas/);
+    const lateUrl = `/guarderia/menores/${babyChildId}/recogida-tardia`;
+    const lateFields = {
+        _csrf: csrf(babyDelivery.html), aviso_familia: 'no',
+        reporte_descripcion: 'Nadie contestó QA', reporte_hora: '16:30', canalizar_dif: 'on'
+    };
+    if (!afterHours) {
+        const operatorLateTest = await request(lateUrl, { method: 'POST', fields: { ...lateFields, recogida_tardia_prueba: 'on' } });
+        assert.equal(operatorLateTest.response.status, 403, 'La recogida tardía de prueba es sólo del administrador');
+        await request(lateUrl, { method: 'POST', fields: lateFields });
+        assert.equal(await countRows('recogidas_tardias', babyChildId), 0, 'Antes de las 16:00 no hay recogida tardía real');
+    }
+    await database.execute("UPDATE usuarios SET rol = 'administrador' WHERE email = ?", [email]);
+    const lateTestFlag = afterHours ? {} : { recogida_tardia_prueba: 'on' };
+    await request(lateUrl, { method: 'POST', fields: { ...lateFields, ...lateTestFlag, justificacion: 'Sin aviso QA' } });
+    assert.equal(await countRows('recogidas_tardias', babyChildId), 0, 'Sin aviso no hay justificación: primero va el aviso');
+    await request(lateUrl, { method: 'POST', fields: { ...lateFields, ...lateTestFlag, reporte_descripcion: '' } });
+    assert.equal(await countRows('recogidas_tardias', babyChildId), 0, 'Sin aviso se exige el reporte');
+    await request(lateUrl, { method: 'POST', fields: { ...lateFields, ...lateTestFlag } });
+    const [[babyLate]] = await database.execute(
+        'SELECT oportunidad_numero, canalizar_dif, prueba FROM recogidas_tardias WHERE menor_id = ?', [babyChildId]);
+    assert.deepEqual([babyLate.oportunidad_numero, babyLate.canalizar_dif, babyLate.prueba], [null, 1, afterHours ? 0 : 1]);
+    babyDelivery = await request(babyDeliveryUrl);
+    assert.match(babyDelivery.html, /caso canalizado/);
+    const babyKeys = [...babyDelivery.html.matchAll(/data-aviso="([a-z]+)"/g)].map((match) => match[1]);
+    assert.ok(babyKeys.includes('alimentacion'), 'La toma del cunero se comunica al entregar');
+    const difDelivery = await request(babyDeliveryUrl, { method: 'POST', fields: formPairs({
+        _csrf: csrf(babyDelivery.html), receptor: 'dif', dif_funcionario: 'Lic. QA Mora', dif_folio: 'DIF-QA-1',
+        identidad_verificada: 'on', acuse_recibido: 'on', avisos_comunicados: babyKeys
+    }) });
+    assert.equal(difDelivery.response.status, 302);
+    const [[difRow]] = await database.execute(
+        'SELECT receptor_tipo, receptor_nombre, horario, dif_folio, recogida_tardia_id FROM entregas WHERE menor_id = ?', [babyChildId]);
+    assert.deepEqual([difRow.receptor_tipo, difRow.receptor_nombre, difRow.horario, difRow.dif_folio],
+        ['dif', 'LIC. QA MORA', 'tardia', 'DIF-QA-1']);
+    assert.ok(difRow.recogida_tardia_id);
+
+    // HU 24: al revocarla con motivo, la restricción queda en el historial.
+    const revokeRestrictionProfile = await request(`/guarderia/menores/${childId}`);
+    const revokeRestrictionUrl = `${restrictionUrl}/${restrictionRow.id}/revocar`;
+    await request(revokeRestrictionUrl, { method: 'POST', fields: { _csrf: csrf(revokeRestrictionProfile.html) } });
+    assert.equal((await database.execute('SELECT revocada_at FROM restricciones_autorizado WHERE id = ?', [restrictionRow.id]))[0][0].revocada_at,
+        null, 'Revocar una restricción exige motivo');
+    await request(revokeRestrictionUrl, { method: 'POST', fields: {
+        _csrf: csrf(revokeRestrictionProfile.html), motivo_revocacion: 'Nueva resolución QA'
+    } });
+    const [[revokedRestriction]] = await database.execute(
+        'SELECT revocada_at, motivo_revocacion FROM restricciones_autorizado WHERE id = ?', [restrictionRow.id]);
+    assert.ok(revokedRestriction.revocada_at);
+    assert.equal(revokedRestriction.motivo_revocacion, 'NUEVA RESOLUCIÓN QA');
+    assert.match((await request(`/guarderia/menores/${childId}`)).html, /data-restriccion="revocada"/);
+
+    // Una ficha migrada con el nombre anterior sin separar lo conserva al guardar sin capturar datos nuevos.
+    await database.execute(`
+        INSERT INTO autorizados_menor (menor_id, lugar, nombre_completo, relacion, origen)
+        VALUES (?, 'tutor1', 'NOMBRE ANTERIOR QA', 'MAMÁ', 'madre')
+    `, [secondChildId]);
+    const legacyEdit = await request(`/guarderia/menores/${secondChildId}/editar`);
+    assert.match(legacyEdit.html, /Nombre guardado en la ficha anterior: <strong>NOMBRE ANTERIOR QA<\/strong>/);
+    const legacySaved = await request(`/guarderia/menores/${secondChildId}/editar`, { method: 'POST', fields: {
+        _csrf: csrf(legacyEdit.html), nombre: 'Otro QA', apellido_paterno: 'Cupo', fecha_nacimiento: '2024-07-01',
+        tutor1_relacion: 'MAMÁ'
+    } });
+    assert.equal(legacySaved.response.status, 302);
+    const [[legacyRow]] = await database.execute(
+        "SELECT nombre_completo FROM autorizados_menor WHERE menor_id = ? AND lugar = 'tutor1' AND baja_at IS NULL", [secondChildId]);
+    assert.equal(legacyRow.nombre_completo, 'NOMBRE ANTERIOR QA');
+
+    console.log(`Smoke OK: recepción, fotos, 5 autorizados, grupos, cupo, traslado, permisos del responsable, jornada, materiales, dosis, receta, historial, dietas, alimentación, enfermería, peso y talla, y entrega del menor (${afterHours ? 'después de las 16:00' : earlyPickup ? 'salida anticipada' : 'en horario'}, restricción, aviso del tutor, devolución de medicamento y DIF).`);
 } finally {
-    // Sprint 5: primero lo que depende de menores y grupos sin borrado en cascada.
+    // Sprint 5 y 6: primero lo que depende de menores, recepciones y grupos sin borrado en cascada.
     for (const id of [childId, secondChildId, babyChildId].filter(Boolean)) {
+        await database.execute('DELETE FROM entregas WHERE menor_id = ?', [id]);
+        await database.execute('DELETE FROM recogidas_tardias WHERE menor_id = ?', [id]);
         await database.execute('DELETE FROM mediciones_crecimiento WHERE menor_id = ?', [id]);
         await database.execute('DELETE FROM enfermeria_atenciones WHERE menor_id = ?', [id]);
         await database.execute('DELETE FROM alimentacion_registros WHERE menor_id = ?', [id]);

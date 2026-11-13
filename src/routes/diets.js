@@ -35,7 +35,8 @@ export default function createDietsRouter(pool, requireCsrf, now = () => new Dat
                        DATE_FORMAT(d.revocada_at, '%Y-%m-%d %H:%i') AS revocada_at, d.motivo_revocacion,
                        m.nombre, m.apellidos, g.nombre AS grupo_nombre,
                        EXISTS(SELECT 1 FROM recepciones r WHERE r.menor_id = m.id
-                              AND r.fecha_operativa = ? AND r.estado = 'aceptado') AS presente
+                              AND r.fecha_operativa = ? AND r.estado = 'aceptado'
+                              AND NOT EXISTS (SELECT 1 FROM entregas ent WHERE ent.menor_id = r.menor_id AND ent.fecha_operativa = r.fecha_operativa)) AS presente
                 FROM dietas_especiales d
                 JOIN menores m ON m.id = d.menor_id
                 LEFT JOIN inscripciones_grupo i ON i.menor_id = m.id AND i.fin_at IS NULL
@@ -49,7 +50,8 @@ export default function createDietsRouter(pool, requireCsrf, now = () => new Dat
                        DATE_FORMAT(r.restriccion_fin, '%Y-%m-%d') AS restriccion_fin,
                        m.nombre, m.apellidos, g.nombre AS grupo_nombre,
                        EXISTS(SELECT 1 FROM recepciones a WHERE a.menor_id = m.id
-                              AND a.fecha_operativa = ? AND a.estado = 'aceptado') AS presente
+                              AND a.fecha_operativa = ? AND a.estado = 'aceptado'
+                              AND NOT EXISTS (SELECT 1 FROM entregas ent WHERE ent.menor_id = a.menor_id AND ent.fecha_operativa = a.fecha_operativa)) AS presente
                 FROM recepciones r
                 JOIN menores m ON m.id = r.menor_id
                 LEFT JOIN inscripciones_grupo i ON i.menor_id = m.id AND i.fin_at IS NULL

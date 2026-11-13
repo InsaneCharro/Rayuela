@@ -1,4 +1,4 @@
-import { AUTHORIZED_COLUMNS } from './authorized-people.js';
+import { LEGACY_SLOTS } from './authorized-people.js';
 
 export async function initializePostalCatalogTable(pool) {
     await pool.query(`
@@ -72,7 +72,8 @@ export async function initializeGuarderiaTables(pool) {
         await pool.query('ALTER TABLE menores MODIFY COLUMN apellidos VARCHAR(255) NOT NULL');
     }
 
-    // Los nombres completos anteriores se conservan sin intentar separar sus apellidos.
+    // Columnas de la ficha de 3 personas (mamá, papá y tercero). Desde el Sprint 6 los autorizados viven en
+    // `autorizados_menor`; estas columnas sólo se conservan como respaldo y origen de la migración.
     const [personColumns] = await pool.execute(`
         SELECT COLUMN_NAME FROM information_schema.COLUMNS
         WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'menores'
@@ -87,8 +88,8 @@ export async function initializeGuarderiaTables(pool) {
         tercero_apellido_materno: 'VARCHAR(48)', tercero_telefono: 'VARCHAR(30)',
         tercero_parentesco: 'VARCHAR(100)'
     };
-    const missingPersonColumns = AUTHORIZED_COLUMNS
-        .filter((column) => personDefinitions[column] && !existingPersonColumns.has(column));
+    const missingPersonColumns = Object.keys(personDefinitions)
+        .filter((column) => !existingPersonColumns.has(column));
     if (missingPersonColumns.length) {
         await pool.query(`ALTER TABLE menores ${missingPersonColumns
             .map((column) => `ADD COLUMN ${column} ${personDefinitions[column]} NULL`).join(', ')}`);
@@ -576,4 +577,278 @@ export async function initializeGuarderiaTables(pool) {
             CONSTRAINT mediciones_talla_valida CHECK (talla_cm BETWEEN 40 AND 130)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
     `);
+
+    await initializeAuthorizedPeopleTables(pool);
+    await migrateAuthorizedPeople(pool);
+    await initializeDeliveryTables(pool);
+}
+
+// Migraciones de datos que deben correr una sola vez, aunque la aplicación se reinicie.
+async function initializeMigrationsTable(pool) {
+    await pool.query(`
+        CREATE TABLE IF NOT EXISTS schema_migraciones (
+            nombre VARCHAR(80) NOT NULL,
+            aplicada_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            detalle VARCHAR(255) NULL,
+            PRIMARY KEY (nombre)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    `);
+}
+
+// Preparación del Sprint 6: 5 personas autorizadas para recoger (2 tutores y 3 ayudantes), una fila por
+// persona. Una sola fila vigente por lugar; quitar o reemplazar a alguien lo da de baja sin borrarlo.
+async function initializeAuthorizedPeopleTables(pool) {
+    await initializeMigrationsTable(pool);
+    await pool.query(`
+        CREATE TABLE IF NOT EXISTS autorizados_menor (
+            id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+            menor_id BIGINT UNSIGNED NOT NULL,
+            lugar ENUM('tutor1', 'tutor2', 'ayudante1', 'ayudante2', 'ayudante3') NOT NULL,
+            nombre VARCHAR(60) NULL,
+            apellido_paterno VARCHAR(48) NULL,
+            apellido_materno VARCHAR(48) NULL,
+            nombre_completo VARCHAR(160) NOT NULL,
+            relacion VARCHAR(100) NULL,
+            telefono VARCHAR(30) NULL,
+            alta_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            registrado_por INT UNSIGNED NULL,
+            baja_at DATETIME NULL,
+            baja_motivo VARCHAR(255) NULL,
+            baja_por INT UNSIGNED NULL,
+            origen VARCHAR(10) NULL,
+            lugar_activo VARCHAR(10) GENERATED ALWAYS AS
+                (CASE WHEN baja_at IS NULL THEN CAST(lugar AS CHAR(10)) ELSE NULL END) STORED,
+            PRIMARY KEY (id),
+            UNIQUE KEY autorizados_lugar_activo_unico (menor_id, lugar_activo),
+            KEY autorizados_menor_idx (menor_id, baja_at),
+            CONSTRAINT autorizados_menor_fk FOREIGN KEY (menor_id) REFERENCES menores(id) ON DELETE CASCADE,
+            CONSTRAINT autorizados_registrado_fk FOREIGN KEY (registrado_por)
+                REFERENCES usuarios(id) ON DELETE SET NULL,
+            CONSTRAINT autorizados_baja_fk FOREIGN KEY (baja_por)
+                REFERENCES usuarios(id) ON DELETE SET NULL
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    `);
+
+    await pool.query(`
+        CREATE TABLE IF NOT EXISTS autorizados_identificaciones (
+            autorizado_id BIGINT UNSIGNED NOT NULL,
+            contenido MEDIUMBLOB NOT NULL,
+            registrado_por INT UNSIGNED NULL,
+            updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            PRIMARY KEY (autorizado_id),
+            CONSTRAINT autorizados_identificaciones_fk FOREIGN KEY (autorizado_id)
+                REFERENCES autorizados_menor(id) ON DELETE CASCADE,
+            CONSTRAINT autorizados_identificaciones_usuario_fk FOREIGN KEY (registrado_por)
+                REFERENCES usuarios(id) ON DELETE SET NULL
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    `);
+}
+
+// Copia, una sola vez y en una transacción, a mamá, papá y tercer familiar de cada ficha a tutor 1,
+// tutor 2 y ayudante 1, incluidos los nombres anteriores sin apellidos separados, y sus identificaciones.
+// La marca en `schema_migraciones` se inserta en la misma transacción: si algo falla no queda aplicada.
+// Las columnas originales de `menores` no se modifican.
+export async function migrateAuthorizedPeople(pool) {
+    const connection = await pool.getConnection();
+    try {
+        await connection.beginTransaction();
+        const [marker] = await connection.execute(
+            "INSERT IGNORE INTO schema_migraciones (nombre) VALUES ('autorizados_5_personas')"
+        );
+        if (!marker.affectedRows) {
+            await connection.rollback();
+            return { applied: false };
+        }
+        let people = 0;
+        for (const { legacy, slot, displayColumn, relation, relationColumn } of LEGACY_SLOTS) {
+            const [inserted] = await connection.query(`
+                INSERT INTO autorizados_menor (menor_id, lugar, nombre, apellido_paterno, apellido_materno,
+                    nombre_completo, relacion, telefono, alta_at, origen)
+                SELECT m.id, ?, m.${legacy}_nombre, m.${legacy}_apellido_paterno, m.${legacy}_apellido_materno,
+                       TRIM(m.${displayColumn}), ${relationColumn ? `m.${relationColumn}` : '?'}, m.${legacy}_telefono,
+                       m.created_at, ?
+                FROM menores m
+                WHERE m.${displayColumn} IS NOT NULL AND TRIM(m.${displayColumn}) <> ''
+                  AND NOT EXISTS (SELECT 1 FROM autorizados_menor a
+                                  WHERE a.menor_id = m.id AND a.lugar = ? AND a.baja_at IS NULL)
+            `, relationColumn ? [slot, legacy, slot] : [slot, relation, legacy, slot]);
+            people += inserted.affectedRows;
+        }
+        const [documents] = await connection.query(`
+            INSERT INTO autorizados_identificaciones (autorizado_id, contenido, registrado_por, updated_at)
+            SELECT a.id, i.contenido, i.registrado_por, i.updated_at
+            FROM identificaciones_autorizados i
+            JOIN autorizados_menor a ON a.menor_id = i.menor_id AND a.origen = i.persona AND a.baja_at IS NULL
+        `);
+        const detail = `${people} personas y ${documents.affectedRows} identificaciones copiadas`;
+        await connection.execute(
+            "UPDATE schema_migraciones SET detalle = ? WHERE nombre = 'autorizados_5_personas'", [detail]
+        );
+        await connection.commit();
+        console.log(`Migración de autorizados aplicada: ${detail}.`);
+        return { applied: true, people, documents: documents.affectedRows };
+    } catch (error) {
+        await connection.rollback();
+        throw error;
+    } finally {
+        connection.release();
+    }
+}
+
+// Sprint 6 · entrega del menor (HU 23 a HU 28).
+async function initializeDeliveryTables(pool) {
+    // HU 24: restricción documentada para una persona autorizada (por ejemplo, una orden judicial).
+    await pool.query(`
+        CREATE TABLE IF NOT EXISTS restricciones_autorizado (
+            id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+            menor_id BIGINT UNSIGNED NOT NULL,
+            autorizado_id BIGINT UNSIGNED NOT NULL,
+            motivo VARCHAR(1000) NOT NULL,
+            documento VARCHAR(160) NOT NULL,
+            fecha_inicio DATE NOT NULL,
+            fecha_fin DATE NULL,
+            registrada_por INT UNSIGNED NULL,
+            registrada_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            revocada_at DATETIME NULL,
+            revocada_por INT UNSIGNED NULL,
+            motivo_revocacion VARCHAR(255) NULL,
+            PRIMARY KEY (id),
+            KEY restricciones_menor_idx (menor_id, revocada_at),
+            KEY restricciones_autorizado_idx (autorizado_id),
+            CONSTRAINT restricciones_menor_fk FOREIGN KEY (menor_id) REFERENCES menores(id) ON DELETE CASCADE,
+            CONSTRAINT restricciones_autorizado_fk FOREIGN KEY (autorizado_id)
+                REFERENCES autorizados_menor(id) ON DELETE CASCADE,
+            CONSTRAINT restricciones_registrada_fk FOREIGN KEY (registrada_por)
+                REFERENCES usuarios(id) ON DELETE SET NULL,
+            CONSTRAINT restricciones_revocada_fk FOREIGN KEY (revocada_por)
+                REFERENCES usuarios(id) ON DELETE SET NULL,
+            CONSTRAINT restricciones_periodo_valido CHECK (fecha_fin IS NULL OR fecha_fin >= fecha_inicio)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    `);
+
+    await pool.query(`
+        CREATE TABLE IF NOT EXISTS restricciones_documentos (
+            restriccion_id BIGINT UNSIGNED NOT NULL,
+            contenido MEDIUMBLOB NOT NULL,
+            mime VARCHAR(20) NOT NULL,
+            created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (restriccion_id),
+            CONSTRAINT restricciones_documentos_fk FOREIGN KEY (restriccion_id)
+                REFERENCES restricciones_autorizado(id) ON DELETE CASCADE
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    `);
+
+    // HU 23: un ayudante sólo recoge si un tutor avisó ese día que irá él. Vale el último aviso del día.
+    await pool.query(`
+        CREATE TABLE IF NOT EXISTS avisos_recogida (
+            id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+            menor_id BIGINT UNSIGNED NOT NULL,
+            fecha DATE NOT NULL,
+            ayudante_id BIGINT UNSIGNED NOT NULL,
+            tutor_id BIGINT UNSIGNED NOT NULL,
+            medio ENUM('llamada', 'mensaje', 'presencial') NOT NULL,
+            hora_aviso TIME NOT NULL,
+            registrado_por INT UNSIGNED NULL,
+            created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (id),
+            KEY avisos_recogida_menor_fecha_idx (menor_id, fecha),
+            CONSTRAINT avisos_recogida_menor_fk FOREIGN KEY (menor_id) REFERENCES menores(id) ON DELETE CASCADE,
+            CONSTRAINT avisos_recogida_ayudante_fk FOREIGN KEY (ayudante_id)
+                REFERENCES autorizados_menor(id) ON DELETE CASCADE,
+            CONSTRAINT avisos_recogida_tutor_fk FOREIGN KEY (tutor_id)
+                REFERENCES autorizados_menor(id) ON DELETE CASCADE,
+            CONSTRAINT avisos_recogida_usuario_fk FOREIGN KEY (registrado_por)
+                REFERENCES usuarios(id) ON DELETE SET NULL
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    `);
+
+    // HU 28: recogida después de las 16:00. Aviso → justificación → reporte → DIF; un retraso avisado
+    // y justificado usa una de las 3 oportunidades por menor y año calendario.
+    await pool.query(`
+        CREATE TABLE IF NOT EXISTS recogidas_tardias (
+            id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+            menor_id BIGINT UNSIGNED NOT NULL,
+            recepcion_id BIGINT UNSIGNED NOT NULL,
+            fecha DATE NOT NULL,
+            aviso_familia BOOLEAN NOT NULL,
+            aviso_por VARCHAR(160) NULL,
+            aviso_hora TIME NULL,
+            justificacion VARCHAR(1000) NULL,
+            justificada BOOLEAN NOT NULL DEFAULT FALSE,
+            oportunidad_numero TINYINT UNSIGNED NULL,
+            reporte_descripcion VARCHAR(1000) NULL,
+            reporte_hora TIME NULL,
+            canalizar_dif BOOLEAN NOT NULL DEFAULT FALSE,
+            prueba BOOLEAN NOT NULL DEFAULT FALSE,
+            registrado_por INT UNSIGNED NULL,
+            created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (id),
+            UNIQUE KEY recogidas_tardias_recepcion_unica (recepcion_id),
+            UNIQUE KEY recogidas_tardias_menor_fecha_unica (menor_id, fecha),
+            CONSTRAINT recogidas_tardias_menor_fk FOREIGN KEY (menor_id) REFERENCES menores(id),
+            CONSTRAINT recogidas_tardias_recepcion_fk FOREIGN KEY (recepcion_id) REFERENCES recepciones(id),
+            CONSTRAINT recogidas_tardias_usuario_fk FOREIGN KEY (registrado_por)
+                REFERENCES usuarios(id) ON DELETE SET NULL,
+            CONSTRAINT recogidas_tardias_oportunidad_valida CHECK (oportunidad_numero IS NULL OR oportunidad_numero BETWEEN 1 AND 3)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    `);
+
+    // HU 23, 25, 26 y 27: una entrega por recepción aceptada. Cierra la jornada del menor.
+    await pool.query(`
+        CREATE TABLE IF NOT EXISTS entregas (
+            id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+            menor_id BIGINT UNSIGNED NOT NULL,
+            recepcion_id BIGINT UNSIGNED NOT NULL,
+            fecha_operativa DATE NOT NULL,
+            hora_entrega TIME NOT NULL,
+            horario ENUM('anticipada', 'ordinaria', 'tardia') NOT NULL,
+            motivo_anticipada VARCHAR(500) NULL,
+            receptor_tipo ENUM('tutor', 'ayudante', 'dif') NOT NULL,
+            autorizado_id BIGINT UNSIGNED NULL,
+            receptor_nombre VARCHAR(160) NOT NULL,
+            receptor_relacion VARCHAR(100) NOT NULL,
+            identidad_verificada BOOLEAN NOT NULL,
+            identificacion_en_expediente BOOLEAN NOT NULL DEFAULT FALSE,
+            aviso_recogida_id BIGINT UNSIGNED NULL,
+            recogida_tardia_id BIGINT UNSIGNED NULL,
+            dif_folio VARCHAR(80) NULL,
+            avisos_json JSON NOT NULL,
+            medicamento_devuelto BOOLEAN NULL,
+            dosificador_devuelto BOOLEAN NULL,
+            devolucion_observacion VARCHAR(500) NULL,
+            acuse_recibido BOOLEAN NOT NULL,
+            entregado_por INT UNSIGNED NULL,
+            created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (id),
+            UNIQUE KEY entregas_recepcion_unica (recepcion_id),
+            UNIQUE KEY entregas_menor_fecha_unica (menor_id, fecha_operativa),
+            KEY entregas_fecha_idx (fecha_operativa),
+            CONSTRAINT entregas_menor_fk FOREIGN KEY (menor_id) REFERENCES menores(id),
+            CONSTRAINT entregas_recepcion_fk FOREIGN KEY (recepcion_id) REFERENCES recepciones(id),
+            CONSTRAINT entregas_autorizado_fk FOREIGN KEY (autorizado_id)
+                REFERENCES autorizados_menor(id) ON DELETE SET NULL,
+            CONSTRAINT entregas_aviso_fk FOREIGN KEY (aviso_recogida_id)
+                REFERENCES avisos_recogida(id) ON DELETE SET NULL,
+            CONSTRAINT entregas_tardia_fk FOREIGN KEY (recogida_tardia_id)
+                REFERENCES recogidas_tardias(id) ON DELETE SET NULL,
+            CONSTRAINT entregas_usuario_fk FOREIGN KEY (entregado_por)
+                REFERENCES usuarios(id) ON DELETE SET NULL
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    `);
+
+    // Una entrega y una recogida tardía por menor y día. Las tablas creadas antes con un índice simple
+    // reciben el índice único (están vacías hasta que se usa la salida).
+    for (const [table, oldIndex, newIndex, columns] of [
+        ['entregas', 'entregas_menor_fecha_idx', 'entregas_menor_fecha_unica', 'menor_id, fecha_operativa'],
+        ['recogidas_tardias', 'recogidas_tardias_menor_fecha_idx', 'recogidas_tardias_menor_fecha_unica', 'menor_id, fecha']
+    ]) {
+        const [indexes] = await pool.execute(`
+            SELECT DISTINCT INDEX_NAME FROM information_schema.STATISTICS
+            WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND INDEX_NAME IN (?, ?)
+        `, [table, oldIndex, newIndex]);
+        const names = new Set(indexes.map((row) => row.INDEX_NAME));
+        if (!names.has(newIndex)) {
+            await pool.query(`ALTER TABLE ${table} ADD UNIQUE KEY ${newIndex} (${columns})${names.has(oldIndex) ? `, DROP INDEX ${oldIndex}` : ''}`);
+        }
+    }
 }

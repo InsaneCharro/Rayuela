@@ -35,6 +35,12 @@ export const uploadNursingEvidence = multer({
     limits: { fileSize: MAX_PDF_BYTES, files: 1, fields: 30 }
 }).single('evidencia');
 
+// Sprint 6 · HU 24: documento que respalda la restricción de una persona autorizada (orden judicial).
+export const uploadRestrictionDocument = multer({
+    storage: multer.memoryStorage(),
+    limits: { fileSize: MAX_PDF_BYTES, files: 1, fields: 20 }
+}).single('documento_archivo');
+
 export class EvidenceError extends Error {}
 
 // Acepta un PDF tal cual o convierte una imagen JPG, PNG o WebP a WebP de tamaño acotado.

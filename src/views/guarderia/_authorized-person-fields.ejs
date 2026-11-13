@@ -1,9 +1,13 @@
+<%# Una persona autorizada para recoger: tutor (relación Mamá, Papá o tutor legal) o ayudante (parentesco). %>
+<% const key = slot.key; const esTutor = slot.tipo === 'tutor'; %>
+<% const relaciones = esTutor ? relacionesTutor : parentescosAyudante; %>
+<% const registroAnterior = modoEdicion && actual && !actual.nombre; %>
 <fieldset class="authorized-person-card">
-    <legend class="h6 fw-bold mb-3"><i class="bi bi-person-vcard me-2" aria-hidden="true"></i><%= label %></legend>
-    <% if (modoEdicion && menor[displayColumn] && !menor[`${key}_nombre`]) { %>
+    <legend class="h6 fw-bold mb-3"><i class="bi bi-<%= esTutor ? 'person-heart' : 'people' %> me-2" aria-hidden="true"></i><%= slot.label %> <span class="fw-normal text-secondary small"><%= esTutor ? '· mamá, papá o tutor legal' : '· recoge con aviso del tutor' %></span></legend>
+    <% if (registroAnterior) { %>
         <div class="alert alert-info small mb-3">
-            Nombre guardado en la ficha anterior: <strong><%= menor[displayColumn] %></strong>.
-            Puedes conservarlo, o escribir sus datos en los campos nuevos para reemplazarlo.
+            Nombre guardado en la ficha anterior: <strong><%= actual.nombre_completo %></strong>.
+            Puedes conservarlo, o escribir sus datos en los campos nuevos para separarlo o reemplazarlo.
         </div>
     <% } %>
     <div class="row g-3">
@@ -19,31 +23,31 @@
             <label class="form-label" for="<%= key %>_apellido_materno">Apellido materno <span class="fw-normal text-secondary">(si aplica)</span></label>
             <input class="form-control" id="<%= key %>_apellido_materno" name="<%= key %>_apellido_materno" value="<%= datos[`${key}_apellido_materno`] || '' %>" maxlength="48" data-person-value autocomplete="off">
         </div>
-        <div class="col-md-<%= key === 'tercero' ? '6' : '12' %>">
+        <div class="col-md-6">
             <label class="form-label" for="<%= key %>_telefono">Teléfono de contacto</label>
             <input class="form-control" id="<%= key %>_telefono" name="<%= key %>_telefono" type="tel" inputmode="numeric" value="<%= datos[`${key}_telefono`] || '' %>" minlength="10" maxlength="10" pattern="[0-9]{10}" title="Escribe exactamente 10 dígitos" data-person-value autocomplete="off">
             <div class="form-text">Exactamente 10 dígitos, sin espacios ni guiones.</div>
         </div>
-        <% if (key === 'tercero') { %>
-            <div class="col-md-6">
-                <label class="form-label" for="tercero_parentesco">Parentesco con el menor</label>
-                <% const parentescos = ['ABUELA', 'ABUELO', 'TÍA', 'TÍO', 'HERMANA', 'HERMANO', 'PRIMA', 'PRIMO', 'MADRINA', 'PADRINO', 'OTRO FAMILIAR']; %>
-                <select class="form-select" id="tercero_parentesco" name="tercero_parentesco" data-person-value>
-                    <option value="">Selecciona un parentesco</option>
-                    <% for (const parentesco of parentescos) { %>
-                        <option value="<%= parentesco %>" <%= (datos.tercero_parentesco || '').toLocaleUpperCase('es-MX') === parentesco ? 'selected' : '' %>><%= parentesco %></option>
-                    <% } %>
-                    <% if (datos.tercero_parentesco && !parentescos.includes(datos.tercero_parentesco.toLocaleUpperCase('es-MX'))) { %>
-                        <option value="<%= datos.tercero_parentesco %>" selected><%= datos.tercero_parentesco %> (registro anterior)</option>
-                    <% } %>
-                </select>
-            </div>
-        <% } %>
+        <div class="col-md-6">
+            <% const relacion = (datos[`${key}_relacion`] || '').toLocaleUpperCase('es-MX'); %>
+            <label class="form-label" for="<%= key %>_relacion"><%= esTutor ? 'Relación con el menor' : 'Parentesco con el menor' %></label>
+            <select class="form-select" id="<%= key %>_relacion" name="<%= key %>_relacion" data-person-value>
+                <option value="">Selecciona <%= esTutor ? 'una relación' : 'un parentesco' %></option>
+                <% for (const opcion of relaciones) { %>
+                    <option value="<%= opcion %>" <%= relacion === opcion ? 'selected' : '' %>><%= opcion %></option>
+                <% } %>
+                <% if (relacion && !relaciones.includes(relacion)) { %>
+                    <option value="<%= relacion %>" selected><%= relacion %> (registro anterior)</option>
+                <% } %>
+            </select>
+        </div>
     </div>
-    <% if (modoEdicion && menor[displayColumn] && !menor[`${key}_nombre`]) { %>
+    <% if (registroAnterior) { %>
         <div class="form-check mt-3">
             <input class="form-check-input" type="checkbox" id="<%= key %>_eliminar" name="<%= key %>_eliminar" <%= datos[`${key}_eliminar`] ? 'checked' : '' %>>
             <label class="form-check-label" for="<%= key %>_eliminar">Quitar a esta persona autorizada</label>
         </div>
+    <% } else if (modoEdicion && actual) { %>
+        <p class="form-text mt-2 mb-0">Para quitar a esta persona, deja vacíos sus datos. Si escribes a otra persona, la anterior queda dada de baja y su identificación se elimina.</p>
     <% } %>
 </fieldset>

@@ -30,7 +30,8 @@
         <div class="d-flex flex-wrap justify-content-end gap-2">
             <a class="btn btn-outline-primary" href="/guarderia/menores/<%= menor.id %>/editar"><i class="bi bi-pencil me-2" aria-hidden="true"></i>Editar ficha</a>
             <a class="btn btn-outline-primary" href="/guarderia/menores/<%= menor.id %>/simular"><i class="bi bi-play-circle me-2" aria-hidden="true"></i>Simular reglas</a>
-            <% if (!problemaGrupo) { %><a class="btn btn-primary px-4" href="/guarderia/menores/<%= menor.id %>/recepciones/nueva"><i class="bi bi-clipboard-check me-2" aria-hidden="true"></i>Evaluar recepción</a><% } %>
+            <% if (!problemaGrupo) { %><a class="btn btn-<%= salidaHoy.reception ? 'outline-primary' : 'primary px-4' %>" href="/guarderia/menores/<%= menor.id %>/recepciones/nueva"><i class="bi bi-clipboard-check me-2" aria-hidden="true"></i>Evaluar recepción</a><% } %>
+            <% if (salidaHoy.reception && !salidaHoy.delivery) { %><a class="btn btn-primary px-4" href="/guarderia/menores/<%= menor.id %>/entrega"><i class="bi bi-door-open me-2" aria-hidden="true"></i>Entregar</a><% } %>
         </div>
     </div>
 </header>
@@ -40,6 +41,26 @@
     <div class="alert alert-warning" role="status"><strong>El menor tiene <%= edadDias %> días de nacido.</strong> Su ficha está registrada, pero ninguna recepción puede aceptarse antes de cumplir 30 días.</div>
 <% } else { %>
     <p class="text-secondary small">La ficha registrada no equivale a una recepción aceptada. Cada intento se evalúa por separado.</p>
+<% } %>
+
+<% if (salidaHoy.reception) { const entrega = salidaHoy.delivery; %>
+    <section class="content-card p-4 mb-4" aria-labelledby="salida-hoy-heading">
+        <div class="d-flex flex-wrap justify-content-between align-items-start gap-2">
+            <div>
+                <h2 class="h5 fw-bold mb-1" id="salida-hoy-heading"><i class="bi bi-door-open me-2" aria-hidden="true"></i>Salida de hoy</h2>
+                <% if (entrega) { const ventana = ventanasSalida[entrega.horario]; %>
+                    <p class="mb-1"><span class="badge text-bg-secondary">Entregado · <%= entrega.hora_entrega %></span> <span class="badge text-bg-<%= ventana.color %>"><%= ventana.label %></span></p>
+                    <p class="mb-1">Lo recogió <strong><%= entrega.receptor_nombre %></strong> (<%= entrega.receptor_relacion %>)<%= entrega.dif_folio ? ` · folio ${entrega.dif_folio}` : '' %>. Identificación revisada: <%= entrega.identidad_verificada ? 'sí' : 'no' %>.</p>
+                    <small class="text-secondary d-block">Avisos comunicados: <%= entrega.avisos.length ? entrega.avisos.map((aviso) => aviso.titulo).join(', ') : 'no hubo avisos del día' %><%= entrega.medicamento_devuelto ? ' · medicamento devuelto' : '' %><%= entrega.dosificador_devuelto ? ' · dosificador devuelto' : '' %> · acuse de recibido <%= entrega.acuse_recibido ? 'sí' : 'no' %> · entregó <%= entrega.entregado_nombre || 'personal' %><%= entrega.entregado_apellido ? ` ${entrega.entregado_apellido}` : '' %></small>
+                    <% if (entrega.motivo_anticipada) { %><small class="text-secondary d-block">Motivo de la salida anticipada: <%= entrega.motivo_anticipada %></small><% } %>
+                <% } else { %>
+                    <p class="mb-0">Recibido a las <%= salidaHoy.reception.hora_recepcion %>; aún no se entrega. La salida ordinaria es de <%= horarioSalida.inicio %> a <%= horarioSalida.fin %>.</p>
+                <% } %>
+                <% if (salidaHoy.late) { %><small class="text-danger-emphasis d-block mt-1"><i class="bi bi-alarm me-1" aria-hidden="true"></i>Recogida tardía documentada<%= salidaHoy.late.oportunidad_numero ? ` · oportunidad ${salidaHoy.late.oportunidad_numero} de ${oportunidadesPorAnio}` : ' · con reporte' %><%= salidaHoy.late.canalizar_dif ? ' · canalizado al DIF' : '' %><%= salidaHoy.late.prueba ? ' · prueba' : '' %></small><% } %>
+            </div>
+            <% if (!entrega) { %><a class="btn btn-sm btn-primary" href="/guarderia/menores/<%= menor.id %>/entrega">Registrar entrega</a><% } %>
+        </div>
+    </section>
 <% } %>
 
 <section class="content-card p-4 mb-4" aria-labelledby="grupo-heading">
@@ -226,37 +247,44 @@
     <section class="col-lg-5" aria-labelledby="autorizados-heading">
         <div class="content-card h-100 p-4">
             <h2 class="h5 form-step-title" id="autorizados-heading"><span class="form-step-title__number"><i class="bi bi-people-fill" aria-hidden="true"></i></span>Autorizados para recogerlo</h2>
-            <dl class="row mb-0 mt-3">
-                <dt class="col-4 text-secondary">Mamá</dt><dd class="col-8"><%= menor.madre_autorizada || 'Sin registrar' %><% if (menor.madre_telefono) { %><small class="d-block text-secondary">Tel. <%= menor.madre_telefono %></small><% } %></dd>
-                <dt class="col-4 text-secondary">Papá</dt><dd class="col-8"><%= menor.padre_autorizado || 'Sin registrar' %><% if (menor.padre_telefono) { %><small class="d-block text-secondary">Tel. <%= menor.padre_telefono %></small><% } %></dd>
-                <dt class="col-4 text-secondary">Tercero</dt><dd class="col-8"><%= menor.tercero_autorizado || 'Sin registrar' %><% if (menor.tercero_parentesco) { %><small class="d-block text-secondary"><%= menor.tercero_parentesco %></small><% } %><% if (menor.tercero_telefono) { %><small class="d-block text-secondary">Tel. <%= menor.tercero_telefono %></small><% } %></dd>
-            </dl>
-            <p class="text-secondary small mb-0">Estas personas están autorizadas para recogerlo. El proceso de salida se implementará después.</p>
-            <% if (usuarioActual.rol === 'administrador') { %>
+            <p class="text-secondary small">Hasta 2 tutores y 3 ayudantes. Un ayudante sólo recoge cuando un tutor avisa ese día que irá él.</p>
+            <% const restriccionesVigentesPorPersona = new Map(restriccionesAutorizados.filter((item) => item.estado === 'vigente').map((item) => [Number(item.autorizado_id), item])); %>
+            <% if (autorizados.length) { %>
+                <ul class="list-unstyled mb-0 authorized-summary">
+                    <% for (const persona of autorizados) { const restringida = restriccionesVigentesPorPersona.get(Number(persona.id)); %>
+                        <li class="border-top py-2" data-autorizado="<%= persona.lugar %>">
+                            <div class="d-flex flex-wrap align-items-center gap-2">
+                                <span class="badge text-bg-<%= persona.tipo === 'tutor' ? 'primary' : 'light border' %>"><%= persona.etiqueta %></span>
+                                <strong><%= persona.nombre_completo %></strong>
+                                <% if (restringida) { %><span class="badge text-bg-danger"><i class="bi bi-slash-circle me-1" aria-hidden="true"></i>Restricción vigente</span><% } %>
+                            </div>
+                            <small class="d-block text-secondary"><%= persona.relacion || (persona.tipo === 'tutor' ? 'Relación sin registrar' : 'Parentesco sin registrar') %><%= persona.telefono ? ` · Tel. ${persona.telefono}` : '' %> · <%= Number(persona.tiene_identificacion) ? 'identificación en expediente' : 'sin identificación en expediente' %></small>
+                        </li>
+                    <% } %>
+                </ul>
+            <% } else { %><p class="text-warning-emphasis small mb-0">No hay personas autorizadas. Sin ellas el menor no se puede entregar; agrégalas desde Editar ficha.</p><% } %>
+            <% if (usuarioActual.rol === 'administrador' && autorizados.length) { %>
                 <hr class="my-3">
                 <h3 class="h6 fw-bold">Identificaciones oficiales</h3>
-                <p class="text-secondary small">PDF opcional por persona registrada. Sólo el administrador puede consultar estos archivos.</p>
-                <% for (const persona of [
-                    { key: 'madre', label: 'Mamá', nombre: menor.madre_autorizada },
-                    { key: 'padre', label: 'Papá', nombre: menor.padre_autorizado },
-                    { key: 'tercero', label: 'Tercer familiar', nombre: menor.tercero_autorizado }
-                ]) { if (!persona.nombre) continue; %>
+                <p class="text-secondary small">PDF por persona autorizada; se pide al dar de alta a cada tutor o ayudante. Sólo el administrador puede consultar estos archivos.</p>
+                <% for (const persona of autorizados) { const tieneId = Number(persona.tiene_identificacion); %>
                     <div class="identity-document-row mb-3">
                         <div class="d-flex justify-content-between align-items-center gap-2 mb-2">
-                            <strong class="small"><%= persona.label %></strong>
-                            <% if (identificaciones.has(persona.key)) { %><a class="small" href="/guarderia/menores/<%= menor.id %>/identificaciones/<%= persona.key %>">Descargar PDF</a><% } else { %><small class="text-secondary">Sin documento</small><% } %>
+                            <strong class="small"><%= persona.etiqueta %> · <%= persona.nombre_completo %></strong>
+                            <% if (tieneId) { %><a class="small" href="/guarderia/menores/<%= menor.id %>/identificaciones/<%= persona.lugar %>">Descargar PDF</a><% } else { %><small class="text-secondary">Sin documento</small><% } %>
                         </div>
-                        <form action="/guarderia/menores/<%= menor.id %>/identificaciones/<%= persona.key %>" method="post" enctype="multipart/form-data">
+                        <form action="/guarderia/menores/<%= menor.id %>/identificaciones/<%= persona.lugar %>" method="post" enctype="multipart/form-data">
                             <input type="hidden" name="_csrf" value="<%= csrfToken %>">
-                            <label class="visually-hidden" for="id_<%= persona.key %>">Identificación de <%= persona.label %></label>
-                            <input class="form-control form-control-sm" id="id_<%= persona.key %>" name="identificacion_pdf" type="file" accept="application/pdf,.pdf" required>
-                            <button class="btn btn-sm btn-outline-primary mt-2" type="submit"><%= identificaciones.has(persona.key) ? 'Reemplazar PDF' : 'Subir PDF' %></button>
+                            <label class="visually-hidden" for="id_<%= persona.lugar %>">Identificación de <%= persona.etiqueta %></label>
+                            <input class="form-control form-control-sm" id="id_<%= persona.lugar %>" name="identificacion_pdf" type="file" accept="application/pdf,.pdf" required>
+                            <button class="btn btn-sm btn-outline-primary mt-2" type="submit"><%= tieneId ? 'Reemplazar PDF' : 'Subir PDF' %></button>
                         </form>
-                        <% if (identificaciones.has(persona.key)) { %><form action="/guarderia/menores/<%= menor.id %>/identificaciones/<%= persona.key %>/eliminar" method="post" class="mt-1"><input type="hidden" name="_csrf" value="<%= csrfToken %>"><button class="btn btn-sm btn-link text-danger p-0" type="submit">Eliminar identificación</button></form><% } %>
+                        <% if (tieneId) { %><form action="/guarderia/menores/<%= menor.id %>/identificaciones/<%= persona.lugar %>/eliminar" method="post" class="mt-1"><input type="hidden" name="_csrf" value="<%= csrfToken %>"><button class="btn btn-sm btn-link text-danger p-0" type="submit">Eliminar identificación</button></form><% } %>
                     </div>
                 <% } %>
                 <small class="text-secondary">Máximo 5 MB por PDF.</small>
             <% } %>
+            <%- include('_restricciones-autorizados', { restricciones: restriccionesAutorizados, borrador: borradorRestriccion }) %>
         </div>
     </section>
 

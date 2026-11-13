@@ -68,12 +68,13 @@
 
     <section class="content-card p-4 mb-4" aria-labelledby="portador-heading">
         <h2 class="h5 form-step-title" id="portador-heading"><span class="form-step-title__number">1</span>Persona que lo lleva</h2>
-        <p class="text-secondary small">Elige a quien lo trae. Mamá, papá y el tercer familiar aparecen si están en la ficha; cualquier otra persona también puede llevarlo.</p>
-        <% const portadoresRegistrados = [
-            { codigo: 'madre', etiqueta: 'Mamá', nombre: menor.madre_autorizada, icono: 'person-heart' },
-            { codigo: 'padre', etiqueta: 'Papá', nombre: menor.padre_autorizado, icono: 'person-heart' },
-            { codigo: 'tercero', etiqueta: 'Tercer familiar', nombre: menor.tercero_autorizado, icono: 'people' }
-        ].filter((item) => item.nombre); %>
+        <p class="text-secondary small">Elige a quien lo trae. Los tutores y ayudantes registrados en la ficha aparecen aquí; cualquier otra persona también puede llevarlo.</p>
+        <% const portadoresRegistrados = autorizados.map((persona) => ({
+            codigo: persona.lugar,
+            etiqueta: `${persona.etiqueta}${persona.relacion ? ` · ${persona.relacion}` : ''}`,
+            nombre: persona.nombre_completo,
+            icono: persona.tipo === 'tutor' ? 'person-heart' : 'people'
+        })); %>
         <% const seleccionPortador = datos.portador_opcion || (portadoresRegistrados.length ? '' : 'otro'); %>
         <fieldset>
             <legend class="visually-hidden">Selecciona quién lleva al menor</legend>

@@ -1,11 +1,12 @@
 <%- include('_top') %>
 
 <% const reporte = reporteSeleccionado; const b = borrador || {}; const medicionBorrador = b.medicion || {}; %>
-<% const contactos = [
-    { etiqueta: 'Mamá', nombre: menor.madre_autorizada, telefono: menor.madre_telefono },
-    { etiqueta: 'Papá', nombre: menor.padre_autorizado, telefono: menor.padre_telefono },
-    { etiqueta: menor.tercero_parentesco || 'Tercer familiar', nombre: menor.tercero_autorizado, telefono: menor.tercero_telefono }
-].filter((contacto) => contacto.nombre); %>
+<%# Tutores primero; una persona con restricción vigente se muestra marcada y no se propone para el aviso. %>
+<% const contactos = autorizados.map((persona) => ({
+    etiqueta: `${persona.etiqueta}${persona.relacion ? ` · ${persona.relacion}` : ''}`,
+    nombre: persona.nombre_completo, telefono: persona.telefono,
+    restringido: bloqueados.has(Number(persona.id))
+})); %>
 
 <header class="d-flex flex-wrap align-items-start justify-content-between gap-3 mb-4">
     <div class="d-flex align-items-center gap-3">
@@ -20,7 +21,7 @@
 </header>
 
 <% if (flash) { %><div class="alert alert-<%= flash.type %>" role="status"><%= flash.message %></div><% } %>
-<% if (!presente) { %><div class="alert alert-secondary" role="status">El menor no tiene una recepción aceptada hoy. Puedes consultar su historial, pero no registrar atenciones ni mediciones.</div><% } %>
+<% if (!presente) { %><div class="alert alert-secondary" role="status">El menor no está presente: no tiene una recepción aceptada hoy o ya se entregó a su familia. Puedes consultar su historial, pero no registrar atenciones ni mediciones.</div><% } %>
 
 <div class="row g-4 mb-4">
     <section class="col-lg-6" aria-labelledby="dieta-heading">
@@ -34,7 +35,7 @@
             <h2 class="h6 fw-bold mb-2" id="contactos-heading"><i class="bi bi-telephone me-2" aria-hidden="true"></i>Contactos para avisar a la familia</h2>
             <% if (contactos.length) { %>
                 <ul class="list-unstyled small mb-0">
-                    <% for (const contacto of contactos) { %><li class="py-1"><strong><%= contacto.etiqueta %>:</strong> <%= contacto.nombre %><%= contacto.telefono ? ` · Tel. ${contacto.telefono}` : '' %></li><% } %>
+                    <% for (const contacto of contactos) { %><li class="py-1"><strong><%= contacto.etiqueta %>:</strong> <%= contacto.nombre %><%= contacto.telefono ? ` · Tel. ${contacto.telefono}` : '' %><% if (contacto.restringido) { %> <span class="badge text-bg-danger">Restricción vigente: no se le entrega</span><% } %></li><% } %>
                 </ul>
             <% } else { %><p class="text-secondary small mb-0">La ficha no tiene personas autorizadas registradas; consulta a recepción.</p><% } %>
         </div>
@@ -112,7 +113,7 @@
                     <div class="form-check"><input class="form-check-input" type="radio" name="decision" id="decision_familia" value="familia_recoge" <%= b.decision === 'familia_recoge' ? 'checked' : '' %>><label class="form-check-label" for="decision_familia">Avisar a la familia para que lo recoja</label></div>
                 </div>
                 <div class="row g-3">
-                    <div class="col-md-8"><label class="form-label" for="familiar_avisado">¿A quién se avisó?</label><input class="form-control" id="familiar_avisado" name="familiar_avisado" maxlength="160" list="contactos-familia" value="<%= b.familiar_avisado || '' %>" placeholder="Sólo si se avisa a la familia"><datalist id="contactos-familia"><% for (const contacto of contactos) { %><option value="<%= contacto.nombre %>"><% } %></datalist></div>
+                    <div class="col-md-8"><label class="form-label" for="familiar_avisado">¿A quién se avisó?</label><input class="form-control" id="familiar_avisado" name="familiar_avisado" maxlength="160" list="contactos-familia" value="<%= b.familiar_avisado || '' %>" placeholder="Sólo si se avisa a la familia"><datalist id="contactos-familia"><% for (const contacto of contactos.filter((item) => !item.restringido)) { %><option value="<%= contacto.nombre %>"><% } %></datalist></div>
                     <div class="col-md-4"><label class="form-label" for="aviso_hora">Hora del aviso</label><input class="form-control" id="aviso_hora" name="aviso_hora" type="time" max="<%= currentTime %>" value="<%= b.aviso_hora || '' %>"></div>
                 </div>
             </fieldset>

@@ -701,3 +701,12 @@ details[id^="dosis-"] {
 .diet-badge { background: #fff1f0; color: #9f1d1d; border: 1px solid #f5c2c0; font-weight: 700; white-space: normal; text-align: left; }
 .diet-item { display: flex; align-items: flex-start; gap: .6rem; padding: .35rem 0; }
 .diet-item .diet-badge { flex-shrink: 0; }
+/* Sprint 6 · entrega del menor */
+.carrier-input:disabled + .carrier-option { opacity: .55; cursor: not-allowed; background: #f6f1f0; border-style: dashed; }
+.carrier-option small.text-danger, .carrier-option small.text-success, .carrier-option small.text-warning-emphasis { white-space: normal; }
+.carrier-option small.text-danger { color: #b3261e !important; }
+.carrier-option small.text-success { color: #1f7a4d !important; }
+.day-notice { padding: 1rem 1.1rem; border: 1px solid var(--border); border-radius: 15px; background: #fbfcf8; }
+.day-notice--important { border-color: #f0b8ae; background: #fff6f3; }
+.day-notice:has(input:checked) { border-color: #90c6ad; background: #edf7ee; }
+.authorized-summary li:first-child { border-top: 0 !important; }
