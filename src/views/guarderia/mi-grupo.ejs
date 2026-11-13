@@ -27,6 +27,16 @@
 
 <% const presentes = children.filter((child) => Number(child.presente) === 1); %>
 <% const ausentes = children.filter((child) => Number(child.presente) !== 1); %>
+<% const presentesConDieta = presentes.filter((child) => restrictionsByChild.has(String(child.id))); %>
+<% if (presentesConDieta.length) { %>
+    <section class="content-card p-4 mb-4 border border-danger-subtle" aria-labelledby="dietas-grupo-heading">
+        <h2 class="h5 fw-bold mb-1" id="dietas-grupo-heading"><i class="bi bi-egg-fried me-2" aria-hidden="true"></i>Dietas vigentes hoy</h2>
+        <p class="text-secondary small">Restricciones autorizadas por administración o indicadas en la receta de recepción. Respétalas al servir.</p>
+        <% for (const child of presentesConDieta) { %>
+            <div class="border-top py-2"><strong class="d-block mb-1"><%= child.nombre %> <%= child.apellidos %></strong><%- include('_restricciones', { restricciones: restrictionsByChild.get(String(child.id)) }) %></div>
+        <% } %>
+    </section>
+<% } %>
 <section class="content-card p-4 mb-4" aria-labelledby="menores-grupo-heading">
     <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-3">
         <div><h2 class="h5 fw-bold mb-1" id="menores-grupo-heading">Presentes hoy</h2><p class="text-secondary small mb-0">Menores con recepción aceptada hoy. Registra sus actividades, incidentes, síntomas y dosis; cada entrada queda ligada a tu cuenta.</p></div>
@@ -53,6 +63,35 @@
                 <div class="col-12"><button class="btn btn-primary" type="submit">Guardar actividad grupal</button></div>
             </form>
         </details>
+        <details class="border rounded-4 p-3 p-md-4 mb-3 bg-light-subtle" id="alimentacion">
+            <summary class="fw-semibold"><i class="bi bi-cup-hot me-2" aria-hidden="true"></i>Registrar alimentación</summary>
+            <% const lugaresGrupo = [...new Set(presentes.map((child) => child.lugar).filter(Boolean))]; %>
+            <p class="small text-secondary mt-2 mb-3"><%= lugaresGrupo.map((lugar) => lugaresAlimentacion[lugar].hint).join(' ') %> Marca a quienes comieron e indica cuánto consumió cada uno; "pidió más" sólo aplica si terminó su ración. Revisa las dietas antes de servir.</p>
+            <form action="/guarderia/mis-grupos/<%= group.id %>/alimentacion" method="post" class="row g-3">
+                <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+                <% const tipoSugerido = lugaresGrupo.length === 1 && lugaresGrupo[0] === 'cunero' ? 'toma' : ''; %>
+                <div class="col-md-4"><label class="form-label" for="alimentacion_tipo">Alimento o toma</label><select class="form-select" id="alimentacion_tipo" name="tipo" required><option value="">Selecciona</option><% for (const [clave, tipo] of Object.entries(tiposAlimentacion)) { %><option value="<%= clave %>" <%= tipoSugerido === clave ? 'selected' : '' %>><%= tipo.label %></option><% } %></select></div>
+                <div class="col-md-3"><label class="form-label" for="alimentacion_hora">Hora (hoy)</label><input class="form-control" id="alimentacion_hora" name="hora" type="time" value="<%= currentTime %>" max="<%= currentTime %>" required></div>
+                <div class="col-md-5"><label class="form-label" for="alimentacion_alimento">Qué se sirvió</label><input class="form-control" id="alimentacion_alimento" name="alimento" maxlength="160" required placeholder="Ejemplo: sopa de verduras con pollo, o fórmula"></div>
+                <fieldset class="col-12">
+                    <legend class="form-label fs-6 mb-1">Menores que comieron</legend>
+                    <% for (const child of presentes) { const dietasMenor = restrictionsByChild.get(String(child.id)) || []; %>
+                        <div class="row g-2 align-items-center border-top py-2">
+                            <div class="col-lg-3">
+                                <div class="form-check"><input class="form-check-input" type="checkbox" name="menor_ids" value="<%= child.id %>" id="come_<%= child.id %>" checked><label class="form-check-label fw-semibold" for="come_<%= child.id %>"><%= child.nombre %> <%= child.apellidos %></label></div>
+                                <% if (child.lugar) { %><span class="badge text-bg-light border"><i class="bi bi-<%= child.lugar === 'cunero' ? 'moon-stars' : 'cup-hot' %> me-1" aria-hidden="true"></i><%= lugaresAlimentacion[child.lugar].label %></span><% } %>
+                                <%- include('_restricciones', { restricciones: dietasMenor, compacto: true }) %>
+                            </div>
+                            <div class="col-sm-6 col-lg-3"><label class="visually-hidden" for="consumo_<%= child.id %>">Cuánto consumió <%= child.nombre %></label><select class="form-select form-select-sm" id="consumo_<%= child.id %>" name="consumo_<%= child.id %>"><option value="">¿Cuánto consumió?</option><% for (const [clave, consumo] of Object.entries(consumos)) { %><option value="<%= clave %>"><%= consumo.label %></option><% } %></select></div>
+                            <div class="col-sm-6 col-lg-2"><label class="visually-hidden" for="ml_<%= child.id %>">Mililitros de la toma</label><input class="form-control form-control-sm" id="ml_<%= child.id %>" name="ml_<%= child.id %>" type="number" min="1" max="500" step="1" placeholder="ml (sólo tomas)"></div>
+                            <div class="col-sm-4 col-lg-1"><div class="form-check"><input class="form-check-input" type="checkbox" name="pidio_mas_<%= child.id %>" id="mas_<%= child.id %>"><label class="form-check-label small" for="mas_<%= child.id %>">Pidió más</label></div></div>
+                            <div class="col-sm-8 col-lg-3"><label class="visually-hidden" for="obs_<%= child.id %>">Observación sobre <%= child.nombre %></label><input class="form-control form-control-sm" id="obs_<%= child.id %>" name="observacion_<%= child.id %>" maxlength="500" placeholder="Observación (opcional)"></div>
+                        </div>
+                    <% } %>
+                </fieldset>
+                <div class="col-12"><button class="btn btn-primary" type="submit">Guardar alimentación</button></div>
+            </form>
+        </details>
         <div class="d-grid gap-3">
             <% for (const child of presentes) { const entries = entriesByChild.get(String(child.id)) || []; %>
                 <article class="border rounded-4 p-3 p-md-4">
@@ -60,6 +99,11 @@
                         <%- include('_group-child-header', { child }) %>
                         <span class="badge text-bg-light border"><%= entries.length %> <%= plural(entries.length, 'registro', 'registros') %> hoy</span>
                     </header>
+                    <% const comidas = feedingByChild.get(String(child.id)) || []; const atencionesMenor = attentionsByChild.get(String(child.id)) || []; %>
+                    <%- include('_restricciones', { restricciones: restrictionsByChild.get(String(child.id)) || [], compacto: true }) %>
+                    <% for (const atencion of atencionesMenor) { %>
+                        <div class="alert alert-<%= atencion.decision === 'familia_recoge' ? 'danger' : 'success' %> small py-2 mt-2 mb-0" role="status"><i class="bi bi-bandaid me-1" aria-hidden="true"></i><strong>Enfermería <%= atencion.hora %>:</strong> <%= decisionesEnfermeria[atencion.decision].label.toLowerCase() %> · <%= atencion.motivo %><%= atencion.decision === 'familia_recoge' ? ` · aviso a ${atencion.familiar_avisado} a las ${atencion.aviso_hora}` : '' %></div>
+                    <% } %>
                     <details class="mt-3">
                         <summary class="btn btn-sm btn-outline-primary">Registrar actividad, incidente o síntoma</summary>
                         <form action="/guarderia/mis-grupos/<%= group.id %>/jornada" method="post" enctype="multipart/form-data" class="row g-3 mt-1">
@@ -89,6 +133,10 @@
                             <% } %>
                         </ol>
                     <% } else { %><p class="small text-secondary mt-3 mb-0">No hay registros para hoy.</p><% } %>
+                    <details class="mt-3 border-top pt-3">
+                        <summary class="fw-semibold">Alimentación de hoy (<%= comidas.length %>)</summary>
+                        <% if (comidas.length) { %><%- include('_alimentacion-lista', { registros: comidas }) %><% } else { %><p class="small text-secondary mt-2 mb-0">Sin alimentos ni tomas registrados hoy. Usa "Registrar alimentación".</p><% } %>
+                    </details>
                     <%- include('_supply-control', { child }) %>
                     <% const doses = schedulesByChild.get(String(child.id)) || []; %>
                     <% if (doses.length) { %>

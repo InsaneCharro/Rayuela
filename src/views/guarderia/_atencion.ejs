@@ -1,0 +1,13 @@
+<%# Atención de enfermería (HU 21). `detallado` muestra la atención y el medicamento; `evidenceUrl` el enlace. %>
+<% const decision = decisionesEnfermeria[atencion.decision]; %>
+<span class="badge text-bg-light border"><%= motivosEnfermeria[atencion.motivo_tipo] %></span>
+<span class="badge text-bg-<%= decision.color %> ms-1"><%= decision.label %></span>
+<p class="mb-1 mt-1"><%= atencion.motivo %></p>
+<% if (locals.detallado) { %>
+    <p class="small mb-1"><strong>Atención:</strong> <%= atencion.atencion %></p>
+    <% if (atencion.medicamento_nombre) { %><p class="small mb-1"><strong>Medicamento:</strong> <%= atencion.medicamento_nombre %> · vía <%= atencion.medicamento_via %> · <%= atencion.medicamento_dosis %></p><% } %>
+    <% if (atencion.peso_kg) { %><p class="small mb-1"><strong>Peso y talla en la visita:</strong> <%= Number(atencion.peso_kg).toFixed(2) %> kg · <%= Number(atencion.talla_cm).toFixed(1) %> cm</p><% } %>
+<% } %>
+<% if (atencion.decision === 'familia_recoge') { %><p class="small mb-1"><i class="bi bi-telephone-outbound me-1" aria-hidden="true"></i>Se avisó a <%= atencion.familiar_avisado %> a las <%= atencion.aviso_hora %> para que lo recoja.</p><% } %>
+<% if (atencion.tiene_evidencia && locals.evidenceUrl) { %><p class="small mb-1"><a href="<%= evidenceUrl %>"><i class="bi bi-paperclip me-1" aria-hidden="true"></i>Descargar evidencia</a></p><% } %>
+<% if (atencion.registrado_nombre) { %><small class="text-secondary">Enfermería: <%= atencion.registrado_nombre %><%= atencion.registrado_apellido ? ` ${atencion.registrado_apellido}` : '' %></small><% } %>

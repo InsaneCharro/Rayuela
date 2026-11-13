@@ -1,0 +1,15 @@
+<%# Bitácora de alimentación (HU 20): alimento o toma, cuánto consumió, si terminó o pidió más y quién registró. %>
+<ul class="list-unstyled mb-0">
+    <% for (const registro of registros) { const consumo = consumos[registro.consumo]; %>
+        <li class="d-flex gap-3 py-2 border-bottom">
+            <time class="small text-secondary text-nowrap"><%= registro.hora %></time>
+            <div class="min-w-0">
+                <strong><%= tiposAlimentacion[registro.tipo].label %></strong> · <%= registro.alimento %><% if (registro.cantidad_ml) { %> · <%= registro.cantidad_ml %> ml<% } %>
+                <span class="badge text-bg-light border ms-1"><i class="bi bi-<%= registro.lugar === 'cunero' ? 'moon-stars' : 'cup-hot' %> me-1" aria-hidden="true"></i><%= lugaresAlimentacion[registro.lugar].label %></span>
+                <div class="mt-1"><span class="badge text-bg-<%= consumo.color %>"><%= consumo.label %></span><% if (registro.pidio_mas) { %> <span class="badge text-bg-primary">Pidió más</span><% } %></div>
+                <% if (registro.observacion) { %><p class="small mb-1 mt-1"><%= registro.observacion %></p><% } %>
+                <small class="text-secondary d-block">Registró <%= registro.registrado_nombre || 'personal' %><%= registro.registrado_apellido ? ` ${registro.registrado_apellido}` : '' %></small>
+            </div>
+        </li>
+    <% } %>
+</ul>

@@ -28,8 +28,15 @@ import {
 } from '../guarderia/uploads.js';
 import { groupAdmissionIssue, loadActiveEnrollment, loadGroupOptions } from '../guarderia/groups.js';
 import createGroupsRouter, { sendJournalEvidence } from './groups.js';
+import createNursingRouter, { sendNursingEvidence } from './nursing.js';
+import createDietsRouter from './diets.js';
 import { JOURNAL_TYPES } from '../guarderia/journal.js';
 import { supplyAlert } from '../guarderia/supplies.js';
+import { DIET_CATEGORIES, DIET_STATUS, dietStatus, loadActiveRestrictions } from '../guarderia/diets.js';
+import { CONSUMPTION, FEEDING_PLACES, FEEDING_TYPES } from '../guarderia/feeding.js';
+import {
+    ATTENTION_DECISIONS, ATTENTION_REASONS, MONTHLY_STATUS, formatDelta, growthEvolution, monthlyStatus
+} from '../guarderia/nursing.js';
 import {
     TODAY_STATUS, formatLongDate, loadTodaySummary, sortByTodayStatus, todayStatus
 } from '../guarderia/today.js';
@@ -217,6 +224,15 @@ export default function createGuarderiaRouter(pool, requireCsrf, { now = () => n
         res.locals.tiposJornada = JOURNAL_TYPES;
         res.locals.avisoMaterial = supplyAlert;
         res.locals.plural = plural;
+        res.locals.categoriasDieta = DIET_CATEGORIES;
+        res.locals.estadosDieta = DIET_STATUS;
+        res.locals.tiposAlimentacion = FEEDING_TYPES;
+        res.locals.consumos = CONSUMPTION;
+        res.locals.lugaresAlimentacion = FEEDING_PLACES;
+        res.locals.motivosEnfermeria = ATTENTION_REASONS;
+        res.locals.decisionesEnfermeria = ATTENTION_DECISIONS;
+        res.locals.estadosMedicion = MONTHLY_STATUS;
+        res.locals.formatearDiferencia = formatDelta;
         res.locals.puedeEntradaTardiaPrueba = testLateEntryEnabled
             && req.session.usuario?.rol === 'administrador';
         next();
@@ -227,13 +243,24 @@ export default function createGuarderiaRouter(pool, requireCsrf, { now = () => n
             ? next() : res.status(403).send('Se requiere permiso de administrador.');
     }
 
+    // Cada rol operativo queda limitado a su módulo: el responsable a sus grupos y enfermería a su panel.
     router.use((req, res, next) => {
-        if (req.session.usuario?.rol !== 'responsable') return next();
-        if (req.path === '/') return res.redirect('/guarderia/mis-grupos');
-        return req.path === '/mis-grupos' || req.path.startsWith('/mis-grupos/')
-            ? next() : res.status(403).send('Esta cuenta sólo puede consultar sus grupos asignados.');
+        const rol = req.session.usuario?.rol;
+        if (rol === 'responsable') {
+            if (req.path === '/') return res.redirect('/guarderia/mis-grupos');
+            return req.path === '/mis-grupos' || req.path.startsWith('/mis-grupos/')
+                ? next() : res.status(403).send('Esta cuenta sólo puede consultar sus grupos asignados.');
+        }
+        if (rol === 'enfermeria') {
+            if (req.path === '/') return res.redirect('/guarderia/enfermeria');
+            return req.path === '/enfermeria' || req.path.startsWith('/enfermeria/')
+                ? next() : res.status(403).send('Esta cuenta sólo puede usar el módulo de enfermería.');
+        }
+        return next();
     });
     router.use(createGroupsRouter(pool, requireCsrf, now));
+    router.use('/enfermeria', createNursingRouter(pool, requireCsrf, now));
+    router.use(createDietsRouter(pool, requireCsrf, now));
 
     router.get('/', async (req, res) => {
         try {
@@ -246,14 +273,16 @@ export default function createGuarderiaRouter(pool, requireCsrf, { now = () => n
                        (SELECT TIME_FORMAT(MIN(r.hora_operativa), '%H:%i') FROM recepciones r
                         WHERE r.menor_id = m.id AND r.fecha_operativa = ? AND r.estado = 'aceptado') AS hora_recibido,
                        (SELECT COUNT(*) FROM recepciones r
-                        WHERE r.menor_id = m.id AND r.fecha_operativa = ? AND r.estado = 'rechazado') AS rechazos_hoy
+                        WHERE r.menor_id = m.id AND r.fecha_operativa = ? AND r.estado = 'rechazado') AS rechazos_hoy,
+                       EXISTS(SELECT 1 FROM enfermeria_atenciones a WHERE a.menor_id = m.id
+                              AND DATE(a.atendido_at) = ? AND a.decision = 'familia_recoge') AS enfermeria_recoger
                 FROM menores m
                 LEFT JOIN inscripciones_grupo i ON i.menor_id = m.id AND i.fin_at IS NULL
                 LEFT JOIN grupos g ON g.id = i.grupo_id
                 LEFT JOIN salas s ON s.id = g.sala_id
                 LEFT JOIN usuarios u ON u.id = g.responsable_id
                 ORDER BY m.apellidos, m.nombre LIMIT 500
-            `, [fechaActual, fechaActual]);
+            `, [fechaActual, fechaActual, fechaActual]);
             const resumenHoy = await loadTodaySummary(pool, fechaActual);
             const [recientes] = await pool.query(`
                 SELECT r.id, r.menor_id, r.estado,
@@ -596,6 +625,24 @@ export default function createGuarderiaRouter(pool, requireCsrf, { now = () => n
         }
     });
 
+    router.get('/menores/:id/enfermeria/:atencionId/evidencia', async (req, res) => {
+        const id = parseId(req.params.id);
+        const attentionId = parseId(req.params.atencionId);
+        if (!id || !attentionId) return res.status(404).send('Evidencia no encontrada.');
+        try {
+            const [[file]] = await pool.execute(`
+                SELECT e.contenido, e.mime, a.menor_id FROM enfermeria_evidencias e
+                JOIN enfermeria_atenciones a ON a.id = e.atencion_id
+                WHERE a.menor_id = ? AND a.id = ? LIMIT 1
+            `, [id, attentionId]);
+            if (!file) return res.status(404).send('Evidencia no encontrada.');
+            return sendNursingEvidence(res, file, attentionId);
+        } catch (error) {
+            console.error('Error al descargar evidencia de enfermería:', error);
+            return res.status(500).send('No fue posible descargar la evidencia.');
+        }
+    });
+
     router.get('/menores/:id/recepciones/:receptionId/receta', async (req, res) => {
         const id = parseId(req.params.id);
         const receptionId = parseId(req.params.receptionId);
@@ -625,7 +672,8 @@ export default function createGuarderiaRouter(pool, requireCsrf, { now = () => n
             if (!menor) return res.status(404).send('Menor no encontrado.');
             const today = localOperationTime(now()).date;
             const [pendientes, history, identifications, inscripcion, gruposDisponibles,
-                [historialGrupos], [jornadaHoy], suministros, [administracionesHoy]] = await Promise.all([
+                [historialGrupos], [jornadaHoy], suministros, [administracionesHoy],
+                [dietas], restricciones, [alimentacionHoy], [atenciones], [mediciones]] = await Promise.all([
                 loadPending(pool, id),
                 loadHistory(pool, id, parseId(req.query.pagina) || 1),
                 pool.execute('SELECT persona FROM identificaciones_autorizados WHERE menor_id = ?', [id]),
@@ -649,10 +697,12 @@ export default function createGuarderiaRouter(pool, requireCsrf, { now = () => n
                            DATE_FORMAT(j.ocurrido_at, '%Y-%m-%d') AS fecha,
                            TIME_FORMAT(j.ocurrido_at, '%H:%i') AS hora,
                            g.nombre AS grupo_nombre,
-                           u.nombre AS responsable_nombre, u.apellido AS responsable_apellido
+                           u.nombre AS responsable_nombre, u.apellido AS responsable_apellido,
+                           a.decision AS atencion_decision
                     FROM jornada_registros j
                     JOIN grupos g ON g.id = j.grupo_id
                     LEFT JOIN usuarios u ON u.id = j.registrado_por
+                    LEFT JOIN enfermeria_atenciones a ON a.jornada_registro_id = j.id
                     WHERE j.menor_id = ? AND DATE(j.ocurrido_at) = ?
                     ORDER BY j.ocurrido_at DESC, j.id DESC
                 `, [id, today]),
@@ -668,14 +718,63 @@ export default function createGuarderiaRouter(pool, requireCsrf, { now = () => n
                     LEFT JOIN usuarios u ON u.id = a.registrado_por
                     WHERE a.menor_id = ? AND DATE(a.hora_administracion) = ?
                     ORDER BY a.hora_administracion DESC, a.id DESC
-                `, [id, today])
+                `, [id, today]),
+                pool.execute(`
+                    SELECT d.id, d.categoria, d.restriccion, d.indicacion, d.medico_nombre, d.medico_cedula,
+                           DATE_FORMAT(d.fecha_inicio, '%Y-%m-%d') AS fecha_inicio,
+                           DATE_FORMAT(d.fecha_fin, '%Y-%m-%d') AS fecha_fin,
+                           DATE_FORMAT(d.autorizada_at, '%Y-%m-%d') AS autorizada_at,
+                           DATE_FORMAT(d.revocada_at, '%Y-%m-%d %H:%i') AS revocada_at, d.motivo_revocacion,
+                           EXISTS(SELECT 1 FROM dietas_evidencias e WHERE e.dieta_id = d.id) AS tiene_evidencia,
+                           ua.nombre AS autorizada_nombre, ua.apellido AS autorizada_apellido
+                    FROM dietas_especiales d
+                    LEFT JOIN usuarios ua ON ua.id = d.autorizada_por
+                    WHERE d.menor_id = ? ORDER BY d.id DESC
+                `, [id]),
+                loadActiveRestrictions(pool, [id], today),
+                pool.execute(`
+                    SELECT f.id, f.tipo, f.alimento, f.consumo, f.cantidad_ml, f.pidio_mas, f.lugar, f.observacion,
+                           TIME_FORMAT(f.ocurrido_at, '%H:%i') AS hora,
+                           u.nombre AS registrado_nombre, u.apellido AS registrado_apellido
+                    FROM alimentacion_registros f
+                    LEFT JOIN usuarios u ON u.id = f.registrado_por
+                    WHERE f.menor_id = ? AND DATE(f.ocurrido_at) = ?
+                    ORDER BY f.ocurrido_at, f.id
+                `, [id, today]),
+                pool.execute(`
+                    SELECT a.id, DATE_FORMAT(a.atendido_at, '%Y-%m-%d') AS fecha,
+                           TIME_FORMAT(a.atendido_at, '%H:%i') AS hora, a.motivo_tipo, a.motivo, a.atencion,
+                           a.medicamento_nombre, a.medicamento_via, a.medicamento_dosis,
+                           a.decision, a.familiar_avisado, TIME_FORMAT(a.aviso_hora, '%H:%i') AS aviso_hora,
+                           EXISTS(SELECT 1 FROM enfermeria_evidencias e WHERE e.atencion_id = a.id) AS tiene_evidencia,
+                           u.nombre AS registrado_nombre, u.apellido AS registrado_apellido
+                    FROM enfermeria_atenciones a
+                    LEFT JOIN usuarios u ON u.id = a.registrado_por
+                    WHERE a.menor_id = ?
+                    ORDER BY a.atendido_at DESC, a.id DESC LIMIT 10
+                `, [id]),
+                pool.execute(`
+                    SELECT mc.id, DATE_FORMAT(mc.medido_at, '%Y-%m-%d %H:%i') AS medido_at,
+                           mc.peso_kg, mc.talla_cm, mc.atencion_id,
+                           u.nombre AS registrado_nombre, u.apellido AS registrado_apellido
+                    FROM mediciones_crecimiento mc
+                    LEFT JOIN usuarios u ON u.id = mc.registrado_por
+                    WHERE mc.menor_id = ? ORDER BY mc.medido_at, mc.id
+                `, [id])
             ]);
+            const evolucion = growthEvolution(mediciones);
+            const borradorDieta = req.session.formDieta?.menorId === id ? req.session.formDieta.data : null;
+            delete req.session.formDieta;
             const flash = req.session.flash || null;
             delete req.session.flash;
             return res.render('guarderia/menor', {
                 title: `${menor.nombre} ${menor.apellidos}`, activePage: 'guarderia',
                 usuarioActual: req.session.usuario, menor, pendientes, inscripcion, gruposDisponibles,
                 historialGrupos, jornadaHoy, suministros, administracionesHoy,
+                dietas: dietas.map((dieta) => ({ ...dieta, estado: dietStatus(dieta, today) })),
+                restricciones: restricciones.get(String(id)) || [], borradorDieta, today,
+                alimentacionHoy, atenciones, evolucion,
+                estadoMensual: monthlyStatus(evolucion[0]?.medido_at, today),
                 problemaGrupo: groupAdmissionIssue(inscripcion, menor.fecha_nacimiento, today),
                 identificaciones: new Set(identifications[0].map((row) => row.persona)),
                 historial: history.items, historiaPaginacion: history, flash,

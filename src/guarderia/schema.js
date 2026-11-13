@@ -440,4 +440,140 @@ export async function initializeGuarderiaTables(pool) {
                 REFERENCES usuarios(id) ON DELETE SET NULL
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
     `);
+
+    // Sprint 5 · HU 19: dieta especial autorizada por administración con indicación médica y evidencia.
+    // Sin fecha de fin es permanente (gluten, lactosa, diabetes); sólo la autorización vigente es instrucción activa.
+    await pool.query(`
+        CREATE TABLE IF NOT EXISTS dietas_especiales (
+            id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+            menor_id BIGINT UNSIGNED NOT NULL,
+            categoria ENUM('alimento', 'condicion') NOT NULL,
+            restriccion VARCHAR(160) NOT NULL,
+            indicacion TEXT NOT NULL,
+            medico_nombre VARCHAR(160) NOT NULL,
+            medico_cedula VARCHAR(80) NOT NULL,
+            fecha_inicio DATE NOT NULL,
+            fecha_fin DATE NULL,
+            autorizada_por INT UNSIGNED NULL,
+            autorizada_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            revocada_at DATETIME NULL,
+            revocada_por INT UNSIGNED NULL,
+            motivo_revocacion VARCHAR(255) NULL,
+            PRIMARY KEY (id),
+            KEY dietas_menor_idx (menor_id, revocada_at),
+            CONSTRAINT dietas_menor_fk FOREIGN KEY (menor_id) REFERENCES menores(id) ON DELETE CASCADE,
+            CONSTRAINT dietas_autorizada_fk FOREIGN KEY (autorizada_por)
+                REFERENCES usuarios(id) ON DELETE SET NULL,
+            CONSTRAINT dietas_revocada_fk FOREIGN KEY (revocada_por)
+                REFERENCES usuarios(id) ON DELETE SET NULL,
+            CONSTRAINT dietas_periodo_valido CHECK (fecha_fin IS NULL OR fecha_fin >= fecha_inicio)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    `);
+
+    await pool.query(`
+        CREATE TABLE IF NOT EXISTS dietas_evidencias (
+            dieta_id BIGINT UNSIGNED NOT NULL,
+            contenido MEDIUMBLOB NOT NULL,
+            mime VARCHAR(20) NOT NULL,
+            created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (dieta_id),
+            CONSTRAINT dietas_evidencias_fk FOREIGN KEY (dieta_id)
+                REFERENCES dietas_especiales(id) ON DELETE CASCADE
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    `);
+
+    // HU 20: bitácora de alimentación por menor presente; el lugar distingue cunero (0 a 1 año) y comedor.
+    await pool.query(`
+        CREATE TABLE IF NOT EXISTS alimentacion_registros (
+            id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+            grupo_id BIGINT UNSIGNED NOT NULL,
+            menor_id BIGINT UNSIGNED NOT NULL,
+            ocurrido_at DATETIME NOT NULL,
+            tipo ENUM('desayuno', 'colacion', 'comida', 'toma') NOT NULL,
+            alimento VARCHAR(160) NOT NULL,
+            consumo ENUM('nada', 'poco', 'mitad', 'casi_todo', 'todo') NOT NULL,
+            cantidad_ml SMALLINT UNSIGNED NULL,
+            pidio_mas BOOLEAN NOT NULL DEFAULT FALSE,
+            lugar ENUM('cunero', 'comedor') NOT NULL,
+            observacion VARCHAR(500) NULL,
+            registrado_por INT UNSIGNED NULL,
+            created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (id),
+            KEY alimentacion_grupo_fecha_idx (grupo_id, ocurrido_at),
+            KEY alimentacion_menor_fecha_idx (menor_id, ocurrido_at),
+            CONSTRAINT alimentacion_grupo_fk FOREIGN KEY (grupo_id) REFERENCES grupos(id),
+            CONSTRAINT alimentacion_menor_fk FOREIGN KEY (menor_id) REFERENCES menores(id),
+            CONSTRAINT alimentacion_usuario_fk FOREIGN KEY (registrado_por)
+                REFERENCES usuarios(id) ON DELETE SET NULL,
+            CONSTRAINT alimentacion_ml_valido CHECK (cantidad_ml IS NULL OR cantidad_ml BETWEEN 1 AND 500)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    `);
+
+    // HU 21: atención de enfermería. Sólo medicamento oral o tópico; la decisión es regresar al grupo
+    // o avisar a la familia para que lo recoja. Un reporte de la jornada se atiende una sola vez.
+    await pool.query(`
+        CREATE TABLE IF NOT EXISTS enfermeria_atenciones (
+            id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+            menor_id BIGINT UNSIGNED NOT NULL,
+            grupo_id BIGINT UNSIGNED NULL,
+            jornada_registro_id BIGINT UNSIGNED NULL,
+            atendido_at DATETIME NOT NULL,
+            motivo_tipo ENUM('sintoma', 'lesion', 'otro') NOT NULL,
+            motivo TEXT NOT NULL,
+            atencion TEXT NOT NULL,
+            medicamento_nombre VARCHAR(160) NULL,
+            medicamento_via ENUM('ORAL', 'TÓPICA') NULL,
+            medicamento_dosis VARCHAR(100) NULL,
+            decision ENUM('regresa_grupo', 'familia_recoge') NOT NULL,
+            familiar_avisado VARCHAR(160) NULL,
+            aviso_hora TIME NULL,
+            registrado_por INT UNSIGNED NULL,
+            created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (id),
+            UNIQUE KEY enfermeria_reporte_unico (jornada_registro_id),
+            KEY enfermeria_menor_fecha_idx (menor_id, atendido_at),
+            KEY enfermeria_fecha_idx (atendido_at),
+            CONSTRAINT enfermeria_menor_fk FOREIGN KEY (menor_id) REFERENCES menores(id),
+            CONSTRAINT enfermeria_grupo_fk FOREIGN KEY (grupo_id) REFERENCES grupos(id) ON DELETE SET NULL,
+            CONSTRAINT enfermeria_reporte_fk FOREIGN KEY (jornada_registro_id)
+                REFERENCES jornada_registros(id) ON DELETE SET NULL,
+            CONSTRAINT enfermeria_usuario_fk FOREIGN KEY (registrado_por)
+                REFERENCES usuarios(id) ON DELETE SET NULL
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    `);
+
+    await pool.query(`
+        CREATE TABLE IF NOT EXISTS enfermeria_evidencias (
+            atencion_id BIGINT UNSIGNED NOT NULL,
+            contenido MEDIUMBLOB NOT NULL,
+            mime VARCHAR(20) NOT NULL,
+            created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (atencion_id),
+            CONSTRAINT enfermeria_evidencias_fk FOREIGN KEY (atencion_id)
+                REFERENCES enfermeria_atenciones(id) ON DELETE CASCADE
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    `);
+
+    // HU 22: peso y talla, al menos una vez por mes calendario y en cada visita salvo medición reciente.
+    await pool.query(`
+        CREATE TABLE IF NOT EXISTS mediciones_crecimiento (
+            id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+            menor_id BIGINT UNSIGNED NOT NULL,
+            medido_at DATETIME NOT NULL,
+            peso_kg DECIMAL(5,2) NOT NULL,
+            talla_cm DECIMAL(5,1) NOT NULL,
+            atencion_id BIGINT UNSIGNED NULL,
+            registrado_por INT UNSIGNED NULL,
+            created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (id),
+            KEY mediciones_menor_fecha_idx (menor_id, medido_at),
+            CONSTRAINT mediciones_menor_fk FOREIGN KEY (menor_id) REFERENCES menores(id) ON DELETE CASCADE,
+            CONSTRAINT mediciones_atencion_fk FOREIGN KEY (atencion_id)
+                REFERENCES enfermeria_atenciones(id) ON DELETE SET NULL,
+            CONSTRAINT mediciones_usuario_fk FOREIGN KEY (registrado_por)
+                REFERENCES usuarios(id) ON DELETE SET NULL,
+            CONSTRAINT mediciones_peso_valido CHECK (peso_kg BETWEEN 1 AND 40),
+            CONSTRAINT mediciones_talla_valida CHECK (talla_cm BETWEEN 40 AND 130)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    `);
 }

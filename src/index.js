@@ -44,7 +44,7 @@ async function initializeDatabase(maxAttempts = 15) {
                     apellido VARCHAR(100) NOT NULL,
                     email VARCHAR(255) NOT NULL,
                     password_hash VARCHAR(255) NOT NULL,
-                    rol ENUM('administrador', 'operador', 'responsable') NOT NULL DEFAULT 'operador',
+                    rol ENUM('administrador', 'operador', 'responsable', 'enfermeria') NOT NULL DEFAULT 'operador',
                     foto_contenido MEDIUMBLOB NULL,
                     foto_mime VARCHAR(20) NULL,
                     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -81,10 +81,11 @@ async function initializeDatabase(maxAttempts = 15) {
                 SELECT COLUMN_TYPE FROM information_schema.COLUMNS
                 WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'usuarios' AND COLUMN_NAME = 'rol'
             `);
-            if (!roleColumn.COLUMN_TYPE.includes("'responsable'")) {
+            // Sprint 3 agregó el rol responsable y Sprint 5 el rol de enfermería.
+            if (!roleColumn.COLUMN_TYPE.includes("'responsable'") || !roleColumn.COLUMN_TYPE.includes("'enfermeria'")) {
                 await pool.query(`
                     ALTER TABLE usuarios MODIFY COLUMN rol
-                    ENUM('administrador', 'operador', 'responsable') NOT NULL DEFAULT 'operador'
+                    ENUM('administrador', 'operador', 'responsable', 'enfermeria') NOT NULL DEFAULT 'operador'
                 `);
             }
             const [photoColumns] = await pool.query(`

@@ -1,0 +1,24 @@
+<%# Evolución de peso y talla (HU 22), de la medición más reciente a la más antigua. %>
+<% const filas = locals.limite ? evolucion.slice(0, limite) : evolucion; %>
+<% if (filas.length) { %>
+    <div class="table-responsive">
+        <table class="table table-modern align-middle mb-0">
+            <thead><tr><th>Fecha</th><th>Peso</th><th>Cambio</th><th>Talla</th><th>Cambio</th><th>Registro</th></tr></thead>
+            <tbody>
+                <% for (const medicion of filas) { %>
+                    <tr>
+                        <td class="text-nowrap"><%= medicion.medido_at %></td>
+                        <td class="text-nowrap"><strong><%= medicion.peso.toFixed(2) %> kg</strong></td>
+                        <td class="text-nowrap small <%= medicion.deltaPeso < 0 ? 'text-danger' : 'text-secondary' %>"><%= formatearDiferencia(medicion.deltaPeso, 'kg', 2) %></td>
+                        <td class="text-nowrap"><strong><%= medicion.talla.toFixed(1) %> cm</strong></td>
+                        <td class="text-nowrap small text-secondary"><%= formatearDiferencia(medicion.deltaTalla, 'cm', 1) %></td>
+                        <td class="small"><%= medicion.atencion_id ? 'Visita a enfermería' : 'Medición de control' %><br><span class="text-secondary"><%= medicion.registrado_nombre || 'Personal' %><%= medicion.registrado_apellido ? ` ${medicion.registrado_apellido}` : '' %></span></td>
+                    </tr>
+                <% } %>
+            </tbody>
+        </table>
+    </div>
+    <% if (locals.limite && evolucion.length > limite) { %><p class="small text-secondary mt-2 mb-0">Se muestran las <%= limite %> mediciones más recientes de <%= evolucion.length %>.</p><% } %>
+<% } else { %>
+    <p class="text-secondary small mb-0">Todavía no hay mediciones de peso y talla.</p>
+<% } %>

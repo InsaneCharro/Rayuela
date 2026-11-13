@@ -1,0 +1,162 @@
+<%- include('_top') %>
+
+<% const reporte = reporteSeleccionado; const b = borrador || {}; const medicionBorrador = b.medicion || {}; %>
+<% const contactos = [
+    { etiqueta: 'Mamá', nombre: menor.madre_autorizada, telefono: menor.madre_telefono },
+    { etiqueta: 'Papá', nombre: menor.padre_autorizado, telefono: menor.padre_telefono },
+    { etiqueta: menor.tercero_parentesco || 'Tercer familiar', nombre: menor.tercero_autorizado, telefono: menor.tercero_telefono }
+].filter((contacto) => contacto.nombre); %>
+
+<header class="d-flex flex-wrap align-items-start justify-content-between gap-3 mb-4">
+    <div class="d-flex align-items-center gap-3">
+        <span class="child-avatar child-avatar-lg"><% if (Number(menor.tiene_foto)) { %><img src="/guarderia/enfermeria/menores/<%= menor.id %>/foto" alt="Foto de <%= menor.nombre %>"><% } else { %><i class="bi bi-person-heart" aria-hidden="true"></i><% } %></span>
+        <div>
+            <a class="small text-decoration-none" href="/guarderia/enfermeria"><i class="bi bi-arrow-left me-1" aria-hidden="true"></i>Panel de enfermería</a>
+            <div class="page-eyebrow mt-2">Ficha de enfermería · #<%= menor.id %></div>
+            <h1 class="page-title mb-1"><%= menor.nombre %> <%= menor.apellidos %></h1>
+            <p class="page-description mb-0"><%= edadTexto %> · <%= inscripcion ? inscripcion.grupo_nombre : 'Sin grupo' %> · <span class="badge text-bg-<%= presente ? 'success' : 'light border' %>"><%= presente ? 'Presente hoy' : 'Sin recepción hoy' %></span></p>
+        </div>
+    </div>
+</header>
+
+<% if (flash) { %><div class="alert alert-<%= flash.type %>" role="status"><%= flash.message %></div><% } %>
+<% if (!presente) { %><div class="alert alert-secondary" role="status">El menor no tiene una recepción aceptada hoy. Puedes consultar su historial, pero no registrar atenciones ni mediciones.</div><% } %>
+
+<div class="row g-4 mb-4">
+    <section class="col-lg-6" aria-labelledby="dieta-heading">
+        <div class="content-card p-4 h-100">
+            <h2 class="h6 fw-bold mb-2" id="dieta-heading"><i class="bi bi-egg-fried me-2" aria-hidden="true"></i>Restricciones alimenticias vigentes</h2>
+            <% if (restricciones.length) { %><%- include('_restricciones', { restricciones }) %><% } else { %><p class="text-secondary small mb-0">Sin restricciones vigentes.</p><% } %>
+        </div>
+    </section>
+    <section class="col-lg-6" aria-labelledby="contactos-heading">
+        <div class="content-card p-4 h-100">
+            <h2 class="h6 fw-bold mb-2" id="contactos-heading"><i class="bi bi-telephone me-2" aria-hidden="true"></i>Contactos para avisar a la familia</h2>
+            <% if (contactos.length) { %>
+                <ul class="list-unstyled small mb-0">
+                    <% for (const contacto of contactos) { %><li class="py-1"><strong><%= contacto.etiqueta %>:</strong> <%= contacto.nombre %><%= contacto.telefono ? ` · Tel. ${contacto.telefono}` : '' %></li><% } %>
+                </ul>
+            <% } else { %><p class="text-secondary small mb-0">La ficha no tiene personas autorizadas registradas; consulta a recepción.</p><% } %>
+        </div>
+    </section>
+</div>
+
+<% if (reportesHoy.length) { %>
+    <section class="content-card p-4 mb-4" aria-labelledby="reportes-heading">
+        <h2 class="h5 fw-bold mb-1" id="reportes-heading">Reportes de su grupo hoy</h2>
+        <p class="text-secondary small">Incidentes y síntomas registrados por el responsable.</p>
+        <ul class="list-unstyled mb-0">
+            <% for (const entry of reportesHoy) { const tipo = tiposJornada[entry.tipo]; %>
+                <li class="d-flex flex-wrap gap-3 py-2 border-top align-items-start">
+                    <time class="small text-secondary text-nowrap"><%= entry.hora %></time>
+                    <div class="flex-grow-1 min-w-0">
+                        <span class="badge text-bg-<%= tipo.color %>"><%= tipo.label %></span>
+                        <% if (entry.atencion_id) { %><span class="badge text-bg-<%= decisionesEnfermeria[entry.atencion_decision].color %> ms-1">Atendido · <%= decisionesEnfermeria[entry.atencion_decision].label %></span>
+                        <% } else if (entry.enfermeria_informada) { %><span class="badge text-bg-danger ms-1">Pendiente en enfermería</span>
+                        <% } else { %><span class="badge text-bg-light border ms-1">Sin aviso a enfermería</span><% } %>
+                        <p class="mb-1 mt-1"><%= entry.descripcion %></p>
+                        <% if (entry.accion_tomada) { %><p class="small mb-1"><strong>Atención inicial:</strong> <%= entry.accion_tomada %></p><% } %>
+                        <% if (Number(entry.tiene_evidencia) && entry.enfermeria_informada) { %><p class="small mb-1"><a href="/guarderia/enfermeria/jornada/<%= entry.id %>/evidencia"><i class="bi bi-paperclip me-1" aria-hidden="true"></i>Evidencia del responsable</a></p><% } %>
+                        <small class="text-secondary"><%= entry.grupo_nombre %> · <%= entry.responsable_nombre || 'Personal' %><%= entry.responsable_apellido ? ` ${entry.responsable_apellido}` : '' %></small>
+                    </div>
+                    <% if (presente && entry.enfermeria_informada && !entry.atencion_id && Number(reporte?.id) !== Number(entry.id)) { %><a class="btn btn-sm btn-outline-danger" href="?reporte=<%= entry.id %>#atencion-heading">Atender este reporte</a><% } %>
+                </li>
+            <% } %>
+        </ul>
+    </section>
+<% } %>
+
+<% if (presente) { %>
+    <section class="content-card p-4 mb-4" aria-labelledby="atencion-heading">
+        <h2 class="h5 fw-bold mb-1" id="atencion-heading"><i class="bi bi-bandaid me-2" aria-hidden="true"></i>Registrar atención</h2>
+        <p class="text-secondary small">Documenta el motivo, los primeros auxilios y la decisión. Si el menor necesita algo más que primeros auxilios, avisa a la familia para que lo recoja.</p>
+        <% if (reporte) { %>
+            <div class="alert alert-info small" role="status"><strong>Atendiendo el reporte de las <%= reporte.hora %>:</strong> <%= tiposJornada[reporte.tipo].label.toLowerCase() %> · <%= reporte.descripcion %><% if (reporte.accion_tomada) { %><br>Atención inicial del responsable: <%= reporte.accion_tomada %><% } %> <a class="ms-1" href="/guarderia/enfermeria/menores/<%= menor.id %>#atencion-heading">Registrar sin reporte</a></div>
+        <% } %>
+        <form action="/guarderia/enfermeria/menores/<%= menor.id %>/atenciones" method="post" enctype="multipart/form-data" class="row g-3">
+            <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+            <% if (reporte) { %><input type="hidden" name="jornada_registro_id" value="<%= reporte.id %>"><% } %>
+            <% const motivoTipo = b.motivo_tipo || (reporte ? (reporte.tipo === 'sintoma' ? 'sintoma' : 'lesion') : ''); %>
+            <div class="col-md-3"><label class="form-label" for="hora_atencion">Hora (hoy)</label><input class="form-control" id="hora_atencion" name="hora" type="time" value="<%= b.hora || currentTime %>" max="<%= currentTime %>" required></div>
+            <div class="col-md-4"><label class="form-label" for="motivo_tipo">Motivo</label><select class="form-select" id="motivo_tipo" name="motivo_tipo" required><option value="">Selecciona</option><% for (const [clave, etiqueta] of Object.entries(motivosEnfermeria)) { %><option value="<%= clave %>" <%= motivoTipo === clave ? 'selected' : '' %>><%= etiqueta %></option><% } %></select></div>
+            <div class="col-12"><label class="form-label" for="motivo">Descripción del motivo</label><textarea class="form-control" id="motivo" name="motivo" rows="2" maxlength="2000" required placeholder="Qué le pasó o qué síntoma presenta"><%= b.motivo || (reporte ? reporte.descripcion : '') %></textarea></div>
+            <div class="col-12"><label class="form-label" for="atencion">Atención o primeros auxilios</label><textarea class="form-control" id="atencion" name="atencion" rows="2" maxlength="2000" required placeholder="Ejemplo: limpieza de la herida, curita, compresa fría, toma de temperatura"><%= b.atencion || '' %></textarea></div>
+
+            <fieldset class="col-12 border rounded-3 p-3">
+                <legend class="float-none w-auto fs-6 fw-semibold px-1 mb-0">Medicamento aplicado (opcional)</legend>
+                <p class="small text-secondary mb-2">Sólo por vía oral o tópica. Enfermería nunca aplica medicamento inyectado.</p>
+                <div class="row g-3">
+                    <div class="col-md-5"><label class="form-label" for="medicamento_nombre">Medicamento</label><input class="form-control" id="medicamento_nombre" name="medicamento_nombre" maxlength="160" value="<%= b.medicamento_nombre || '' %>" placeholder="Ejemplo: pomada de árnica"></div>
+                    <div class="col-md-3"><label class="form-label" for="medicamento_via">Vía</label><select class="form-select" id="medicamento_via" name="medicamento_via"><option value="">Sin medicamento</option><option value="ORAL" <%= b.medicamento_via === 'ORAL' ? 'selected' : '' %>>Oral</option><option value="TÓPICA" <%= b.medicamento_via === 'TÓPICA' ? 'selected' : '' %>>Tópica</option></select></div>
+                    <div class="col-md-4"><label class="form-label" for="medicamento_dosis">Dosis</label><input class="form-control" id="medicamento_dosis" name="medicamento_dosis" maxlength="100" value="<%= b.medicamento_dosis || '' %>" placeholder="Ejemplo: capa delgada"></div>
+                </div>
+            </fieldset>
+
+            <fieldset class="col-12 border rounded-3 p-3">
+                <legend class="float-none w-auto fs-6 fw-semibold px-1 mb-0">Peso y talla de la visita</legend>
+                <% if (medicionReciente) { %>
+                    <p class="small text-success-emphasis mb-2"><i class="bi bi-check-circle me-1" aria-hidden="true"></i>Medición reciente del <%= ultima.medido_at %> (<%= Number(ultima.peso_kg).toFixed(2) %> kg · <%= Number(ultima.talla_cm).toFixed(1) %> cm): no es necesario repetirla. Regístrala sólo si lo consideras necesario.</p>
+                <% } else { %>
+                    <p class="small text-warning-emphasis mb-2"><i class="bi bi-exclamation-circle me-1" aria-hidden="true"></i>Obligatorio: no tiene una medición en los últimos <%= diasReciente %> días<%= ultima ? ` (la última fue el ${ultima.medido_at})` : '' %>.</p>
+                <% } %>
+                <div class="row g-3">
+                    <div class="col-md-4"><label class="form-label" for="peso_visita">Peso (kg)</label><input class="form-control" id="peso_visita" name="peso_kg" inputmode="decimal" type="number" step="0.01" min="1" max="40" value="<%= medicionBorrador.peso || '' %>" <%= medicionReciente ? '' : 'required' %>></div>
+                    <div class="col-md-4"><label class="form-label" for="talla_visita">Talla (cm)</label><input class="form-control" id="talla_visita" name="talla_cm" inputmode="decimal" type="number" step="0.1" min="40" max="130" value="<%= medicionBorrador.talla || '' %>" <%= medicionReciente ? '' : 'required' %>></div>
+                </div>
+            </fieldset>
+
+            <fieldset class="col-12 border rounded-3 p-3">
+                <legend class="float-none w-auto fs-6 fw-semibold px-1 mb-0">Decisión</legend>
+                <div class="d-flex flex-wrap gap-4 mb-3">
+                    <div class="form-check"><input class="form-check-input" type="radio" name="decision" id="decision_grupo" value="regresa_grupo" <%= b.decision !== 'familia_recoge' ? 'checked' : '' %> required><label class="form-check-label" for="decision_grupo">Regresa a su grupo</label></div>
+                    <div class="form-check"><input class="form-check-input" type="radio" name="decision" id="decision_familia" value="familia_recoge" <%= b.decision === 'familia_recoge' ? 'checked' : '' %>><label class="form-check-label" for="decision_familia">Avisar a la familia para que lo recoja</label></div>
+                </div>
+                <div class="row g-3">
+                    <div class="col-md-8"><label class="form-label" for="familiar_avisado">¿A quién se avisó?</label><input class="form-control" id="familiar_avisado" name="familiar_avisado" maxlength="160" list="contactos-familia" value="<%= b.familiar_avisado || '' %>" placeholder="Sólo si se avisa a la familia"><datalist id="contactos-familia"><% for (const contacto of contactos) { %><option value="<%= contacto.nombre %>"><% } %></datalist></div>
+                    <div class="col-md-4"><label class="form-label" for="aviso_hora">Hora del aviso</label><input class="form-control" id="aviso_hora" name="aviso_hora" type="time" max="<%= currentTime %>" value="<%= b.aviso_hora || '' %>"></div>
+                </div>
+            </fieldset>
+
+            <div class="col-md-6"><label class="form-label" for="evidencia_atencion">Evidencia (cuando proceda)</label><input class="form-control" id="evidencia_atencion" name="evidencia" type="file" accept="image/jpeg,image/png,image/webp,application/pdf"><small class="text-secondary">Foto de la lesión o PDF, máximo 5 MB.</small></div>
+            <div class="col-12"><button class="btn btn-primary" type="submit">Guardar atención</button></div>
+        </form>
+    </section>
+
+    <section class="content-card p-4 mb-4" aria-labelledby="medicion-heading">
+        <div class="d-flex flex-wrap justify-content-between align-items-start gap-2">
+            <div><h2 class="h5 fw-bold mb-1" id="medicion-heading"><i class="bi bi-rulers me-2" aria-hidden="true"></i>Medición de control</h2><p class="text-secondary small mb-0">Al menos una vez por mes calendario, aunque no visite enfermería.</p></div>
+            <span class="badge text-bg-<%= estadosMedicion[estadoMensual].color %>"><%= estadosMedicion[estadoMensual].label %></span>
+        </div>
+        <% if (estadoMensual === 'al_dia') { %><p class="small text-secondary mt-2 mb-0">Ya tiene su medición de este mes (<%= ultima.medido_at %>); no es necesario repetirla.</p><% } %>
+        <form action="/guarderia/enfermeria/menores/<%= menor.id %>/mediciones" method="post" class="row g-3 align-items-end mt-1">
+            <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+            <div class="col-md-3"><label class="form-label" for="peso_control">Peso (kg)</label><input class="form-control" id="peso_control" name="peso_kg" inputmode="decimal" type="number" step="0.01" min="1" max="40" required></div>
+            <div class="col-md-3"><label class="form-label" for="talla_control">Talla (cm)</label><input class="form-control" id="talla_control" name="talla_cm" inputmode="decimal" type="number" step="0.1" min="40" max="130" required></div>
+            <div class="col-md-3"><button class="btn btn-outline-primary w-100" type="submit">Guardar medición</button></div>
+        </form>
+    </section>
+<% } %>
+
+<section class="content-card p-4 mb-4" aria-labelledby="evolucion-heading">
+    <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-3">
+        <div><h2 class="h5 fw-bold mb-1" id="evolucion-heading">Evolución de peso y talla</h2><p class="text-secondary small mb-0">Cada medición con su fecha, el cambio respecto a la anterior y quién la registró.</p></div>
+        <span class="badge text-bg-light border"><%= evolucion.length %> <%= plural(evolucion.length, 'medición', 'mediciones') %></span>
+    </div>
+    <%- include('_evolucion', { evolucion }) %>
+</section>
+
+<section class="content-card p-4" aria-labelledby="historial-atenciones-heading">
+    <h2 class="h5 fw-bold mb-3" id="historial-atenciones-heading">Historial de atenciones</h2>
+    <% if (atenciones.length) { %>
+        <ul class="list-unstyled mb-0">
+            <% for (const atencion of atenciones) { %>
+                <li class="d-flex gap-3 py-2 border-top">
+                    <time class="small text-secondary text-nowrap"><%= atencion.fecha %><br><%= atencion.hora %></time>
+                    <div class="flex-grow-1 min-w-0"><%- include('_atencion', { atencion, detallado: true, evidenceUrl: `/guarderia/enfermeria/atenciones/${atencion.id}/evidencia` }) %></div>
+                </li>
+            <% } %>
+        </ul>
+    <% } else { %><p class="text-secondary small mb-0">Todavía no tiene atenciones de enfermería.</p><% } %>
+</section>
+
+<%- include('_bottom') %>

@@ -24,6 +24,17 @@ export const uploadJournalEvidence = multer({
     limits: { fileSize: MAX_PDF_BYTES, files: 1, fields: 20 }
 }).single('evidencia');
 
+// Sprint 5: evidencia de la dieta especial (indicación médica) y de la atención de enfermería.
+export const uploadDietEvidence = multer({
+    storage: multer.memoryStorage(),
+    limits: { fileSize: MAX_PDF_BYTES, files: 1, fields: 20 }
+}).single('evidencia');
+
+export const uploadNursingEvidence = multer({
+    storage: multer.memoryStorage(),
+    limits: { fileSize: MAX_PDF_BYTES, files: 1, fields: 30 }
+}).single('evidencia');
+
 export class EvidenceError extends Error {}
 
 // Acepta un PDF tal cual o convierte una imagen JPG, PNG o WebP a WebP de tamaño acotado.

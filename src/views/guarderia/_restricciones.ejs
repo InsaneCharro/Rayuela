@@ -1,0 +1,20 @@
+<%# Restricciones alimenticias activas hoy (HU 19). Con `compacto` sólo muestra insignias. %>
+<% if (restricciones && restricciones.length) { %>
+    <% if (locals.compacto) { %>
+        <div class="d-flex flex-wrap gap-1 mt-2">
+            <% for (const item of restricciones) { %><span class="badge diet-badge" title="<%= item.indicacion || 'Restricción temporal indicada en la receta' %>"><i class="bi bi-exclamation-octagon-fill me-1" aria-hidden="true"></i>Dieta: <%= item.restriccion %></span><% } %>
+        </div>
+    <% } else { %>
+        <ul class="list-unstyled mb-0">
+            <% for (const item of restricciones) { %>
+                <li class="diet-item">
+                    <span class="badge diet-badge"><i class="bi bi-exclamation-octagon-fill me-1" aria-hidden="true"></i><%= item.restriccion %></span>
+                    <div class="small">
+                        <% if (item.indicacion) { %><span class="d-block"><%= item.indicacion %></span><% } %>
+                        <span class="text-secondary"><%= item.origen === 'dieta' ? `Dieta autorizada · ${item.categoria === 'condicion' ? 'condición médica' : 'alimento restringido'}` : 'Restricción temporal de la receta de recepción' %> · <%= item.hasta ? `vigente hasta ${item.hasta}` : 'permanente' %></span>
+                    </div>
+                </li>
+            <% } %>
+        </ul>
+    <% } %>
+<% } %>

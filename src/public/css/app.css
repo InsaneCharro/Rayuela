@@ -696,3 +696,8 @@ details[id^="dosis-"] {
     border-radius: 16px;
     font-size: 1.4rem;
 }
+
+/* Sprint 5: restricciones alimenticias vigentes (HU 19). */
+.diet-badge { background: #fff1f0; color: #9f1d1d; border: 1px solid #f5c2c0; font-weight: 700; white-space: normal; text-align: left; }
+.diet-item { display: flex; align-items: flex-start; gap: .6rem; padding: .35rem 0; }
+.diet-item .diet-badge { flex-shrink: 0; }

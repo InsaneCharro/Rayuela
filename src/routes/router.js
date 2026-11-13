@@ -5,6 +5,7 @@ import createGuarderiaRouter from './guarderia.js';
 import { upperText } from '../guarderia/text.js';
 import { localOperationTime } from '../guarderia/rules.js';
 import { formatLongDate, loadTodaySummary } from '../guarderia/today.js';
+import { loadNursingSummary } from '../guarderia/nursing.js';
 import sharp from 'sharp';
 import { photoMime, receiveFile, uploadPhoto } from '../guarderia/uploads.js';
 
@@ -79,7 +80,7 @@ function validateUser({ nombre, apellido, email, rol }, password, { passwordRequ
         return 'Ingresa un correo electrónico válido.';
     }
 
-    if (!['administrador', 'operador', 'responsable'].includes(rol)) {
+    if (!['administrador', 'operador', 'responsable', 'enfermeria'].includes(rol)) {
         return 'Selecciona un rol válido.';
     }
 
@@ -126,13 +127,15 @@ export default function createRouter(pool) {
         const loginExitoso = req.session.loginExitoso === true;
         delete req.session.loginExitoso;
         const usuario = req.session.usuario || null;
-        // El personal de recepción y administración ve el resumen del día en lugar de la portada.
+        // Recepción y administración ven el resumen del día; enfermería, sus pendientes y mediciones.
         let resumenHoy = null;
+        let resumenEnfermeria = null;
         let fechaLarga = '';
         if (usuario && usuario.rol !== 'responsable') {
             try {
                 const fecha = localOperationTime().date;
-                resumenHoy = await loadTodaySummary(pool, fecha);
+                if (usuario.rol === 'enfermeria') resumenEnfermeria = await loadNursingSummary(pool, fecha);
+                else resumenHoy = await loadTodaySummary(pool, fecha);
                 fechaLarga = formatLongDate(fecha);
             } catch (error) {
                 console.error('Error al cargar el resumen del día:', error);
@@ -144,6 +147,7 @@ export default function createRouter(pool) {
             usuario,
             loginExitoso,
             resumenHoy,
+            resumenEnfermeria,
             fechaLarga
         });
     });

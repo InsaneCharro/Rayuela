@@ -1,0 +1,60 @@
+<%- include('_top') %>
+
+<header class="mb-4">
+    <div class="page-eyebrow">Alimentación · <%= today %></div>
+    <h1 class="page-title">Dietas especiales</h1>
+    <p class="page-description">Restricciones que el personal de alimentación debe seguir hoy. Sólo una autorización vigente aparece como instrucción activa. <%= usuarioActual.rol === 'administrador' ? 'Registra o revoca una dieta desde la ficha de cada menor.' : 'La administración registra y revoca las dietas desde la ficha de cada menor.' %></p>
+</header>
+
+<% if (flash) { %><div class="alert alert-<%= flash.type %>" role="status"><%= flash.message %></div><% } %>
+
+<section class="content-card p-4 mb-4" aria-labelledby="activas-heading">
+    <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-3">
+        <div><h2 class="h5 fw-bold mb-1" id="activas-heading"><i class="bi bi-egg-fried me-2" aria-hidden="true"></i>Instrucciones activas hoy</h2><p class="text-secondary small mb-0">Dietas autorizadas vigentes y restricciones temporales de una receta aceptada en recepción.</p></div>
+        <span class="badge text-bg-<%= activas.length ? 'danger' : 'light border' %>"><%= activas.length %> <%= plural(activas.length, 'restricción', 'restricciones') %></span>
+    </div>
+    <% if (activas.length) { %>
+        <div class="table-responsive">
+            <table class="table table-modern align-middle mb-0">
+                <thead><tr><th>Grupo</th><th>Menor</th><th>Restricción</th><th>Indicación</th><th>Origen y vigencia</th></tr></thead>
+                <tbody>
+                    <% for (const item of activas) { %>
+                        <tr>
+                            <td><%= item.menor.grupo_nombre || 'Sin grupo' %></td>
+                            <td><a class="fw-semibold text-decoration-none" href="/guarderia/menores/<%= item.menor.menor_id %>#dieta-heading"><%= item.menor.nombre %> <%= item.menor.apellidos %></a><br><span class="badge text-bg-<%= Number(item.menor.presente) ? 'success' : 'light border' %>"><%= Number(item.menor.presente) ? 'Presente hoy' : 'Sin recepción hoy' %></span></td>
+                            <td><span class="badge diet-badge"><%= item.restriccion %></span><% if (item.categoria) { %><small class="d-block text-secondary mt-1"><%= categoriasDieta[item.categoria].label %></small><% } %></td>
+                            <td class="small"><%= item.indicacion || 'Seguir la indicación de la receta presentada en recepción.' %></td>
+                            <td class="small"><%= item.origen === 'dieta' ? 'Dieta autorizada' : 'Temporal por receta' %><br><span class="text-secondary"><%= item.hasta ? `Hasta ${item.hasta}` : 'Permanente' %></span></td>
+                        </tr>
+                    <% } %>
+                </tbody>
+            </table>
+        </div>
+    <% } else { %><p class="text-secondary small mb-0">No hay restricciones vigentes hoy.</p><% } %>
+</section>
+
+<% if (programadas.length) { %>
+    <section class="content-card p-4 mb-4" aria-labelledby="programadas-heading">
+        <h2 class="h5 fw-bold mb-1" id="programadas-heading">Programadas</h2>
+        <p class="text-secondary small">Autorizadas con una fecha de inicio futura; todavía no son instrucción activa.</p>
+        <ul class="list-unstyled mb-0">
+            <% for (const dieta of programadas) { %>
+                <li class="py-2 border-top"><a class="fw-semibold text-decoration-none" href="/guarderia/menores/<%= dieta.menor_id %>#dieta-heading"><%= dieta.nombre %> <%= dieta.apellidos %></a> · <span class="badge text-bg-info"><%= dieta.restriccion %></span> <small class="text-secondary">desde <%= dieta.fecha_inicio %><%= dieta.fecha_fin ? ` hasta ${dieta.fecha_fin}` : ' · permanente' %></small></li>
+            <% } %>
+        </ul>
+    </section>
+<% } %>
+
+<section class="content-card p-4" aria-labelledby="historial-dietas-heading">
+    <h2 class="h5 fw-bold mb-1" id="historial-dietas-heading">Historial</h2>
+    <p class="text-secondary small">Dietas vencidas o revocadas. Se conservan como antecedente, pero ya no son instrucción.</p>
+    <% if (historial.length) { %>
+        <ul class="list-unstyled mb-0">
+            <% for (const dieta of historial) { const estado = estadosDieta[dieta.estado]; %>
+                <li class="py-2 border-top"><a class="fw-semibold text-decoration-none" href="/guarderia/menores/<%= dieta.menor_id %>#dieta-heading"><%= dieta.nombre %> <%= dieta.apellidos %></a> · <%= dieta.restriccion %> <span class="badge text-bg-<%= estado.color %> ms-1"><%= estado.label %></span><small class="d-block text-secondary"><%= dieta.fecha_inicio %> a <%= dieta.fecha_fin || 'sin fin' %><%= dieta.revocada_at ? ` · revocada el ${dieta.revocada_at}: ${dieta.motivo_revocacion}` : '' %></small></li>
+            <% } %>
+        </ul>
+    <% } else { %><p class="text-secondary small mb-0">Sin dietas vencidas ni revocadas.</p><% } %>
+</section>
+
+<%- include('_bottom') %>

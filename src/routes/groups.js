@@ -7,6 +7,8 @@ import {
 import { upperText } from '../guarderia/text.js';
 import { selectedChildIds, validateJournalEntry } from '../guarderia/journal.js';
 import { DOSE_STATUS, doseStatus, sortDoses } from '../guarderia/medication.js';
+import { loadActiveRestrictions } from '../guarderia/diets.js';
+import { feedingPlace, validateFeedingBatch } from '../guarderia/feeding.js';
 import {
     EvidenceError, normalizeEvidence, receiveFile, uploadJournalEvidence
 } from '../guarderia/uploads.js';
@@ -367,9 +369,11 @@ export default function createGroupsRouter(pool, requireCsrf, now = () => new Da
                        EXISTS(SELECT 1 FROM jornada_evidencias e WHERE e.registro_id = j.id) AS tiene_evidencia,
                        DATE_FORMAT(j.ocurrido_at, '%Y-%m-%d') AS fecha,
                        TIME_FORMAT(j.ocurrido_at, '%H:%i') AS hora,
-                       u.nombre AS responsable_nombre, u.apellido AS responsable_apellido
+                       u.nombre AS responsable_nombre, u.apellido AS responsable_apellido,
+                       a.decision AS atencion_decision
                 FROM jornada_registros j
                 LEFT JOIN usuarios u ON u.id = j.registrado_por
+                LEFT JOIN enfermeria_atenciones a ON a.jornada_registro_id = j.id
                 WHERE j.grupo_id = ? AND DATE(j.ocurrido_at) = ?
                 ORDER BY j.ocurrido_at DESC, j.id DESC
             `, [groupId, operationalTime.date]);
@@ -379,6 +383,38 @@ export default function createGroupsRouter(pool, requireCsrf, now = () => new Da
                 if (!entriesByChild.has(key)) entriesByChild.set(key, []);
                 entriesByChild.get(key).push(entry);
             }
+            // Sprint 5: dietas vigentes, alimentación de hoy y lo que decidió enfermería, por menor.
+            const presentIds = children.filter((child) => Number(child.presente) === 1).map((child) => child.id);
+            const restrictionsByChild = await loadActiveRestrictions(pool, presentIds, operationalTime.date);
+            const [feedingRows] = await pool.execute(`
+                SELECT f.id, f.menor_id, f.tipo, f.alimento, f.consumo, f.cantidad_ml, f.pidio_mas, f.lugar,
+                       f.observacion, TIME_FORMAT(f.ocurrido_at, '%H:%i') AS hora,
+                       u.nombre AS registrado_nombre, u.apellido AS registrado_apellido
+                FROM alimentacion_registros f
+                LEFT JOIN usuarios u ON u.id = f.registrado_por
+                WHERE f.grupo_id = ? AND DATE(f.ocurrido_at) = ?
+                ORDER BY f.ocurrido_at, f.id
+            `, [groupId, operationalTime.date]);
+            const [attentionRows] = await pool.execute(`
+                SELECT a.id, a.menor_id, TIME_FORMAT(a.atendido_at, '%H:%i') AS hora, a.motivo_tipo, a.motivo,
+                       a.decision, a.familiar_avisado, TIME_FORMAT(a.aviso_hora, '%H:%i') AS aviso_hora
+                FROM enfermeria_atenciones a
+                JOIN inscripciones_grupo i ON i.menor_id = a.menor_id AND i.fin_at IS NULL
+                WHERE i.grupo_id = ? AND DATE(a.atendido_at) = ?
+                ORDER BY a.atendido_at, a.id
+            `, [groupId, operationalTime.date]);
+            const byChild = (rows) => {
+                const map = new Map();
+                for (const row of rows) {
+                    const key = String(row.menor_id);
+                    if (!map.has(key)) map.set(key, []);
+                    map.get(key).push(row);
+                }
+                return map;
+            };
+            const feedingByChild = byChild(feedingRows);
+            const attentionsByChild = byChild(attentionRows);
+            for (const child of children) child.lugar = feedingPlace(child.fecha_nacimiento, operationalTime.date);
             // Panel "Dosis de hoy": todas las dosis de los presentes, con lo atrasado primero.
             const childNames = new Map(children.map((child) => [String(child.id), `${child.nombre} ${child.apellidos}`]));
             const dosesToday = sortDoses([...schedulesByChild.entries()].flatMap(([childKey, doses]) =>
@@ -388,6 +424,7 @@ export default function createGroupsRouter(pool, requireCsrf, now = () => new Da
             return res.render('guarderia/mi-grupo', {
                 title: group.nombre, activePage: 'mis-grupos', usuarioActual: req.session.usuario,
                 group, children, entriesByChild, suppliesByChild, schedulesByChild, dosesToday,
+                restrictionsByChild, feedingByChild, attentionsByChild,
                 estadosDosis: DOSE_STATUS,
                 today: operationalTime.date, currentTime: operationalTime.time.slice(0, 5),
                 bandLabel: AGE_BANDS.find((item) => item.key === group.banda_edad)?.label,
@@ -548,6 +585,70 @@ export default function createGroupsRouter(pool, requireCsrf, now = () => new Da
             db.release();
         }
         return res.redirect(backTo);
+    });
+
+    // HU 20: un mismo alimento o toma para varios menores presentes, con lo que consumió cada uno.
+    router.post('/mis-grupos/:id/alimentacion', responsibleOnly, requireCsrf, async (req, res) => {
+        const groupId = positiveId(req.params.id);
+        const backTo = groupId ? `/guarderia/mis-grupos/${groupId}` : '/guarderia/mis-grupos';
+        const time = typeof req.body.hora === 'string' ? req.body.hora.trim() : '';
+        const { batch, error: batchError } = validateFeedingBatch(req.body);
+        const operationalTime = localOperationTime(now());
+        const date = operationalTime.date;
+        if (!groupId || batchError || !validDateTime(date, time)) {
+            flash(req, 'warning', batchError || 'Indica la hora de la comida o toma.');
+            return res.redirect(`${backTo}#alimentacion`);
+        }
+        if (time > operationalTime.time.slice(0, 5)) {
+            flash(req, 'warning', 'La hora del registro no puede estar en el futuro.');
+            return res.redirect(`${backTo}#alimentacion`);
+        }
+        const childIds = batch.entries.map((item) => item.childId);
+        const db = await pool.getConnection();
+        try {
+            await db.beginTransaction();
+            const [[group]] = await db.execute(`
+                SELECT g.id FROM grupos g JOIN salas s ON s.id = g.sala_id
+                WHERE g.id = ? AND g.responsable_id = ? AND g.activo = TRUE AND s.activa = TRUE
+                FOR UPDATE
+            `, [groupId, req.session.usuario.id]);
+            if (!group) {
+                await db.rollback();
+                return res.status(404).send('Grupo no encontrado entre tus asignaciones.');
+            }
+            const [eligible] = await db.execute(`
+                SELECT i.menor_id, DATE_FORMAT(m.fecha_nacimiento, '%Y-%m-%d') AS fecha_nacimiento
+                FROM inscripciones_grupo i JOIN menores m ON m.id = i.menor_id
+                WHERE i.grupo_id = ? AND i.fin_at IS NULL AND i.menor_id IN (${childIds.map(() => '?').join(', ')})
+                  AND EXISTS(SELECT 1 FROM recepciones r WHERE r.menor_id = i.menor_id
+                             AND r.fecha_operativa = ? AND r.estado = 'aceptado')
+            `, [groupId, ...childIds, date]);
+            if (eligible.length !== childIds.length) {
+                await db.rollback();
+                flash(req, 'warning', 'Algún menor marcado ya no está presente o no pertenece al grupo. Recarga la página y vuelve a intentarlo.');
+                return res.redirect(`${backTo}#alimentacion`);
+            }
+            const birthDates = new Map(eligible.map((row) => [Number(row.menor_id), row.fecha_nacimiento]));
+            const occurredAt = `${date} ${time}:00`;
+            await db.execute(`
+                INSERT INTO alimentacion_registros
+                    (grupo_id, menor_id, ocurrido_at, tipo, alimento, consumo, cantidad_ml, pidio_mas,
+                     lugar, observacion, registrado_por)
+                VALUES ${batch.entries.map(() => '(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').join(', ')}
+            `, batch.entries.flatMap((item) => [
+                groupId, item.childId, occurredAt, batch.type, batch.food, item.consumption, item.ml,
+                item.askedMore, feedingPlace(birthDates.get(item.childId), date), item.note, req.session.usuario.id
+            ]));
+            await db.commit();
+            flash(req, 'success', `Alimentación registrada para ${childIds.length} ${childIds.length === 1 ? 'menor' : 'menores'}.`);
+        } catch (error) {
+            await db.rollback();
+            console.error('Error al registrar alimentación:', error);
+            flash(req, 'warning', 'No fue posible guardar la alimentación.');
+        } finally {
+            db.release();
+        }
+        return res.redirect(`${backTo}#alimentacion`);
     });
 
     // Foto de identificación del menor para su responsable: sólo de menores inscritos actualmente en sus grupos.

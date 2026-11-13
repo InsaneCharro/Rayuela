@@ -1,0 +1,83 @@
+<%- include('_top') %>
+
+<header class="mb-4">
+    <div class="page-eyebrow">Enfermería · <%= today %></div>
+    <h1 class="page-title">Panel de enfermería</h1>
+    <p class="page-description">Atiende los reportes de los grupos, documenta los primeros auxilios y lleva el control mensual de peso y talla. Nunca se aplica medicamento inyectado.</p>
+</header>
+
+<% if (flash) { %><div class="alert alert-<%= flash.type %>" role="status"><%= flash.message %></div><% } %>
+
+<section class="row g-3 mb-4" aria-label="Resumen de enfermería">
+    <div class="col-md-4"><a class="content-card nursery-summary h-100 text-decoration-none text-reset" href="#pendientes-heading"><span class="stat-icon coral"><i class="bi bi-bell-fill" aria-hidden="true"></i></span><div><strong><%= resumen.pendientes %></strong><small><%= plural(resumen.pendientes, 'reporte por atender', 'reportes por atender') %></small></div></a></div>
+    <div class="col-md-4"><a class="content-card nursery-summary h-100 text-decoration-none text-reset" href="#atenciones-heading"><span class="stat-icon"><i class="bi bi-bandaid-fill" aria-hidden="true"></i></span><div><strong><%= resumen.atenciones %></strong><small><%= plural(resumen.atenciones, 'atención hoy', 'atenciones hoy') %></small></div></a></div>
+    <div class="col-md-4"><a class="content-card nursery-summary h-100 text-decoration-none text-reset" href="#presentes-heading"><span class="stat-icon yellow"><i class="bi bi-rulers" aria-hidden="true"></i></span><div><strong><%= resumen.sin_medicion %></strong><small>de <%= resumen.inscritos %> <%= plural(resumen.inscritos, 'inscrito', 'inscritos') %> sin peso y talla este mes</small></div></a></div>
+</section>
+
+<section class="content-card p-4 mb-4 <%= pendientes.length ? 'border border-danger' : '' %>" aria-labelledby="pendientes-heading">
+    <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-3">
+        <div><h2 class="h5 fw-bold mb-1" id="pendientes-heading"><i class="bi bi-bell me-2" aria-hidden="true"></i>Reportes por atender</h2><p class="text-secondary small mb-0">Incidentes y síntomas de hoy que el responsable marcó como "Se informó a enfermería" y todavía no tienen atención.</p></div>
+        <span class="badge text-bg-<%= pendientes.length ? 'danger' : 'light border' %>"><%= pendientes.length %> <%= plural(pendientes.length, 'pendiente', 'pendientes') %></span>
+    </div>
+    <% if (pendientes.length) { %>
+        <ul class="list-unstyled mb-0">
+            <% for (const reporte of pendientes) { const tipo = tiposJornada[reporte.tipo]; %>
+                <li class="d-flex flex-wrap align-items-start gap-3 py-3 border-top">
+                    <span class="child-avatar"><% if (Number(reporte.tiene_foto)) { %><img src="/guarderia/enfermeria/menores/<%= reporte.menor_id %>/foto" alt="" loading="lazy"><% } else { %><i class="bi bi-person-heart" aria-hidden="true"></i><% } %></span>
+                    <div class="flex-grow-1 min-w-0">
+                        <div class="d-flex flex-wrap align-items-center gap-2"><strong><%= reporte.nombre %> <%= reporte.apellidos %></strong><span class="badge text-bg-<%= tipo.color %>"><%= tipo.label %></span><small class="text-secondary"><%= reporte.hora %> · <%= reporte.grupo_nombre %></small></div>
+                        <p class="mb-1 mt-1"><%= reporte.descripcion %></p>
+                        <% if (reporte.accion_tomada) { %><p class="small mb-1"><strong>Atención inicial:</strong> <%= reporte.accion_tomada %></p><% } %>
+                        <% if (Number(reporte.tiene_evidencia)) { %><p class="small mb-1"><a href="/guarderia/enfermeria/jornada/<%= reporte.id %>/evidencia"><i class="bi bi-paperclip me-1" aria-hidden="true"></i>Evidencia del responsable</a></p><% } %>
+                        <small class="text-secondary">Reportó <%= reporte.responsable_nombre || 'personal' %><%= reporte.responsable_apellido ? ` ${reporte.responsable_apellido}` : '' %></small>
+                    </div>
+                    <a class="btn btn-sm btn-danger" href="/guarderia/enfermeria/menores/<%= reporte.menor_id %>?reporte=<%= reporte.id %>#atencion-heading">Atender</a>
+                </li>
+            <% } %>
+        </ul>
+    <% } else { %><p class="text-secondary small mb-0">No hay reportes pendientes. Cuando un responsable informe un incidente o síntoma, aparecerá aquí.</p><% } %>
+</section>
+
+<section class="content-card p-4 mb-4" aria-labelledby="presentes-heading">
+    <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-3">
+        <div><h2 class="h5 fw-bold mb-1" id="presentes-heading">Presentes hoy</h2><p class="text-secondary small mb-0">Sólo se atiende y se mide a menores con recepción aceptada hoy. Primero aparecen quienes aún no tienen su medición del mes.</p></div>
+        <span class="badge text-bg-success"><%= presentes.length %> <%= plural(presentes.length, 'presente', 'presentes') %></span>
+    </div>
+    <% if (presentes.length) { %>
+        <div class="table-responsive">
+            <table class="table table-modern align-middle mb-0">
+                <thead><tr><th>Menor</th><th>Grupo</th><th>Peso y talla</th><th>Dieta</th><th class="text-end">Acción</th></tr></thead>
+                <tbody>
+                    <% for (const child of presentes) { const estado = estadosMedicion[child.estadoMensual]; const dietas = restricciones.get(String(child.id)) || []; %>
+                        <tr>
+                            <td><div class="d-flex align-items-center gap-3"><span class="child-avatar"><% if (Number(child.tiene_foto)) { %><img src="/guarderia/enfermeria/menores/<%= child.id %>/foto" alt="" loading="lazy"><% } else { %><i class="bi bi-person-heart" aria-hidden="true"></i><% } %></span><div><strong class="d-block"><%= child.nombre %> <%= child.apellidos %></strong><small class="text-secondary">Ficha #<%= child.id %><%= Number(child.atenciones_hoy) ? ` · ${child.atenciones_hoy} ${plural(child.atenciones_hoy, 'atención', 'atenciones')} hoy` : '' %></small></div></div></td>
+                            <td><%= child.grupo_nombre || '—' %></td>
+                            <td><span class="badge text-bg-<%= estado.color %>"><%= estado.label %></span><small class="d-block text-secondary mt-1"><%= child.ultima_medicion ? `Última: ${child.ultima_medicion}` : 'Sin mediciones' %></small></td>
+                            <td><% if (dietas.length) { %><%- include('_restricciones', { restricciones: dietas, compacto: true }) %><% } else { %><span class="text-secondary small">—</span><% } %></td>
+                            <td class="text-end"><a class="btn btn-sm btn-outline-primary" href="/guarderia/enfermeria/menores/<%= child.id %>">Abrir ficha</a></td>
+                        </tr>
+                    <% } %>
+                </tbody>
+            </table>
+        </div>
+    <% } else { %><p class="text-secondary small mb-0">Todavía no se ha recibido a ningún menor hoy.</p><% } %>
+</section>
+
+<section class="content-card p-4" aria-labelledby="atenciones-heading">
+    <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-3">
+        <div><h2 class="h5 fw-bold mb-1" id="atenciones-heading">Atenciones de hoy</h2><p class="text-secondary small mb-0">Lo que se atendió y la decisión tomada en cada caso.</p></div>
+        <span class="badge text-bg-light border"><%= atencionesHoy.length %></span>
+    </div>
+    <% if (atencionesHoy.length) { %>
+        <ul class="list-unstyled mb-0">
+            <% for (const atencion of atencionesHoy) { %>
+                <li class="d-flex gap-3 py-2 border-top">
+                    <time class="small text-secondary text-nowrap"><%= atencion.hora %></time>
+                    <div class="flex-grow-1"><a class="fw-semibold text-decoration-none" href="/guarderia/enfermeria/menores/<%= atencion.menor_id %>"><%= atencion.nombre %> <%= atencion.apellidos %></a><br><%- include('_atencion', { atencion }) %></div>
+                </li>
+            <% } %>
+        </ul>
+    <% } else { %><p class="text-secondary small mb-0">Aún no hay atenciones registradas hoy.</p><% } %>
+</section>
+
+<%- include('_bottom') %>

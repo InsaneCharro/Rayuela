@@ -86,6 +86,55 @@
     <% } %>
 </section>
 
+<section class="content-card p-4 mb-4" aria-labelledby="dieta-heading">
+    <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-2">
+        <div><h2 class="h5 fw-bold mb-1" id="dieta-heading"><i class="bi bi-egg-fried me-2" aria-hidden="true"></i>Dieta especial</h2><p class="text-secondary small mb-0">Sólo una autorización vigente se muestra como instrucción para el personal de alimentación.</p></div>
+        <a class="btn btn-sm btn-outline-primary" href="/guarderia/dietas">Ver todas las dietas</a>
+    </div>
+    <% if (restricciones.length) { %><%- include('_restricciones', { restricciones }) %><% } else { %><p class="small text-secondary mb-0">Sin restricciones vigentes hoy.</p><% } %>
+    <% if (usuarioActual.rol === 'administrador') { const d = borradorDieta || {}; %>
+        <details class="mt-3 border-top pt-3" <%= borradorDieta ? 'open' : '' %>>
+            <summary class="fw-semibold">Registrar dieta autorizada</summary>
+            <p class="small text-secondary mt-2">Revisa la indicación médica que entrega la familia y adjúntala. Para condiciones permanentes, como gluten, lactosa o diabetes, deja vacía la fecha de fin. Si requiere fórmula especial, la familia la entrega.</p>
+            <form action="/guarderia/menores/<%= menor.id %>/dietas" method="post" enctype="multipart/form-data" class="row g-3">
+                <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+                <div class="col-md-4"><label class="form-label" for="dieta_categoria">Tipo de restricción</label><select class="form-select" id="dieta_categoria" name="categoria" required><option value="">Selecciona</option><% for (const [clave, categoria] of Object.entries(categoriasDieta)) { %><option value="<%= clave %>" <%= d.categoria === clave ? 'selected' : '' %>><%= categoria.label %></option><% } %></select></div>
+                <div class="col-md-8"><label class="form-label" for="dieta_restriccion">Alimento o condición</label><input class="form-control" id="dieta_restriccion" name="restriccion" maxlength="160" value="<%= d.restriccion || '' %>" required placeholder="Ejemplo: gluten, lactosa o diabetes"></div>
+                <div class="col-12"><label class="form-label" for="dieta_indicacion">Indicación para el personal de alimentación</label><textarea class="form-control" id="dieta_indicacion" name="indicacion" rows="2" maxlength="2000" required placeholder="Ejemplo: sin pan ni pasta de trigo; la familia entrega la fórmula especial"><%= d.indicacion || '' %></textarea></div>
+                <div class="col-md-6"><label class="form-label" for="dieta_medico">Médico que la indica</label><input class="form-control" id="dieta_medico" name="medico_nombre" maxlength="160" value="<%= d.medico_nombre || '' %>" required></div>
+                <div class="col-md-6"><label class="form-label" for="dieta_cedula">Cédula profesional</label><input class="form-control" id="dieta_cedula" name="medico_cedula" maxlength="80" value="<%= d.medico_cedula || '' %>" required></div>
+                <div class="col-md-4"><label class="form-label" for="dieta_inicio">Inicio</label><input class="form-control" id="dieta_inicio" name="fecha_inicio" type="date" value="<%= d.fecha_inicio || today %>" required></div>
+                <div class="col-md-4"><label class="form-label" for="dieta_fin">Fin <span class="text-secondary">(vacío = permanente)</span></label><input class="form-control" id="dieta_fin" name="fecha_fin" type="date" min="<%= today %>" value="<%= d.fecha_fin || '' %>"></div>
+                <div class="col-md-4"><label class="form-label" for="dieta_evidencia">Indicación médica (evidencia)</label><input class="form-control" id="dieta_evidencia" name="evidencia" type="file" accept="image/jpeg,image/png,image/webp,application/pdf" required><small class="text-secondary">Imagen o PDF, máximo 5 MB.</small></div>
+                <div class="col-12"><button class="btn btn-primary" type="submit">Autorizar dieta</button></div>
+            </form>
+        </details>
+    <% } %>
+    <% if (dietas.length) { %>
+        <details class="mt-3 border-top pt-3">
+            <summary class="fw-semibold">Dietas registradas (<%= dietas.length %>)</summary>
+            <ul class="list-unstyled mt-2 mb-0">
+                <% for (const dieta of dietas) { const estado = estadosDieta[dieta.estado]; %>
+                    <li class="border-top py-2">
+                        <div class="d-flex flex-wrap gap-2 align-items-center"><strong><%= dieta.restriccion %></strong><span class="badge text-bg-<%= estado.color %>"><%= estado.label %></span><small class="text-secondary"><%= categoriasDieta[dieta.categoria].label %></small></div>
+                        <p class="small mb-1"><%= dieta.indicacion %></p>
+                        <small class="text-secondary d-block">Del <%= dieta.fecha_inicio %> <%= dieta.fecha_fin ? `al ${dieta.fecha_fin}` : 'sin fecha de fin (permanente)' %> · <%= dieta.medico_nombre %>, cédula <%= dieta.medico_cedula %> · autorizó <%= dieta.autorizada_nombre || 'administración' %><%= dieta.autorizada_apellido ? ` ${dieta.autorizada_apellido}` : '' %> el <%= dieta.autorizada_at %></small>
+                        <% if (dieta.revocada_at) { %><small class="d-block text-secondary">Revocada el <%= dieta.revocada_at %>: <%= dieta.motivo_revocacion %></small><% } %>
+                        <% if (dieta.tiene_evidencia) { %><a class="small" href="/guarderia/menores/<%= menor.id %>/dietas/<%= dieta.id %>/evidencia"><i class="bi bi-paperclip me-1" aria-hidden="true"></i>Descargar indicación médica</a><% } %>
+                        <% if (usuarioActual.rol === 'administrador' && (dieta.estado === 'vigente' || dieta.estado === 'programada')) { %>
+                            <form action="/guarderia/menores/<%= menor.id %>/dietas/<%= dieta.id %>/revocar" method="post" class="row g-2 align-items-end mt-1">
+                                <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+                                <div class="col-md-8"><label class="form-label small" for="revocar_<%= dieta.id %>">Motivo para revocarla</label><input class="form-control form-control-sm" id="revocar_<%= dieta.id %>" name="motivo_revocacion" maxlength="255" required></div>
+                                <div class="col-md-4"><button class="btn btn-sm btn-outline-danger w-100" type="submit">Revocar</button></div>
+                            </form>
+                        <% } %>
+                    </li>
+                <% } %>
+            </ul>
+        </details>
+    <% } %>
+</section>
+
 <section class="content-card p-4 mb-4" aria-labelledby="jornada-heading">
     <div class="d-flex flex-wrap justify-content-between align-items-start gap-2">
         <div><h2 class="h5 fw-bold mb-1" id="jornada-heading">Jornada de hoy</h2><p class="text-secondary small mb-0">Actividades e incidentes registrados por su grupo.</p></div>
@@ -101,6 +150,34 @@
             <% } %>
         </ol>
     <% } else { %><p class="text-secondary small mt-3 mb-0">Todavía no hay actividades, incidentes ni síntomas registrados para la jornada de hoy.</p><% } %>
+</section>
+
+<section class="content-card p-4 mb-4" aria-labelledby="alimentacion-heading">
+    <div class="d-flex flex-wrap justify-content-between align-items-start gap-2">
+        <div><h2 class="h5 fw-bold mb-1" id="alimentacion-heading"><i class="bi bi-cup-hot me-2" aria-hidden="true"></i>Alimentación de hoy</h2><p class="text-secondary small mb-0">Lo que comió o tomó, para informar a la persona que lo recoge.</p></div>
+        <span class="badge text-bg-light border"><%= alimentacionHoy.length %> <%= plural(alimentacionHoy.length, 'registro', 'registros') %></span>
+    </div>
+    <% if (alimentacionHoy.length) { %><div class="border-top mt-3"><%- include('_alimentacion-lista', { registros: alimentacionHoy }) %></div>
+    <% } else { %><p class="text-secondary small mt-3 mb-0">Su responsable todavía no registra alimentos ni tomas hoy.</p><% } %>
+</section>
+
+<section class="content-card p-4 mb-4" aria-labelledby="enfermeria-heading">
+    <div class="d-flex flex-wrap justify-content-between align-items-start gap-2">
+        <div><h2 class="h5 fw-bold mb-1" id="enfermeria-heading"><i class="bi bi-bandaid me-2" aria-hidden="true"></i>Enfermería</h2><p class="text-secondary small mb-0">Atenciones recientes y control de peso y talla registrados por enfermería.</p></div>
+        <span class="badge text-bg-<%= estadosMedicion[estadoMensual].color %>"><%= estadosMedicion[estadoMensual].label %></span>
+    </div>
+    <% if (atenciones.length) { %>
+        <ul class="list-unstyled border-top mt-3 mb-0">
+            <% for (const atencion of atenciones) { %>
+                <li class="d-flex gap-3 py-2 border-bottom">
+                    <time class="small text-secondary text-nowrap"><%= atencion.fecha %><br><%= atencion.hora %></time>
+                    <div class="min-w-0"><%- include('_atencion', { atencion, detallado: true, evidenceUrl: `/guarderia/menores/${menor.id}/enfermeria/${atencion.id}/evidencia` }) %></div>
+                </li>
+            <% } %>
+        </ul>
+    <% } else { %><p class="text-secondary small mt-3 mb-0">Sin atenciones de enfermería.</p><% } %>
+    <h3 class="h6 fw-bold mt-4 mb-2">Peso y talla</h3>
+    <%- include('_evolucion', { evolucion, limite: 6 }) %>
 </section>
 
 <% const materialesActivos = suministros.filter((item) => item.activo); %>

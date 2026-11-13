@@ -15,7 +15,7 @@
             <header class="mb-4">
                 <div class="page-eyebrow"><%= usuario ? 'Tu espacio de trabajo' : 'Bienvenido a la guardería' %></div>
                 <h1 class="page-title"><%= usuario ? `¡Hola, ${usuario.nombre}!` : 'Cuidamos cada llegada' %></h1>
-                <p class="page-description"><%= usuario?.rol === 'responsable' ? 'Consulta los grupos y menores a tu cargo.' : usuario ? 'Todo listo para acompañar una nueva jornada en recepción.' : 'Un espacio claro y amable para registrar la llegada de cada menor.' %></p>
+                <p class="page-description"><%= usuario?.rol === 'responsable' ? 'Consulta los grupos y menores a tu cargo.' : usuario?.rol === 'enfermeria' ? 'Atiende los reportes de los grupos y lleva el control de peso y talla.' : usuario ? 'Todo listo para acompañar una nueva jornada en recepción.' : 'Un espacio claro y amable para registrar la llegada de cada menor.' %></p>
             </header>
 
             <% if (resumenHoy) { %>
@@ -33,6 +33,18 @@
                         <a class="btn btn-outline-primary px-4" href="/guarderia/menores/nuevo">Registrar menor</a>
                         <% if (usuario.rol === 'administrador') { %><a class="btn btn-outline-primary px-4" href="/guarderia/grupos">Salas y grupos</a><% } %>
                     </div>
+                </section>
+            <% } else if (resumenEnfermeria) { %>
+                <section class="mb-4" aria-labelledby="hoy-heading">
+                    <div class="section-heading">
+                        <div><span class="section-kicker">Enfermería hoy</span><h2 class="h4 text-capitalize-first" id="hoy-heading"><%= fechaLarga %></h2></div>
+                    </div>
+                    <div class="row g-3 mb-3">
+                        <div class="col-md-4"><a class="content-card nursery-summary h-100 text-decoration-none text-reset" href="/guarderia/enfermeria#pendientes-heading"><span class="stat-icon coral"><i class="bi bi-bell-fill" aria-hidden="true"></i></span><div><strong><%= resumenEnfermeria.pendientes %></strong><small><%= resumenEnfermeria.pendientes === 1 ? 'reporte por atender' : 'reportes por atender' %></small></div></a></div>
+                        <div class="col-md-4"><a class="content-card nursery-summary h-100 text-decoration-none text-reset" href="/guarderia/enfermeria#presentes-heading"><span class="stat-icon"><i class="bi bi-people-fill" aria-hidden="true"></i></span><div><strong><%= resumenEnfermeria.presentes %></strong><small><%= resumenEnfermeria.presentes === 1 ? 'menor presente' : 'menores presentes' %> · <%= resumenEnfermeria.atenciones %> <%= resumenEnfermeria.atenciones === 1 ? 'atención' : 'atenciones' %></small></div></a></div>
+                        <div class="col-md-4"><a class="content-card nursery-summary h-100 text-decoration-none text-reset" href="/guarderia/enfermeria#presentes-heading"><span class="stat-icon yellow"><i class="bi bi-rulers" aria-hidden="true"></i></span><div><strong><%= resumenEnfermeria.sin_medicion %></strong><small>sin peso y talla este mes de <%= resumenEnfermeria.inscritos %> <%= resumenEnfermeria.inscritos === 1 ? 'inscrito' : 'inscritos' %></small></div></a></div>
+                    </div>
+                    <a class="btn btn-primary px-4" href="/guarderia/enfermeria"><i class="bi bi-bandaid me-2" aria-hidden="true"></i>Ir a enfermería</a>
                 </section>
             <% } else { %>
             <section class="dashboard-hero mb-4" aria-labelledby="hero-heading">
@@ -55,7 +67,7 @@
             </section>
             <% } %>
 
-            <% if (!resumenHoy && usuario?.rol !== 'responsable') { %><section class="mb-3" aria-label="Actividades principales">
+            <% if (!resumenHoy && !resumenEnfermeria && !['responsable', 'enfermeria'].includes(usuario?.rol)) { %><section class="mb-3" aria-label="Actividades principales">
                 <div class="section-heading">
                     <div><span class="section-kicker">Paso a paso</span><h2 class="h4">Una recepción con todo en orden</h2></div>
                 </div>

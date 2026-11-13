@@ -10,6 +10,7 @@ const base = process.env.SMOKE_BASE_URL || 'http://127.0.0.1:3000';
 const email = `qa-guarderia-${randomBytes(5).toString('hex')}@example.test`;
 const staffEmail = `qa-responsable-${randomBytes(5).toString('hex')}@example.test`;
 const secondStaffEmail = `qa-responsable-${randomBytes(5).toString('hex')}@example.test`;
+const nurseEmail = `qa-enfermeria-${randomBytes(5).toString('hex')}@example.test`;
 const password = randomBytes(18).toString('hex');
 let cookie = '';
 let childId = null;
@@ -18,6 +19,9 @@ let roomId = null;
 let groupId = null;
 let secondRoomId = null;
 let secondGroupId = null;
+let babyChildId = null;
+let babyRoomId = null;
+let babyGroupId = null;
 
 async function request(path, { method = 'GET', fields, files } = {}) {
     const headers = cookie ? { Cookie: cookie } : {};
@@ -752,8 +756,293 @@ try {
     assert.doesNotMatch(doseAfter.html, new RegExp(`href="#dosis-${childId}"`), 'Una dosis registrada ya no pide acción');
     cookie = adminCookie;
 
-    console.log('Smoke OK: recepción, fotos, grupos, cupo, traslado, permisos del responsable, jornada, materiales, dosis, receta e historial.');
+    // Sprint 5 · HU 19: dieta especial autorizada por administración, con evidencia, junto a la restricción temporal de receta.
+    const shiftDate = (days) => {
+        const shifted = new Date(`${today}T00:00:00Z`);
+        shifted.setUTCDate(shifted.getUTCDate() + days);
+        return shifted.toISOString().slice(0, 10);
+    };
+    const nowTime = () => localOperationTime().time.slice(0, 5);
+    const countRows = async (table, id = childId) => Number((await database.execute(
+        `SELECT COUNT(*) AS total FROM ${table} WHERE menor_id = ?`, [id]))[0][0].total);
+    const dietProfile = await request(`/guarderia/menores/${childId}`);
+    assert.match(dietProfile.html, /Dieta especial/);
+    assert.match(dietProfile.html, /Registrar dieta autorizada/);
+    const dietUrl = `/guarderia/menores/${childId}/dietas`;
+    const dietFields = {
+        _csrf: csrf(dietProfile.html), categoria: 'alimento', restriccion: 'Gluten QA',
+        indicacion: 'Sin pan ni pasta de trigo QA', medico_nombre: 'Dra. Dieta QA', medico_cedula: '7654321',
+        fecha_inicio: today, fecha_fin: ''
+    };
+    await request(dietUrl, { method: 'POST', fields: dietFields, files: {} });
+    assert.equal(await countRows('dietas_especiales'), 0, 'Una dieta sin indicación médica adjunta no se autoriza');
+    const authorizedDiet = await request(dietUrl, { method: 'POST', fields: dietFields,
+        files: { evidencia: new Blob([validPhoto], { type: 'image/png' }) } });
+    assert.equal(authorizedDiet.response.status, 302);
+    const [[dietRow]] = await database.execute(`
+        SELECT d.id, d.restriccion, d.fecha_fin, d.autorizada_por, e.mime FROM dietas_especiales d
+        JOIN dietas_evidencias e ON e.dieta_id = d.id WHERE d.menor_id = ? ORDER BY d.id DESC LIMIT 1
+    `, [childId]);
+    assert.equal(dietRow.restriccion, 'GLUTEN QA');
+    assert.equal(dietRow.fecha_fin, null, 'Sin fecha de fin la dieta es permanente');
+    assert.equal(dietRow.mime, 'image/webp');
+    assert.ok(dietRow.autorizada_por);
+    await request(dietUrl, { method: 'POST', fields: {
+        ...dietFields, restriccion: 'Cacahuate QA', fecha_inicio: shiftDate(2), fecha_fin: shiftDate(5)
+    }, files: { evidencia: pdfBlob } });
+    assert.equal(await countRows('dietas_especiales'), 2);
+    await database.execute(`
+        UPDATE recepciones SET restriccion_alimenticia = 'DIETA BLANDA QA', restriccion_inicio = ?, restriccion_fin = ?
+        WHERE id = ?
+    `, [today, shiftDate(2), doseReception.insertId]);
+    const dietsPage = await request('/guarderia/dietas');
+    assert.equal(dietsPage.response.status, 200);
+    assert.match(dietsPage.html, /diet-badge">GLUTEN QA/);
+    assert.match(dietsPage.html, /diet-badge">DIETA BLANDA QA/, 'La restricción temporal de la receta convive con la dieta');
+    assert.match(dietsPage.html, /Temporal por receta/);
+    assert.doesNotMatch(dietsPage.html, /diet-badge">CACAHUATE QA/, 'Una dieta programada todavía no es instrucción activa');
+    assert.match(dietsPage.html, /Programadas[\s\S]*CACAHUATE QA/);
+    assert.equal((await request(`/guarderia/menores/${childId}/dietas/${dietRow.id}/evidencia`)).response.status, 200);
+    await database.execute("UPDATE usuarios SET rol = 'operador' WHERE email = ?", [email]);
+    assert.equal((await request('/guarderia/dietas')).response.status, 200, 'Operación consulta las dietas');
+    const operatorDiet = await request(dietUrl, { method: 'POST', fields: dietFields, files: { evidencia: pdfBlob } });
+    assert.equal(operatorDiet.response.status, 403, 'Sólo administración autoriza dietas');
+    assert.doesNotMatch((await request(`/guarderia/menores/${childId}`)).html, /Registrar dieta autorizada/);
+    await database.execute("UPDATE usuarios SET rol = 'administrador' WHERE email = ?", [email]);
+
+    // HU 20: el responsable anota cuánto comió cada menor presente; cunero y comedor se distinguen por edad.
+    cookie = secondStaffCookie;
+    const feedingPage = await request(`/guarderia/mis-grupos/${secondGroupId}`);
+    assert.match(feedingPage.html, /Registrar alimentación/);
+    assert.match(feedingPage.html, /Dietas vigentes hoy/);
+    assert.match(feedingPage.html, /GLUTEN QA/);
+    assert.match(feedingPage.html, /DIETA BLANDA QA/);
+    assert.match(feedingPage.html, new RegExp(`name="consumo_${childId}"`));
+    assert.match(feedingPage.html, /Comedor/);
+    const feedingUrl = `/guarderia/mis-grupos/${secondGroupId}/alimentacion`;
+    const feedingToken = csrf(feedingPage.html);
+    await request(feedingUrl, { method: 'POST', fields: {
+        _csrf: feedingToken, tipo: 'comida', alimento: 'Sopa QA', hora: nowTime(), menor_ids: String(childId),
+        [`consumo_${childId}`]: 'mitad', [`pidio_mas_${childId}`]: 'on'
+    } });
+    assert.equal(await countRows('alimentacion_registros'), 0, 'Sólo pide más quien terminó su ración');
+    await request(feedingUrl, { method: 'POST', fields: new URLSearchParams([
+        ['_csrf', feedingToken], ['tipo', 'comida'], ['alimento', 'Sopa QA'], ['hora', nowTime()],
+        ['menor_ids', String(childId)], ['menor_ids', String(secondChildId)],
+        [`consumo_${childId}`, 'todo'], [`consumo_${secondChildId}`, 'todo']
+    ]) });
+    assert.equal(await countRows('alimentacion_registros'), 0, 'Un menor ajeno o ausente invalida el registro completo');
+    const meal = await request(feedingUrl, { method: 'POST', fields: {
+        _csrf: feedingToken, tipo: 'comida', alimento: 'Sopa QA', hora: nowTime(), menor_ids: String(childId),
+        [`consumo_${childId}`]: 'todo', [`pidio_mas_${childId}`]: 'on', [`observacion_${childId}`]: 'Repitió QA'
+    } });
+    assert.equal(meal.response.status, 302);
+    const [[mealRow]] = await database.execute(`
+        SELECT tipo, alimento, consumo, pidio_mas, lugar, cantidad_ml, observacion, registrado_por
+        FROM alimentacion_registros WHERE menor_id = ? ORDER BY id DESC LIMIT 1
+    `, [childId]);
+    assert.deepEqual([mealRow.tipo, mealRow.alimento, mealRow.consumo, mealRow.pidio_mas, mealRow.lugar, mealRow.cantidad_ml],
+        ['comida', 'SOPA QA', 'todo', 1, 'comedor', null]);
+    assert.equal(mealRow.observacion, 'REPITIÓ QA');
+    assert.equal(Number(mealRow.registrado_por), Number(secondStaff.id), 'La bitácora guarda quién registró');
+    const afterMeal = await request(`/guarderia/mis-grupos/${secondGroupId}`);
+    assert.match(afterMeal.html, /Terminó su ración/);
+    assert.match(afterMeal.html, /Pidió más/);
+    cookie = firstStaffCookie;
+    const firstStaffToken = csrf((await request('/guarderia/mis-grupos')).html);
+    const foreignMeal = await request(feedingUrl, { method: 'POST', fields: {
+        _csrf: firstStaffToken, tipo: 'comida', alimento: 'Ajeno QA', hora: nowTime(), menor_ids: String(childId),
+        [`consumo_${childId}`]: 'todo'
+    } });
+    assert.equal(foreignMeal.response.status, 404, 'Otro responsable no registra alimentación en un grupo ajeno');
+    // Un bebé de seis meses come en su cunero y su toma admite mililitros.
+    const [babyRoom] = await database.execute('INSERT INTO salas (nombre, cupo) VALUES (?, 5)',
+        [`SALA QA ${randomBytes(4).toString('hex')}`.toUpperCase()]);
+    babyRoomId = babyRoom.insertId;
+    const [babyGroup] = await database.execute(`
+        INSERT INTO grupos (nombre, banda_edad, sala_id, responsable_id) VALUES (?, 'BEBES', ?, ?)
+    `, [`GRUPO QA ${randomBytes(4).toString('hex')}`.toUpperCase(), babyRoomId, secondStaff.id]);
+    babyGroupId = babyGroup.insertId;
+    const [baby] = await database.execute(`
+        INSERT INTO menores (nombre, apellidos, fecha_nacimiento) VALUES ('BEBÉ QA', 'CUNERO', ?)
+    `, [shiftDate(-180)]);
+    babyChildId = baby.insertId;
+    await database.execute('INSERT INTO inscripciones_grupo (menor_id, grupo_id) VALUES (?, ?)', [babyChildId, babyGroupId]);
+    await database.execute(`
+        INSERT INTO recepciones (menor_id, fecha_operativa, hora_operativa, estado, portador_nombre, portador_relacion, motivos_json)
+        VALUES (?, ?, '08:15:00', 'aceptado', 'PERSONA QA', 'PRUEBA', '[]')
+    `, [babyChildId, today]);
+    cookie = secondStaffCookie;
+    const babyPage = await request(`/guarderia/mis-grupos/${babyGroupId}`);
+    assert.match(babyPage.html, /Cunero/);
+    assert.match(babyPage.html, /<option value="toma" selected>/, 'En un grupo de cunero se sugiere la toma');
+    await request(`/guarderia/mis-grupos/${babyGroupId}/alimentacion`, { method: 'POST', fields: {
+        _csrf: csrf(babyPage.html), tipo: 'toma', alimento: 'Fórmula QA', hora: nowTime(),
+        menor_ids: String(babyChildId), [`consumo_${babyChildId}`]: 'casi_todo', [`ml_${babyChildId}`]: '120'
+    } });
+    const [[babyMeal]] = await database.execute(
+        'SELECT tipo, lugar, cantidad_ml FROM alimentacion_registros WHERE menor_id = ?', [babyChildId]);
+    assert.deepEqual([babyMeal.tipo, babyMeal.lugar, babyMeal.cantidad_ml], ['toma', 'cunero', 120]);
+    cookie = adminCookie;
+    const feedingProfile = await request(`/guarderia/menores/${childId}`);
+    assert.match(feedingProfile.html, /Alimentación de hoy/);
+    assert.match(feedingProfile.html, /SOPA QA/);
+
+    // HU 21: el rol de enfermería sólo entra a su módulo, atiende reportes y nunca registra medicamento inyectado.
+    const nurseForm = await request('/usuarios/nuevo');
+    assert.match(nurseForm.html, /value="enfermeria"/);
+    const nurseCreated = await request('/usuarios', { method: 'POST', fields: {
+        _csrf: csrf(nurseForm.html), nombre: 'Enfermera', apellido: 'QA', email: nurseEmail, password, rol: 'enfermeria'
+    } });
+    assert.equal(nurseCreated.response.status, 302);
+    const [[nurse]] = await database.execute('SELECT id, rol FROM usuarios WHERE email = ?', [nurseEmail]);
+    assert.equal(nurse.rol, 'enfermeria');
+    cookie = '';
+    const nurseLoginForm = await request('/login');
+    const nurseLogin = await request('/login', { method: 'POST', fields: {
+        _csrf: csrf(nurseLoginForm.html), email: nurseEmail, password
+    } });
+    assert.equal(nurseLogin.response.status, 302);
+    const nurseHome = await request('/');
+    assert.match(nurseHome.html, /Ir a enfermería/);
+    assert.doesNotMatch(nurseHome.html, /Registrar menor/);
+    assert.equal((await request('/guarderia')).response.headers.get('location'), '/guarderia/enfermeria');
+    for (const path of [`/guarderia/menores/${childId}`, '/guarderia/mis-grupos', '/guarderia/dietas', '/usuarios']) {
+        assert.equal((await request(path)).response.status, 403, `Enfermería no entra a ${path}`);
+    }
+    const nursePanel = await request('/guarderia/enfermeria');
+    assert.equal(nursePanel.response.status, 200);
+    assert.match(nursePanel.html, /Reportes por atender/);
+    assert.match(nursePanel.html, /FIEBRE QA/);
+    assert.match(nursePanel.html, new RegExp(`reporte=${symptomRow.id}`), 'El síntoma informado a enfermería aparece pendiente');
+    const nurseChildUrl = `/guarderia/enfermeria/menores/${childId}`;
+    const reportPage = await request(`${nurseChildUrl}?reporte=${symptomRow.id}`);
+    assert.match(reportPage.html, /Atendiendo el reporte/);
+    assert.match(reportPage.html, new RegExp(`name="jornada_registro_id" value="${symptomRow.id}"`));
+    assert.match(reportPage.html, /GLUTEN QA/);
+    assert.match(reportPage.html, /4779999999/, 'Enfermería ve el teléfono para avisar a la familia');
+    assert.match(reportPage.html, /Obligatorio: no tiene una medición/);
+    const nurseToken = csrf(reportPage.html);
+    const attentionUrl = `${nurseChildUrl}/atenciones`;
+    const attentionFields = () => ({
+        _csrf: nurseToken, jornada_registro_id: String(symptomRow.id), hora: nowTime(),
+        motivo_tipo: 'sintoma', motivo: 'Fiebre QA', atencion: 'Compresas tibias QA', decision: 'regresa_grupo'
+    });
+    await request(attentionUrl, { method: 'POST', fields: attentionFields(), files: {} });
+    assert.equal(await countRows('enfermeria_atenciones'), 0, 'Sin medición reciente, la visita exige peso y talla');
+    await request(attentionUrl, { method: 'POST', fields: {
+        ...attentionFields(), peso_kg: '12.4', talla_cm: '88.5',
+        medicamento_nombre: 'Antipirético QA', medicamento_via: 'INTRAMUSCULAR', medicamento_dosis: '1 ML'
+    }, files: {} });
+    assert.equal(await countRows('enfermeria_atenciones'), 0, 'Nunca se registra medicamento inyectado');
+    await request(attentionUrl, { method: 'POST', fields: {
+        ...attentionFields(), peso_kg: '12.4', talla_cm: '88.5', atencion: 'Se aplicó una inyección QA'
+    }, files: {} });
+    assert.equal(await countRows('enfermeria_atenciones'), 0, 'La atención no puede describir una inyección');
+    const attended = await request(attentionUrl, { method: 'POST', fields: {
+        ...attentionFields(), peso_kg: '12.4', talla_cm: '88.5',
+        medicamento_nombre: 'Paracetamol QA', medicamento_via: 'ORAL', medicamento_dosis: '2 ML'
+    }, files: { evidencia: new Blob([validPhoto], { type: 'image/png' }) } });
+    assert.equal(attended.response.status, 302);
+    const [[attentionRow]] = await database.execute(`
+        SELECT a.id, a.jornada_registro_id, a.decision, a.medicamento_via, a.registrado_por, e.mime, m.peso_kg, m.talla_cm
+        FROM enfermeria_atenciones a
+        LEFT JOIN enfermeria_evidencias e ON e.atencion_id = a.id
+        LEFT JOIN mediciones_crecimiento m ON m.atencion_id = a.id
+        WHERE a.menor_id = ? ORDER BY a.id DESC LIMIT 1
+    `, [childId]);
+    assert.equal(Number(attentionRow.jornada_registro_id), Number(symptomRow.id));
+    assert.equal(attentionRow.decision, 'regresa_grupo');
+    assert.equal(attentionRow.medicamento_via, 'ORAL');
+    assert.equal(Number(attentionRow.registrado_por), Number(nurse.id));
+    assert.equal(attentionRow.mime, 'image/webp');
+    assert.deepEqual([Number(attentionRow.peso_kg), Number(attentionRow.talla_cm)], [12.4, 88.5]);
+    await request(attentionUrl, { method: 'POST', fields: { ...attentionFields(), peso_kg: '12.4', talla_cm: '88.5' }, files: {} });
+    assert.equal(await countRows('enfermeria_atenciones'), 1, 'Un reporte se atiende una sola vez');
+    assert.doesNotMatch((await request('/guarderia/enfermeria')).html, new RegExp(`reporte=${symptomRow.id}`),
+        'El reporte atendido sale de pendientes');
+    const recentPage = await request(nurseChildUrl);
+    assert.match(recentPage.html, /Medición reciente del/);
+    const homeFields = {
+        _csrf: nurseToken, hora: nowTime(), motivo_tipo: 'lesion', motivo: 'Golpe en la frente QA',
+        atencion: 'Compresa fría QA', decision: 'familia_recoge'
+    };
+    await request(attentionUrl, { method: 'POST', fields: homeFields, files: {} });
+    assert.equal(await countRows('enfermeria_atenciones'), 1, 'Avisar a la familia exige a quién y a qué hora');
+    const sentHome = await request(attentionUrl, { method: 'POST', fields: {
+        ...homeFields, familiar_avisado: 'Ana López García', aviso_hora: nowTime()
+    }, files: {} });
+    assert.equal(sentHome.response.status, 302);
+    assert.equal(await countRows('enfermeria_atenciones'), 2, 'Con medición reciente no hace falta volver a pesar y medir');
+    const [[homeRow]] = await database.execute(`
+        SELECT familiar_avisado, jornada_registro_id FROM enfermeria_atenciones WHERE menor_id = ? ORDER BY id DESC LIMIT 1
+    `, [childId]);
+    assert.equal(homeRow.familiar_avisado, 'ANA LÓPEZ GARCÍA');
+    assert.equal(homeRow.jornada_registro_id, null);
+    await request(`/guarderia/enfermeria/menores/${secondChildId}/atenciones`, { method: 'POST', fields: {
+        ...homeFields, decision: 'regresa_grupo', peso_kg: '11', talla_cm: '80'
+    }, files: {} });
+    assert.equal(await countRows('enfermeria_atenciones', secondChildId), 0, 'No se atiende a un menor sin recepción aceptada hoy');
+    assert.equal((await request(`/guarderia/enfermeria/atenciones/${attentionRow.id}/evidencia`)).response.status, 200);
+
+    // HU 22: peso y talla de control, evolución con diferencias y estado de la medición mensual.
+    const measurementUrl = `${nurseChildUrl}/mediciones`;
+    await request(measurementUrl, { method: 'POST', fields: { _csrf: nurseToken, peso_kg: '0.5', talla_cm: '88' } });
+    assert.equal(await countRows('mediciones_crecimiento'), 1, 'Un peso fuera de rango no se guarda');
+    await request(measurementUrl, { method: 'POST', fields: { _csrf: nurseToken, peso_kg: '12.6', talla_cm: '88.9' } });
+    assert.equal(await countRows('mediciones_crecimiento'), 2);
+    await request(`/guarderia/enfermeria/menores/${secondChildId}/mediciones`, { method: 'POST', fields: {
+        _csrf: nurseToken, peso_kg: '11', talla_cm: '80'
+    } });
+    assert.equal(await countRows('mediciones_crecimiento', secondChildId), 0, 'Sólo se mide a menores presentes');
+    const growthPage = await request(nurseChildUrl);
+    assert.match(growthPage.html, /Evolución de peso y talla/);
+    assert.match(growthPage.html, /12\.60 kg/);
+    assert.match(growthPage.html, /\+0\.20 kg/);
+    assert.match(growthPage.html, /\+0\.4 cm/);
+    assert.match(growthPage.html, /Medido este mes/);
+    assert.match(growthPage.html, /Visita a enfermería/);
+    const panelAfter = await request('/guarderia/enfermeria');
+    assert.match(panelAfter.html, /Se avisó a la familia para recogerlo/);
+    cookie = secondStaffCookie;
+    const staffAfterNurse = await request(`/guarderia/mis-grupos/${secondGroupId}`);
+    assert.match(staffAfterNurse.html, /Atendido en enfermería/);
+    assert.match(staffAfterNurse.html, /Enfermería \d{2}:\d{2}:<\/strong> se avisó a la familia/);
+    assert.equal((await request(`/guarderia/menores/${childId}/enfermeria/${attentionRow.id}/evidencia`)).response.status, 403);
+    cookie = adminCookie;
+    assert.match((await request('/guarderia')).html, /Enfermería pidió que lo recojan/);
+    const nurseProfile = await request(`/guarderia/menores/${childId}`);
+    assert.match(nurseProfile.html, /COMPRESAS TIBIAS QA/);
+    assert.match(nurseProfile.html, /12\.60 kg/);
+    assert.equal((await request(`/guarderia/menores/${childId}/enfermeria/${attentionRow.id}/evidencia`)).response.status, 200);
+
+    // HU 19: al revocarla, la dieta deja de ser instrucción activa y queda en el historial.
+    const revokeUrl = `/guarderia/menores/${childId}/dietas/${dietRow.id}/revocar`;
+    const revokeToken = csrf(nurseProfile.html);
+    await request(revokeUrl, { method: 'POST', fields: { _csrf: revokeToken } });
+    assert.equal((await database.execute('SELECT revocada_at FROM dietas_especiales WHERE id = ?', [dietRow.id]))[0][0].revocada_at,
+        null, 'Revocar exige motivo');
+    await request(revokeUrl, { method: 'POST', fields: { _csrf: revokeToken, motivo_revocacion: 'Alta médica QA' } });
+    const [[revoked]] = await database.execute('SELECT revocada_at, motivo_revocacion FROM dietas_especiales WHERE id = ?', [dietRow.id]);
+    assert.ok(revoked.revocada_at);
+    assert.equal(revoked.motivo_revocacion, 'ALTA MÉDICA QA');
+    const dietsAfterRevoke = await request('/guarderia/dietas');
+    assert.doesNotMatch(dietsAfterRevoke.html, /diet-badge">GLUTEN QA/, 'Una dieta revocada deja de ser instrucción activa');
+    assert.match(dietsAfterRevoke.html, /Revocada/);
+
+    console.log('Smoke OK: recepción, fotos, grupos, cupo, traslado, permisos del responsable, jornada, materiales, dosis, receta, historial, dietas, alimentación, enfermería y peso y talla.');
 } finally {
+    // Sprint 5: primero lo que depende de menores y grupos sin borrado en cascada.
+    for (const id of [childId, secondChildId, babyChildId].filter(Boolean)) {
+        await database.execute('DELETE FROM mediciones_crecimiento WHERE menor_id = ?', [id]);
+        await database.execute('DELETE FROM enfermeria_atenciones WHERE menor_id = ?', [id]);
+        await database.execute('DELETE FROM alimentacion_registros WHERE menor_id = ?', [id]);
+        await database.execute('DELETE FROM dietas_especiales WHERE menor_id = ?', [id]);
+    }
+    if (babyChildId) await database.execute('DELETE FROM inscripciones_grupo WHERE menor_id = ?', [babyChildId]);
+    if (babyChildId) await database.execute('DELETE FROM menores WHERE id = ?', [babyChildId]);
+    if (babyGroupId) await database.execute('DELETE FROM grupos WHERE id = ?', [babyGroupId]);
+    if (babyRoomId) await database.execute('DELETE FROM salas WHERE id = ?', [babyRoomId]);
     if (childId) await database.execute('DELETE FROM administraciones_medicamento WHERE menor_id = ?', [childId]);
     if (childId) await database.execute('DELETE FROM jornada_registros WHERE menor_id = ?', [childId]);
     if (childId) await database.execute('DELETE FROM inscripciones_grupo WHERE menor_id = ?', [childId]);
@@ -767,6 +1056,7 @@ try {
     if (roomId) await database.execute('DELETE FROM salas WHERE id = ?', [roomId]);
     await database.execute('DELETE FROM usuarios WHERE email = ?', [staffEmail]);
     await database.execute('DELETE FROM usuarios WHERE email = ?', [secondStaffEmail]);
+    await database.execute('DELETE FROM usuarios WHERE email = ?', [nurseEmail]);
     await database.execute('DELETE FROM usuarios WHERE email = ?', [email]);
     await database.end();
 }
