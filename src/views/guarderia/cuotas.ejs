@@ -1,0 +1,48 @@
+<%- include('_top') %>
+
+<header class="mb-4">
+    <div class="page-eyebrow">Administración · control de cuotas</div>
+    <h1 class="page-title">Cuotas semanales</h1>
+    <p class="page-description">Cuota de referencia: <%= moneda(cuotaSemanal) %> por semana con inscripción activa, hasta la semana en curso. Sólo indica quién está al corriente; no es contabilidad general. Un adeudo no impide la recepción: recepción sólo pide pasar a administración.</p>
+</header>
+
+<% if (flash) { %><div class="alert alert-<%= flash.type %>" role="status"><%= flash.message %></div><% } %>
+
+<section class="row g-3 mb-4" aria-label="Resumen de cuotas">
+    <div class="col-sm-6 col-xl-3"><div class="content-card nursery-summary h-100"><span class="stat-icon"><i class="bi bi-check-circle-fill" aria-hidden="true"></i></span><div><strong><%= conteos.al_corriente %></strong><small>al corriente</small></div></div></div>
+    <div class="col-sm-6 col-xl-3"><div class="content-card nursery-summary h-100"><span class="stat-icon coral"><i class="bi bi-exclamation-circle-fill" aria-hidden="true"></i></span><div><strong><%= conteos.adeudo %></strong><small>con adeudo</small></div></div></div>
+    <div class="col-sm-6 col-xl-3"><div class="content-card nursery-summary h-100"><span class="stat-icon yellow"><i class="bi bi-calendar-check-fill" aria-hidden="true"></i></span><div><strong><%= conteos.prorroga %></strong><small>con prórroga vigente</small></div></div></div>
+    <div class="col-sm-6 col-xl-3"><div class="content-card nursery-summary h-100"><span class="stat-icon coral"><i class="bi bi-cash-stack" aria-hidden="true"></i></span><div><strong><%= moneda(adeudoTotal) %></strong><small>por cobrar</small></div></div></div>
+</section>
+
+<section class="content-card p-4" aria-labelledby="familias-heading">
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+        <h2 class="h5 fw-bold mb-0" id="familias-heading">Familias</h2>
+        <nav class="btn-group btn-group-sm" aria-label="Filtrar por estado">
+            <a class="btn btn-outline-primary <%= !filtro ? 'active' : '' %>" href="/guarderia/cuotas">Todas</a>
+            <% for (const [clave, estado] of Object.entries(estadosCuota)) { %><a class="btn btn-outline-primary <%= filtro === clave ? 'active' : '' %>" href="/guarderia/cuotas?estado=<%= clave %>"><%= estado.label %></a><% } %>
+        </nav>
+    </div>
+    <% if (filas.length) { %>
+        <div class="table-responsive">
+            <table class="table table-modern align-middle mb-0">
+                <thead><tr><th>Menor</th><th>Estado</th><th class="text-end">Semanas cubiertas</th><th class="text-end">Pagado</th><th class="text-end">Saldo</th><th>Último pago</th><th class="text-end"></th></tr></thead>
+                <tbody>
+                    <% for (const fila of filas) { const c = fila.cuota; const estado = estadosCuota[c.estado]; %>
+                        <tr data-cuota-menor="<%= fila.id %>" data-cuota-estado="<%= c.estado %>">
+                            <td><strong><%= fila.nombre %> <%= fila.apellidos %></strong><br><small class="text-secondary"><%= Number(fila.dado_de_baja) ? 'Dado de baja' : (fila.grupo_nombre || 'Sin grupo') %></small></td>
+                            <td><span class="badge text-bg-<%= estado.color %>"><%= estado.label %></span><% if (c.prorroga) { %><small class="d-block text-secondary">hasta el <%= c.prorroga.plazo %></small><% } else if (c.prorrogaVencida) { %><small class="d-block text-danger-emphasis">prórroga vencida</small><% } %></td>
+                            <td class="text-end"><%= c.semanasCubiertas %> de <%= c.semanas %><% if (c.cubiertoHasta) { %><small class="d-block text-secondary">hasta el <%= c.cubiertoHasta %></small><% } %></td>
+                            <td class="text-end"><%= moneda(c.pagado) %></td>
+                            <td class="text-end fw-semibold <%= c.saldo > 0 ? 'text-danger-emphasis' : '' %>"><%= c.saldo < 0 ? `a favor ${moneda(-c.saldo)}` : moneda(c.saldo) %></td>
+                            <td><%= c.ultimoPago || '—' %></td>
+                            <td class="text-end"><a class="btn btn-sm btn-outline-primary" href="/guarderia/menores/<%= fila.id %>/cuotas">Pagos</a></td>
+                        </tr>
+                    <% } %>
+                </tbody>
+            </table>
+        </div>
+    <% } else { %><p class="text-secondary mb-0"><%= filtro ? 'Ninguna familia en ese estado.' : 'Todavía no hay menores inscritos.' %></p><% } %>
+</section>
+
+<%- include('_bottom') %>

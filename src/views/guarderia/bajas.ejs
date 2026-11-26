@@ -1,0 +1,73 @@
+<%- include('_top') %>
+
+<header class="mb-4">
+    <div class="page-eyebrow">Administración · ciclo <%= ciclo %></div>
+    <h1 class="page-title">Bajas y egresos</h1>
+    <p class="page-description">Un menor dado de baja o egresado ya no aparece en la lista del día ni puede recibirse, pero su expediente se conserva. Quien cumple cuatro años dentro del ciclo permanece hasta el <%= fechaLegible(cierreCiclo) %>.</p>
+</header>
+
+<% if (flash) { %><div class="alert alert-<%= flash.type %>" role="status"><%= flash.message %></div><% } %>
+
+<% const bajasAbiertas = abiertas.filter((row) => row.tipo === 'baja'); const egresados = abiertas.filter((row) => row.tipo === 'egreso_edad'); %>
+<section class="row g-3 mb-4" aria-label="Resumen">
+    <div class="col-md-4"><div class="content-card nursery-summary h-100"><span class="stat-icon coral"><i class="bi bi-person-dash-fill" aria-hidden="true"></i></span><div><strong><%= bajasAbiertas.length %></strong><small><%= plural(bajasAbiertas.length, 'menor dado de baja', 'menores dados de baja') %></small></div></div></div>
+    <div class="col-md-4"><div class="content-card nursery-summary h-100"><span class="stat-icon"><i class="bi bi-mortarboard-fill" aria-hidden="true"></i></span><div><strong><%= egresados.length %></strong><small><%= plural(egresados.length, 'egresado por edad', 'egresados por edad') %></small></div></div></div>
+    <div class="col-md-4"><div class="content-card nursery-summary h-100"><span class="stat-icon yellow"><i class="bi bi-calendar2-week-fill" aria-hidden="true"></i></span><div><strong><%= egresos.length %></strong><small><%= plural(egresos.length, 'menor cumple', 'menores cumplen') %> cuatro años en este ciclo</small></div></div></div>
+</section>
+
+<section class="content-card p-4 mb-4" aria-labelledby="egresos-heading">
+    <div class="section-heading"><div><span class="section-kicker">HU 33</span><h2 class="h4" id="egresos-heading">Egresos por edad</h2></div></div>
+    <p class="text-secondary small">Menores inscritos o con ficha que cumplen cuatro años en el ciclo <%= ciclo %> (o en uno anterior). Registra el egreso desde su ficha, con el acuse de la familia.</p>
+    <% if (egresos.length) { %>
+        <div class="table-responsive">
+            <table class="table table-modern align-middle mb-0">
+                <thead><tr><th>Menor</th><th>Grupo</th><th>Cumple 4 años</th><th>Situación</th><th class="text-end">Acción</th></tr></thead>
+                <tbody>
+                    <% for (const menor of egresos) { const estado = estadosEgreso[menor.egreso.status]; %>
+                        <tr data-egreso="<%= menor.egreso.status %>">
+                            <td><strong><%= menor.nombre %> <%= menor.apellidos %></strong><br><small class="text-secondary">Ficha #<%= menor.id %></small></td>
+                            <td><%= menor.grupo_nombre || '—' %></td>
+                            <td class="text-nowrap"><%= menor.egreso.fourthBirthday %></td>
+                            <td><span class="badge text-bg-<%= estado.color %>"><%= estado.label %></span><small class="d-block text-secondary mt-1"><%= menor.egreso.status === 'egreso_pendiente' ? `Su ciclo cerró el ${fechaLegible(menor.egreso.lastDay)}` : `Permanece hasta el ${fechaLegible(menor.egreso.lastDay)}` %></small></td>
+                            <td class="text-end"><a class="btn btn-sm btn-<%= menor.egreso.status === 'egreso_pendiente' ? 'primary' : 'outline-primary' %>" href="/guarderia/menores/<%= menor.id %>#continuidad-heading"><%= menor.egreso.status === 'egreso_pendiente' ? 'Registrar egreso' : 'Ver ficha' %></a></td>
+                        </tr>
+                    <% } %>
+                </tbody>
+            </table>
+        </div>
+    <% } else { %><p class="text-secondary small mb-0">Ningún menor activo cumple cuatro años en este ciclo.</p><% } %>
+</section>
+
+<section class="content-card p-4 mb-4" aria-labelledby="bajas-heading">
+    <div class="section-heading"><div><span class="section-kicker">HU 29 y HU 30</span><h2 class="h4" id="bajas-heading">Dados de baja y egresados</h2></div></div>
+    <% if (abiertas.length) { %>
+        <div class="table-responsive">
+            <table class="table table-modern align-middle mb-0">
+                <thead><tr><th>Menor</th><th>Movimiento</th><th>Motivo</th><th>Acuse</th><th class="text-end">Expediente</th></tr></thead>
+                <tbody>
+                    <% for (const registro of abiertas) { const tipo = tiposBaja[registro.tipo]; %>
+                        <tr data-baja="<%= registro.tipo %>">
+                            <td><strong><%= registro.nombre %> <%= registro.apellidos %></strong><br><small class="text-secondary">Ficha #<%= registro.menor_id %><%= registro.grupo_nombre ? ` · dejó ${registro.grupo_nombre}` : '' %></small></td>
+                            <td><span class="badge text-bg-<%= tipo.color %>"><%= tipo.label %></span><small class="d-block text-secondary mt-1"><%= registro.fecha_baja %> · ciclo <%= registro.ciclo %></small></td>
+                            <td><%= motivoBaja(registro) %><% if (registro.detalle) { %><small class="d-block text-secondary"><%= registro.detalle %></small><% } %></td>
+                            <td><small><%= registro.acuse_nombre %><br><span class="text-secondary">registró <%= registro.registrada_nombre || 'administración' %></span></small></td>
+                            <td class="text-end"><a class="btn btn-sm btn-outline-primary" href="/guarderia/menores/<%= registro.menor_id %>#continuidad-heading"><%= registro.tipo === 'baja' ? 'Ver o reinscribir' : 'Ver expediente' %></a></td>
+                        </tr>
+                    <% } %>
+                </tbody>
+            </table>
+        </div>
+    <% } else { %><p class="text-secondary small mb-0">No hay menores dados de baja ni egresados.</p><% } %>
+    <% if (cerradas.length) { %>
+        <details class="mt-3 border-top pt-3">
+            <summary class="fw-semibold">Bajas con reingreso (<%= cerradas.length %>)</summary>
+            <ul class="list-unstyled small mt-2 mb-0">
+                <% for (const registro of cerradas) { %>
+                    <li class="border-top py-2"><a href="/guarderia/menores/<%= registro.menor_id %>"><%= registro.nombre %> <%= registro.apellidos %></a> · <%= tiposBaja[registro.tipo].label.toLowerCase() %> el <%= registro.fecha_baja %> (<%= motivoBaja(registro).toLowerCase() %>) · reingresó el <%= registro.reingreso_at %></li>
+                <% } %>
+            </ul>
+        </details>
+    <% } %>
+</section>
+
+<%- include('_bottom') %>

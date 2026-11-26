@@ -5,14 +5,19 @@ import {
     validateGroup, validateRoom
 } from '../src/guarderia/groups.js';
 
-test('cada cumpleaños cambia de banda y ninguna banda admite antes de 30 días ni desde los cuatro años', () => {
+test('cada cumpleaños cambia de banda; sin permanencia ninguna banda admite antes de 30 días ni desde los cuatro años', () => {
     assert.equal(ageBandFor('2026-10-01', '2026-10-30'), null);
     assert.equal(ageBandFor('2026-10-01', '2026-10-31'), 'BEBES');
     assert.equal(ageBandFor('2025-10-26', '2026-10-25'), 'BEBES');
     assert.equal(ageBandFor('2025-10-26', '2026-10-26'), 'UNO_DOS');
     assert.equal(ageBandFor('2024-10-26', '2026-10-26'), 'DOS_TRES');
     assert.equal(ageBandFor('2023-10-26', '2026-10-26'), 'TRES_CUATRO');
-    assert.equal(ageBandFor('2022-10-26', '2026-10-26'), null);
+    assert.equal(ageBandFor('2022-10-26', '2026-10-26', { permanence: false }), null);
+    // HU 33: con permanencia, quien cumplió cuatro dentro del ciclo sigue en el último rango hasta el 31 de julio.
+    assert.equal(ageBandFor('2022-10-26', '2026-10-26'), 'TRES_CUATRO');
+    assert.equal(ageBandFor('2022-10-26', '2027-07-31'), 'TRES_CUATRO');
+    assert.equal(ageBandFor('2022-10-26', '2027-08-01'), null);
+    assert.equal(ageBandFor('2022-07-31', '2026-10-26'), null);
 });
 
 test('el cupo es configurable y los datos de sala y grupo se validan antes de guardar', () => {

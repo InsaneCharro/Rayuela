@@ -9,6 +9,7 @@ import { selectedChildIds, validateJournalEntry } from '../guarderia/journal.js'
 import { DOSE_STATUS, doseStatus, sortDoses } from '../guarderia/medication.js';
 import { loadActiveRestrictions } from '../guarderia/diets.js';
 import { feedingPlace, validateFeedingBatch } from '../guarderia/feeding.js';
+import { NOTICE_TYPES } from '../guarderia/withdrawals.js';
 import {
     EvidenceError, normalizeEvidence, receiveFile, uploadJournalEvidence
 } from '../guarderia/uploads.js';
@@ -60,13 +61,16 @@ export default function createGroupsRouter(pool, requireCsrf, now = () => new Da
 
     router.get('/grupos', adminOnly, async (req, res) => {
         try {
-            const [salas] = await pool.query(`
+            // Sprint 7: una vacante ofrecida a la lista de espera aparta un lugar mientras está vigente.
+            const [salas] = await pool.execute(`
                 SELECT s.id, s.nombre, s.cupo, s.activa,
-                       COUNT(i.id) AS inscritos
+                       COUNT(i.id) AS inscritos,
+                       (SELECT COUNT(*) FROM ofertas_vacante o JOIN grupos gy ON gy.id = o.grupo_id
+                        WHERE gy.sala_id = s.id AND o.resultado = 'pendiente' AND o.vence_el >= ?) AS apartados
                 FROM salas s LEFT JOIN grupos g ON g.sala_id = s.id
                 LEFT JOIN inscripciones_grupo i ON i.grupo_id = g.id AND i.fin_at IS NULL
                 GROUP BY s.id ORDER BY s.nombre
-            `);
+            `, [localOperationTime(now()).date]);
             const [grupos] = await pool.query(`
                 SELECT g.id, g.nombre, g.banda_edad, g.sala_id, g.responsable_id,
                        g.activo, s.nombre AS sala_nombre, s.cupo,
@@ -284,9 +288,17 @@ export default function createGroupsRouter(pool, requireCsrf, now = () => new Da
                 WHERE g.responsable_id = ? AND g.activo = TRUE
                 GROUP BY g.id ORDER BY g.nombre
             `, [req.session.usuario.id]);
+            // Sprint 7 · HU 29: avisos automáticos de baja, egreso o reingreso de menores de sus grupos.
+            const [notices] = await pool.execute(`
+                SELECT a.id, a.tipo, a.mensaje, DATE_FORMAT(a.created_at, '%Y-%m-%d %H:%i') AS creado
+                FROM avisos_responsable a
+                WHERE a.responsable_id = ? AND a.leido_at IS NULL
+                ORDER BY a.id DESC
+            `, [req.session.usuario.id]);
             return res.render('guarderia/mis-grupos', {
                 title: 'Mis grupos', activePage: 'mis-grupos', usuarioActual: req.session.usuario,
-                groups, bandLabels: Object.fromEntries(AGE_BANDS.map((item) => [item.key, item.label]))
+                groups, bandLabels: Object.fromEntries(AGE_BANDS.map((item) => [item.key, item.label])),
+                avisos: notices, tiposAviso: NOTICE_TYPES
             });
         } catch (error) {
             console.error('Error al consultar grupos asignados:', error);

@@ -37,6 +37,8 @@
 </header>
 
 <% if (flash) { %><div class="alert alert-<%= flash.type %>" role="status"><%= flash.message %></div><% } %>
+<% if (baja) { %><div class="alert alert-<%= baja.tipo === 'egreso_edad' ? 'secondary' : 'danger' %>" role="status" data-baja-activa="<%= baja.tipo %>"><strong><%= baja.tipo === 'egreso_edad' ? `Egresó por edad el ${baja.fecha_baja}.` : `Dado de baja el ${baja.fecha_baja}.` %></strong> Ya no puede recibirse; su expediente y su historial se conservan.<% if (usuarioActual.rol === 'administrador') { %> <a href="#continuidad-heading"><%= baja.tipo === 'baja' ? 'Ver la baja o reinscribirlo' : 'Ver el egreso' %></a><% } %></div><% } %>
+<% if (cuota && cuota.estado === 'adeudo' && usuarioActual.rol !== 'administrador') { %><div class="alert alert-warning py-2" role="status" data-adeudo-cuotas><i class="bi bi-cash-coin me-1" aria-hidden="true"></i>Adeudo de cuotas: pasar a administración.</div><% } %>
 <% if (edadDias < 30) { %>
     <div class="alert alert-warning" role="status"><strong>El menor tiene <%= edadDias %> días de nacido.</strong> Su ficha está registrada, pero ninguna recepción puede aceptarse antes de cumplir 30 días.</div>
 <% } else { %>
@@ -71,13 +73,13 @@
                 <p class="mb-1"><strong><%= inscripcion.grupo_nombre %></strong> · <%= inscripcion.sala_nombre %></p>
                 <small class="text-secondary">Responsable: <%= inscripcion.responsable_nombre %> <%= inscripcion.responsable_apellido %> · desde <%= inscripcion.fecha_inicio %></small>
             <% } else { %>
-                <p class="text-warning-emphasis mb-0">Sin grupo asignado. La recepción no puede aceptarse hasta inscribir al menor.</p>
+                <p class="<%= baja ? 'text-secondary' : 'text-warning-emphasis' %> mb-0"><%= baja ? 'Sin grupo desde su baja. Para volver a recibirlo, administración debe reinscribirlo.' : 'Sin grupo asignado. La recepción no puede aceptarse hasta inscribir al menor.' %></p>
             <% } %>
             <% if (inscripcion && problemaGrupo) { %><p class="text-warning-emphasis small mt-2 mb-0"><%= problemaGrupo %></p><% } %>
         </div>
         <% if (usuarioActual.rol === 'administrador') { %><a class="btn btn-sm btn-outline-primary" href="/guarderia/grupos">Ver salas y grupos</a><% } %>
     </div>
-    <% if (usuarioActual.rol === 'administrador') { %>
+    <% if (usuarioActual.rol === 'administrador' && !baja) { %>
         <% const opciones = gruposDisponibles.filter((grupo) => grupo.disponible && Number(grupo.id) !== Number(inscripcion?.grupo_id)); %>
         <% if (opciones.length) { %>
             <form action="/guarderia/menores/<%= menor.id %>/grupo" method="post" class="row g-2 align-items-end mt-2">
@@ -106,6 +108,8 @@
         </details>
     <% } %>
 </section>
+
+<%- include('_continuidad') %>
 
 <section class="content-card p-4 mb-4" aria-labelledby="dieta-heading">
     <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-2">

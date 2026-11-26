@@ -1,0 +1,94 @@
+<%- include('_top') %>
+
+<header class="mb-4">
+    <a class="text-decoration-none small" href="/guarderia/cuotas"><i class="bi bi-arrow-left me-1" aria-hidden="true"></i>Volver a cuotas</a>
+    <span class="text-secondary small mx-2">·</span><a class="text-decoration-none small" href="/guarderia/menores/<%= menor.id %>">Ficha del menor</a>
+    <div class="page-eyebrow mt-3">Cuotas · ficha #<%= menor.id %><%= Number(menor.dado_de_baja) ? ' · dado de baja' : '' %></div>
+    <h1 class="page-title"><%= menor.nombre %> <%= menor.apellidos %></h1>
+    <p class="page-description">Cuota de referencia: <%= moneda(cuotaSemanal) %> por semana con inscripción activa.</p>
+</header>
+
+<% if (flash) { %><div class="alert alert-<%= flash.type %>" role="status"><%= flash.message %></div><% } %>
+
+<% if (!cuota) { %>
+    <section class="content-card p-4 mb-4"><p class="mb-0 text-secondary">El menor nunca ha estado inscrito en un grupo: no tiene semanas por cobrar.</p></section>
+<% } else { const estado = estadosCuota[cuota.estado]; %>
+    <section class="row g-3 mb-4" aria-label="Estado de cuotas" data-cuota-estado="<%= cuota.estado %>">
+        <div class="col-sm-6 col-xl-3"><div class="content-card nursery-summary h-100"><span class="stat-icon"><i class="bi bi-calendar-week-fill" aria-hidden="true"></i></span><div><strong data-semanas-cubiertas><%= cuota.semanasCubiertas %> / <%= cuota.semanas %></strong><small>semanas cubiertas<%= cuota.cubiertoHasta ? ` · hasta el ${cuota.cubiertoHasta}` : '' %></small></div></div></div>
+        <div class="col-sm-6 col-xl-3"><div class="content-card nursery-summary h-100"><span class="stat-icon"><i class="bi bi-cash-coin" aria-hidden="true"></i></span><div><strong data-pagado><%= moneda(cuota.pagado) %></strong><small>pagado de <%= moneda(cuota.adeudoTotal) %></small></div></div></div>
+        <div class="col-sm-6 col-xl-3"><div class="content-card nursery-summary h-100"><span class="stat-icon <%= cuota.saldo > 0 ? 'coral' : '' %>"><i class="bi bi-wallet2" aria-hidden="true"></i></span><div><strong data-saldo><%= cuota.saldo < 0 ? moneda(-cuota.saldo) : moneda(cuota.saldo) %></strong><small><%= cuota.saldo < 0 ? 'saldo a favor' : cuota.saldo > 0 ? `saldo (${cuota.semanasAdeudadas} ${plural(cuota.semanasAdeudadas, 'semana', 'semanas')})` : 'sin saldo' %></small></div></div></div>
+        <div class="col-sm-6 col-xl-3"><div class="content-card nursery-summary h-100"><span class="stat-icon yellow"><i class="bi bi-flag-fill" aria-hidden="true"></i></span><div><strong><span class="badge text-bg-<%= estado.color %>"><%= estado.label %></span></strong><small><%= cuota.ultimoPago ? `último pago ${cuota.ultimoPago}` : 'sin pagos' %><%= cuota.prorroga ? ` · prórroga hasta ${cuota.prorroga.plazo}` : '' %></small></div></div></div>
+    </section>
+    <% if (cuota.prorrogaVencida) { %><div class="alert alert-danger" role="status">La última prórroga venció sin cubrir el adeudo.</div><% } %>
+<% } %>
+
+<% const pago = borrador && borrador.tipo === 'pago' ? borrador.data : {}; const prorroga = borrador && borrador.tipo === 'prorroga' ? borrador.data : {}; %>
+<div class="row g-4 mb-4">
+    <section class="col-lg-6" aria-labelledby="pago-heading">
+        <div class="content-card p-4 h-100">
+            <h2 class="h5 fw-bold" id="pago-heading">Registrar pago</h2>
+            <p class="text-secondary small">El importe se suma al total pagado; las semanas cubiertas son el total entre <%= moneda(cuotaSemanal) %>. Se aceptan pagos parciales.</p>
+            <form action="/guarderia/menores/<%= menor.id %>/cuotas/pagos" method="post" class="row g-3" data-form-pago>
+                <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+                <div class="col-md-6"><label class="form-label" for="importe">Importe (pesos)</label><input class="form-control" id="importe" name="importe" inputmode="decimal" value="<%= pago.importe || cuotaSemanal %>" required></div>
+                <div class="col-md-6"><label class="form-label" for="fecha_pago">Fecha del pago</label><input class="form-control" id="fecha_pago" name="fecha_pago" type="date" max="<%= today %>" value="<%= pago.fecha_pago || today %>" required></div>
+                <div class="col-md-6"><label class="form-label" for="referencia">Folio del recibo <span class="text-secondary">(opcional)</span></label><input class="form-control" id="referencia" name="referencia" maxlength="80" value="<%= pago.referencia || '' %>"></div>
+                <div class="col-md-6"><label class="form-label" for="observacion_pago">Observación <span class="text-secondary">(opcional)</span></label><input class="form-control" id="observacion_pago" name="observacion_pago" maxlength="255" value="<%= pago.observacion || '' %>"></div>
+                <div class="col-12"><button class="btn btn-primary" type="submit">Registrar pago</button></div>
+            </form>
+        </div>
+    </section>
+    <section class="col-lg-6" aria-labelledby="prorroga-heading">
+        <div class="content-card p-4 h-100">
+            <h2 class="h5 fw-bold" id="prorroga-heading">Autorizar prórroga</h2>
+            <p class="text-secondary small">Para un adeudo vigente: queda quién la aprobó, el plazo (máximo <%= diasMaximosProrroga %> días) y el adeudo de ese momento. Mientras está vigente, la familia no aparece con adeudo.</p>
+            <% if (cuota && cuota.saldo > 0 && !cuota.prorroga) { %>
+                <form action="/guarderia/menores/<%= menor.id %>/cuotas/prorrogas" method="post" class="row g-3" data-form-prorroga>
+                    <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+                    <div class="col-md-5"><label class="form-label" for="plazo">Plazo de pago</label><input class="form-control" id="plazo" name="plazo" type="date" min="<%= today %>" value="<%= prorroga.plazo || '' %>" required></div>
+                    <div class="col-md-7"><label class="form-label" for="motivo_prorroga">Motivo o acuerdo</label><input class="form-control" id="motivo_prorroga" name="motivo_prorroga" maxlength="500" value="<%= prorroga.motivo || '' %>" placeholder="Ej. paga la mitad el viernes y el resto en dos semanas" required></div>
+                    <div class="col-12"><button class="btn btn-outline-primary" type="submit">Autorizar prórroga de <%= moneda(cuota.saldo) %></button></div>
+                </form>
+            <% } else { %><p class="small text-secondary mb-0"><%= cuota && cuota.prorroga ? `Prórroga vigente hasta el ${cuota.prorroga.plazo}.` : 'No hay adeudo que prorrogar.' %></p><% } %>
+        </div>
+    </section>
+</div>
+
+<section class="content-card p-4 mb-4" aria-labelledby="pagos-heading">
+    <h2 class="h5 fw-bold" id="pagos-heading">Pagos registrados (<%= pagos.length %>)</h2>
+    <% if (pagos.length) { %>
+        <div class="table-responsive">
+            <table class="table table-modern align-middle mb-0">
+                <thead><tr><th>Fecha</th><th class="text-end">Importe</th><th>Folio y observación</th><th>Registró</th><th class="text-end"></th></tr></thead>
+                <tbody>
+                    <% for (const p of pagos) { %>
+                        <tr data-pago="<%= p.id %>" class="<%= p.anulado_at ? 'text-decoration-line-through text-secondary' : '' %>">
+                            <td class="text-nowrap"><%= p.fecha_pago %></td>
+                            <td class="text-end"><%= moneda(p.importe) %></td>
+                            <td><%= p.referencia || '—' %><% if (p.observacion) { %><small class="d-block text-secondary"><%= p.observacion %></small><% } %><% if (p.anulado_at) { %><small class="d-block text-danger-emphasis">Anulado el <%= p.anulado_at %>: <%= p.motivo_anulacion %></small><% } %></td>
+                            <td><small><%= p.registrado_nombre || 'Administración' %> <%= p.registrado_apellido || '' %><br><span class="text-secondary"><%= p.registrado_at %></span></small></td>
+                            <td class="text-end"><% if (!p.anulado_at) { %>
+                                <details><summary class="small text-danger">Anular</summary>
+                                    <form action="/guarderia/menores/<%= menor.id %>/cuotas/pagos/<%= p.id %>/anular" method="post" class="mt-2"><input type="hidden" name="_csrf" value="<%= csrfToken %>"><input class="form-control form-control-sm mb-1" name="motivo_anulacion" maxlength="255" placeholder="Motivo" required aria-label="Motivo de la anulación"><button class="btn btn-sm btn-outline-danger" type="submit">Anular pago</button></form>
+                                </details>
+                            <% } %></td>
+                        </tr>
+                    <% } %>
+                </tbody>
+            </table>
+        </div>
+    <% } else { %><p class="text-secondary small mb-0">Sin pagos registrados.</p><% } %>
+</section>
+
+<section class="content-card p-4" aria-labelledby="prorrogas-heading">
+    <h2 class="h5 fw-bold" id="prorrogas-heading">Prórrogas (<%= prorrogas.length %>)</h2>
+    <% if (prorrogas.length) { %>
+        <ul class="list-unstyled mb-0 small">
+            <% for (const p of prorrogas) { %>
+                <li class="border-top py-2" data-prorroga="<%= p.id %>"><strong>Plazo: <%= p.plazo %></strong> · adeudo de <%= moneda(p.importe_adeudado) %> (<%= p.semanas_adeudadas %> <%= plural(p.semanas_adeudadas, 'semana', 'semanas') %>) · <%= p.motivo %><br><span class="text-secondary">Aprobó <%= p.aprobada_nombre || 'administración' %> <%= p.aprobada_apellido || '' %> el <%= p.aprobada_at %></span></li>
+            <% } %>
+        </ul>
+    <% } else { %><p class="text-secondary small mb-0">Sin prórrogas.</p><% } %>
+</section>
+
+<%- include('_bottom') %>

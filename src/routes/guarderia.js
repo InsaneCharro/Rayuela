@@ -43,6 +43,15 @@ import {
 import {
     TODAY_STATUS, formatLongDate, loadTodaySummary, sortByTodayStatus, todayStatus
 } from '../guarderia/today.js';
+import createWithdrawalsRouter from './withdrawals.js';
+import createWaitlistRouter from './waitlist.js';
+import createFeesRouter from './fees.js';
+import { loadActiveWithdrawal, loadWithdrawalHistory } from '../guarderia/withdrawals.js';
+import { FEE_STATUS, formatMoney, loadFeeSummaries } from '../guarderia/fees.js';
+import { ageExit, formatDate } from '../guarderia/cycle.js';
+import { GroupAssignmentError } from '../guarderia/groups.js';
+import { enrollFromWaitlist, loadAcceptedRequest, waitlistFormContext } from '../guarderia/enrollment.js';
+import { childDraftFromRequest } from '../guarderia/waitlist.js';
 
 const EMPTY_CHILD = {
     nombre: '', apellido_paterno: '', apellido_materno: '', fecha_nacimiento: '',
@@ -206,12 +215,20 @@ async function loadRecentPrescription(db, id, date) {
     return rows[0] || null;
 }
 
+// Sprint 7: la recepción también muestra si el menor está dado de baja, si su familia debe cuotas (sólo el
+// aviso, sin montos) y si está en permanencia por edad hasta el cierre del ciclo.
 async function loadReceptionContext(db, id, date) {
-    const [pendientes, ultimaLesion, recetaPrevia, inscripcion, suministros, autorizados] = await Promise.all([
+    const [pendientes, ultimaLesion, recetaPrevia, inscripcion, suministros, autorizados, baja, cuotas, [[nacimiento]]] = await Promise.all([
         loadPending(db, id), loadLastInjury(db, id), loadRecentPrescription(db, id, date),
-        loadActiveEnrollment(db, id), loadSupplies(db, id), loadAuthorized(db, id)
+        loadActiveEnrollment(db, id), loadSupplies(db, id), loadAuthorized(db, id),
+        loadActiveWithdrawal(db, id), loadFeeSummaries(db, [id], date),
+        db.execute("SELECT DATE_FORMAT(fecha_nacimiento, '%Y-%m-%d') AS fecha FROM menores WHERE id = ?", [id])
     ]);
-    return { pendientes, ultimaLesion, recetaPrevia, inscripcion, suministros, autorizados };
+    return {
+        pendientes, ultimaLesion, recetaPrevia, inscripcion, suministros, autorizados, baja,
+        adeudoCuotas: cuotas.get(String(id))?.estado === 'adeudo',
+        egresoEdad: nacimiento ? ageExit(nacimiento.fecha, date) : null
+    };
 }
 
 // Datos para el formulario de la ficha: los 5 lugares y las listas de relación de tutores y ayudantes.
@@ -248,6 +265,9 @@ export default function createGuarderiaRouter(pool, requireCsrf, { now = () => n
         res.locals.formatearDiferencia = formatDelta;
         res.locals.puedeEntradaTardiaPrueba = testLateEntryEnabled
             && req.session.usuario?.rol === 'administrador';
+        res.locals.fechaLegible = formatDate;
+        res.locals.estadosCuota = FEE_STATUS;
+        res.locals.moneda = formatMoney;
         next();
     });
 
@@ -275,6 +295,9 @@ export default function createGuarderiaRouter(pool, requireCsrf, { now = () => n
     router.use('/enfermeria', createNursingRouter(pool, requireCsrf, now));
     router.use(createDietsRouter(pool, requireCsrf, now));
     router.use(createDeliveryRouter(pool, requireCsrf, now));
+    router.use(createWithdrawalsRouter(pool, requireCsrf, now));
+    router.use(createWaitlistRouter(pool, requireCsrf, now));
+    router.use(createFeesRouter(pool, requireCsrf, now));
 
     router.get('/', async (req, res) => {
         try {
@@ -297,9 +320,15 @@ export default function createGuarderiaRouter(pool, requireCsrf, { now = () => n
                 LEFT JOIN grupos g ON g.id = i.grupo_id
                 LEFT JOIN salas s ON s.id = g.sala_id
                 LEFT JOIN usuarios u ON u.id = g.responsable_id
+                WHERE NOT EXISTS (SELECT 1 FROM bajas_menor b WHERE b.menor_baja_activa = m.id)
                 ORDER BY m.apellidos, m.nombre LIMIT 500
             `, [fechaActual, fechaActual, fechaActual, fechaActual]);
             const resumenHoy = await loadTodaySummary(pool, fechaActual);
+            // Sprint 7: los dados de baja salen de la lista del día; el adeudo de cuotas sólo se señala.
+            const [cuotas, [[bajas]]] = await Promise.all([
+                loadFeeSummaries(pool, menores.map((menor) => menor.id), fechaActual),
+                pool.query('SELECT COUNT(*) AS total FROM bajas_menor WHERE reingreso_at IS NULL')
+            ]);
             const [recientes] = await pool.query(`
                 SELECT r.id, r.menor_id, r.estado,
                        DATE_FORMAT(r.fecha_operativa, '%Y-%m-%d') AS fecha_operativa,
@@ -316,8 +345,11 @@ export default function createGuarderiaRouter(pool, requireCsrf, { now = () => n
                     ...menor,
                     estadoHoy: todayStatus(menor),
                     problemaGrupo: groupAdmissionIssue(menor.grupo_nombre ? menor : null,
-                        menor.fecha_nacimiento, fechaActual)
+                        menor.fecha_nacimiento, fechaActual),
+                    adeudoCuotas: cuotas.get(String(menor.id))?.estado === 'adeudo',
+                    egresoEdad: ageExit(menor.fecha_nacimiento, fechaActual)
                 }))),
+                dadosDeBaja: Number(bajas.total),
                 estadosHoy: TODAY_STATUS, resumenHoy, fechaLarga: formatLongDate(fechaActual),
                 recientes, flash, usuarioActual: req.session.usuario, fechaActual
             });
@@ -363,24 +395,52 @@ export default function createGuarderiaRouter(pool, requireCsrf, { now = () => n
         }
     });
 
-    router.get('/menores/nuevo', (req, res) => res.render('guarderia/menor-form', {
-        title: 'Registrar menor', activePage: 'guarderia',
-        usuarioActual: req.session.usuario, datos: EMPTY_CHILD, error: null,
-        modoEdicion: false, menor: null, fechaActual: localOperationTime(now()).date,
-        ...childFormLocals()
-    }));
+    // Sprint 7 · HU 31: con `?solicitud=ID` la ficha se precarga con la solicitud que aceptó la vacante.
+    router.get('/menores/nuevo', async (req, res) => {
+        const fechaActual = localOperationTime(now()).date;
+        const requestId = parseId(req.query.solicitud);
+        let datos = EMPTY_CHILD;
+        let solicitud = null;
+        if (requestId) {
+            if (req.session.usuario.rol !== 'administrador') return res.status(403).send('Se requiere permiso de administrador.');
+            try {
+                const { request } = await loadAcceptedRequest(pool, requestId, fechaActual);
+                datos = { ...EMPTY_CHILD, ...childDraftFromRequest(request) };
+                solicitud = await waitlistFormContext(pool, requestId, fechaActual);
+            } catch (error) {
+                if (!(error instanceof GroupAssignmentError)) {
+                    console.error('Error al preparar la ficha desde la lista de espera:', error);
+                    return res.status(500).send('No fue posible preparar la ficha.');
+                }
+                req.session.flash = { type: 'warning', message: error.message };
+                return res.redirect('/guarderia/lista-espera');
+            }
+        }
+        return res.render('guarderia/menor-form', {
+            title: 'Registrar menor', activePage: 'guarderia',
+            usuarioActual: req.session.usuario, datos, error: null, solicitud,
+            modoEdicion: false, menor: null, fechaActual, ...childFormLocals()
+        });
+    });
 
     router.post('/menores', requireCsrf, async (req, res) => {
         const datos = childForm(req.body);
         const today = localOperationTime(now()).date;
-        const error = validateChildForm(datos, today);
-        if (error) {
-            return res.status(400).render('guarderia/menor-form', {
+        const requestId = parseId(req.body.solicitud_id);
+        if (requestId && req.session.usuario.rol !== 'administrador') {
+            return res.status(403).send('Se requiere permiso de administrador.');
+        }
+        const renderError = async (status, message) => {
+            let solicitud = null;
+            if (requestId) solicitud = await waitlistFormContext(pool, requestId, today).catch(() => null);
+            return res.status(status).render('guarderia/menor-form', {
                 title: 'Registrar menor', activePage: 'guarderia',
-                usuarioActual: req.session.usuario, datos, error,
+                usuarioActual: req.session.usuario, datos, error: message, solicitud,
                 modoEdicion: false, menor: null, fechaActual: today, ...childFormLocals()
             });
-        }
+        };
+        const error = validateChildForm(datos, today);
+        if (error) return renderError(400, error);
         const connection = await pool.getConnection();
         try {
             await connection.beginTransaction();
@@ -394,18 +454,20 @@ export default function createGuarderiaRouter(pool, requireCsrf, { now = () => n
             ]);
             await applyAuthorizedChanges(connection, result.insertId,
                 planAuthorizedChanges(datos, []), req.session.usuario.id);
+            const grupoEspera = requestId ? await enrollFromWaitlist(connection, {
+                requestId, childId: result.insertId, birthDate: datos.fecha_nacimiento,
+                actorId: req.session.usuario.id, date: today
+            }) : null;
             await connection.commit();
-            req.session.flash = { type: 'success', message: 'Ficha guardada. Inscríbelo en un grupo antes de registrar su recepción; la edad y el horario se validarán en cada intento.' };
+            req.session.flash = { type: 'success', message: grupoEspera
+                ? `Ficha guardada e inscrito en ${grupoEspera.nombre} con la vacante de la lista de espera.`
+                : 'Ficha guardada. Inscríbelo en un grupo antes de registrar su recepción; la edad y el horario se validarán en cada intento.' };
             return res.redirect(`/guarderia/menores/${result.insertId}`);
         } catch (dbError) {
             await connection.rollback();
+            if (dbError instanceof GroupAssignmentError) return renderError(400, dbError.message);
             console.error('Error al registrar menor:', dbError);
-            return res.status(500).render('guarderia/menor-form', {
-                title: 'Registrar menor', activePage: 'guarderia',
-                usuarioActual: req.session.usuario, datos,
-                error: 'No fue posible registrar al menor.',
-                modoEdicion: false, menor: null, fechaActual: today, ...childFormLocals()
-            });
+            return renderError(500, 'No fue posible registrar al menor.');
         } finally {
             connection.release();
         }
@@ -693,15 +755,19 @@ export default function createGuarderiaRouter(pool, requireCsrf, { now = () => n
             const today = localOperationTime(now()).date;
             const [pendientes, history, autorizados, restriccionesAutorizados, salidaHoy, inscripcion, gruposDisponibles,
                 [historialGrupos], [jornadaHoy], suministros, [administracionesHoy],
-                [dietas], restricciones, [alimentacionHoy], [atenciones], [mediciones]] = await Promise.all([
+                [dietas], restricciones, [alimentacionHoy], [atenciones], [mediciones],
+                baja, historialBajas, cuotas] = await Promise.all([
                 loadPending(pool, id),
                 loadHistory(pool, id, parseId(req.query.pagina) || 1),
                 loadAuthorized(pool, id),
                 loadRestrictions(pool, id, today),
                 loadDeliveryToday(pool, id, today),
                 loadActiveEnrollment(pool, id),
+                // Un traslado admite la permanencia por edad; una inscripción nueva o un reingreso, no (HU 33).
                 req.session.usuario.rol === 'administrador'
-                    ? loadGroupOptions(pool, menor.fecha_nacimiento, today) : Promise.resolve([]),
+                    ? loadActiveEnrollment(pool, id).then((current) => loadGroupOptions(pool, menor.fecha_nacimiento, today,
+                        { permanence: Boolean(current) }))
+                    : Promise.resolve([]),
                 pool.execute(`
                     SELECT g.nombre AS grupo_nombre, s.nombre AS sala_nombre,
                            DATE_FORMAT(i.inicio_at, '%Y-%m-%d %H:%i') AS inicio,
@@ -782,9 +848,16 @@ export default function createGuarderiaRouter(pool, requireCsrf, { now = () => n
                     FROM mediciones_crecimiento mc
                     LEFT JOIN usuarios u ON u.id = mc.registrado_por
                     WHERE mc.menor_id = ? ORDER BY mc.medido_at, mc.id
-                `, [id])
+                `, [id]),
+                loadActiveWithdrawal(pool, id),
+                loadWithdrawalHistory(pool, id),
+                loadFeeSummaries(pool, [id], today)
             ]);
             const evolucion = growthEvolution(mediciones);
+            const borradorBaja = req.session.formBaja?.menorId === id ? req.session.formBaja : null;
+            delete req.session.formBaja;
+            const borradorReingreso = req.session.formReingreso?.menorId === id ? req.session.formReingreso.data : null;
+            delete req.session.formReingreso;
             const borradorDieta = req.session.formDieta?.menorId === id ? req.session.formDieta.data : null;
             delete req.session.formDieta;
             const borradorRestriccion = req.session.formRestriccion?.menorId === id ? req.session.formRestriccion.data : null;
@@ -801,6 +874,8 @@ export default function createGuarderiaRouter(pool, requireCsrf, { now = () => n
                 estadoMensual: monthlyStatus(evolucion[0]?.medido_at, today),
                 problemaGrupo: groupAdmissionIssue(inscripcion, menor.fecha_nacimiento, today),
                 autorizados, restriccionesAutorizados, salidaHoy, borradorRestriccion,
+                baja, historialBajas, borradorBaja, borradorReingreso,
+                cuota: cuotas.get(String(id)) || null, egresoEdad: ageExit(menor.fecha_nacimiento, today),
                 historial: history.items, historiaPaginacion: history, flash,
                 edadDias: ageInDays(menor.fecha_nacimiento, today),
                 edadTexto: ageLabel(menor.fecha_nacimiento, today)
@@ -924,9 +999,10 @@ export default function createGuarderiaRouter(pool, requireCsrf, { now = () => n
                     operationTime: operacion.time,
                     blockingItems: [...materialSelection.blockingItems, ...exhaustedSupplyItems(context.suministros)],
                     acceptedToday: acceptedRows.length > 0,
-                    form: datos
+                    form: datos,
+                    withdrawal: context.baja
                 });
-                const groupIssue = groupAdmissionIssue(context.inscripcion, menor.fecha_nacimiento, date);
+                const groupIssue = !context.baja && groupAdmissionIssue(context.inscripcion, menor.fecha_nacimiento, date);
                 if (groupIssue) {
                     resultado.accepted = false;
                     resultado.reasons.push(groupIssue);
@@ -1007,6 +1083,8 @@ export default function createGuarderiaRouter(pool, requireCsrf, { now = () => n
                 WHERE menor_id = ? AND fecha_operativa = ? AND estado = 'aceptado'
                 LIMIT 1
             `, [id, operacion.date]);
+            // HU 29: un menor dado de baja (o egresado) no se recibe; el intento queda rechazado con el motivo.
+            const withdrawal = await loadActiveWithdrawal(connection, id);
             const decision = evaluateReception({
                 birthDate: menor.fecha_nacimiento,
                 operationDate: operacion.date,
@@ -1014,10 +1092,11 @@ export default function createGuarderiaRouter(pool, requireCsrf, { now = () => n
                 blockingItems: [...materialSelection.blockingItems, ...exhaustedSupplyItems(supplyRows)],
                 acceptedToday: acceptedRows.length > 0,
                 form: datos,
-                allowLateForTesting: submitted.permitir_tarde_prueba && testLateEntryEnabled
+                allowLateForTesting: submitted.permitir_tarde_prueba && testLateEntryEnabled,
+                withdrawal
             });
             const inscripcion = await loadActiveEnrollment(connection, id);
-            const groupIssue = groupAdmissionIssue(inscripcion, menor.fecha_nacimiento, operacion.date);
+            const groupIssue = !withdrawal && groupAdmissionIssue(inscripcion, menor.fecha_nacimiento, operacion.date);
             if (groupIssue) {
                 decision.accepted = false;
                 decision.reasons.push(groupIssue);

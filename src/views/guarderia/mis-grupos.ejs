@@ -2,6 +2,20 @@
 
 <header class="mb-4"><div class="page-eyebrow">Mi jornada</div><h1 class="page-title">Mis grupos</h1><p class="page-description">Consulta únicamente los grupos que la administración te asignó.</p></header>
 
+<% if (avisos.length) { %>
+    <section class="content-card p-4 mb-4 border-start border-4 border-warning" aria-labelledby="avisos-heading">
+        <h2 class="h5 fw-bold mb-1" id="avisos-heading"><i class="bi bi-bell-fill me-2" aria-hidden="true"></i>Avisos de administración</h2>
+        <p class="text-secondary small">Cambios en los menores de tus grupos. Márcalos como enterado al leerlos.</p>
+        <ul class="list-unstyled mb-0">
+            <% for (const aviso of avisos) { const tipo = tiposAviso[aviso.tipo]; %>
+                <li class="border-top py-2 d-flex flex-wrap align-items-center justify-content-between gap-2" data-aviso-responsable="<%= aviso.tipo %>">
+                    <span><span class="badge text-bg-<%= aviso.tipo === 'reingreso' ? 'success' : 'secondary' %> me-2"><i class="bi bi-<%= tipo.icon %> me-1" aria-hidden="true"></i><%= tipo.label %></span><%= aviso.mensaje %> <small class="text-secondary"><%= aviso.creado %></small></span>
+                    <form action="/guarderia/mis-grupos/avisos/<%= aviso.id %>/enterado" method="post"><input type="hidden" name="_csrf" value="<%= csrfToken %>"><button class="btn btn-sm btn-outline-primary" type="submit">Enterado</button></form>
+                </li>
+            <% } %>
+        </ul>
+    </section>
+<% } %>
 <% if (!groups.length) { %>
     <section class="content-card p-4"><p class="mb-0 text-secondary">Todavía no tienes un grupo asignado. La administración puede asignártelo desde Salas y grupos.</p></section>
 <% } else { %>

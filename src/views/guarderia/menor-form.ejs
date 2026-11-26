@@ -9,9 +9,11 @@
 
 <section class="content-card p-4 p-md-5">
     <% if (error) { %><div class="alert alert-danger" role="alert"><%= error %></div><% } %>
+    <% if (locals.solicitud) { %><div class="alert alert-info" role="status" data-solicitud-espera="<%= solicitud.id %>"><i class="bi bi-hourglass-top me-1" aria-hidden="true"></i><strong>Vacante de la lista de espera en <%= solicitud.grupo_nombre %>.</strong> La aceptó <%= solicitud.contacto %>; vence el <%= solicitud.vence_el %>. Al guardar la ficha, el menor queda inscrito en ese grupo.</div><% } %>
     <% if (modoEdicion && !menor.apellido_paterno) { %><div class="alert alert-info" role="status">Esta ficha conserva los apellidos anteriores como “<%= menor.apellidos %>”. Complétalos en los campos separados para actualizarlos sin adivinar su división.</div><% } %>
     <form action="<%= modoEdicion ? `/guarderia/menores/${menor.id}/editar` : '/guarderia/menores' %>" method="post">
         <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+        <% if (locals.solicitud) { %><input type="hidden" name="solicitud_id" value="<%= solicitud.id %>"><% } %>
         <div class="row g-3">
             <div class="col-md-6">
                 <label class="form-label fw-semibold" for="nombre">Nombre del menor *</label>

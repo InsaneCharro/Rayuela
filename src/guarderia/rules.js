@@ -1,5 +1,6 @@
 import { upperText } from './text.js';
 import { SLOT_KEYS, isTutorSlot } from './authorized-people.js';
+import { cycleEndFor, fourthBirthday, isWithinAgeLimit } from './cycle.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const TIME_ZONE = 'America/Mexico_City';
@@ -76,6 +77,7 @@ export function ageLabel(birthDate, operationDate) {
     return parts.join(' ');
 }
 
+// Regla de una inscripción nueva o un reingreso. La recepción usa `isWithinAgeLimit` (permanencia, HU 33).
 export function isBeforeFourthBirthday(birthDate, operationDate) {
     const birth = parseDate(birthDate);
     const operation = parseDate(operationDate);
@@ -207,12 +209,24 @@ export function validateReceptionForm(form) {
     return null;
 }
 
-export function evaluateReception({ birthDate, operationDate, operationTime, blockingItems = [], acceptedToday = false, form, allowLateForTesting = false }) {
+// Motivo de rechazo de un menor dado de baja o egresado (Sprint 7, HU 29 y HU 33).
+export function withdrawalReason(withdrawal) {
+    if (!withdrawal) return null;
+    return withdrawal.tipo === 'egreso_edad'
+        ? `El menor egresó por edad el ${withdrawal.fecha_baja}; ya no puede recibirse.`
+        : `El menor está dado de baja desde el ${withdrawal.fecha_baja}. Administración debe reinscribirlo antes de recibirlo.`;
+}
+
+export function evaluateReception({ birthDate, operationDate, operationTime, blockingItems = [], acceptedToday = false, form, allowLateForTesting = false, withdrawal = null }) {
     const reasons = [];
+    const withdrawn = withdrawalReason(withdrawal);
+    if (withdrawn) reasons.push(withdrawn);
     const days = ageInDays(birthDate, operationDate);
     if (days === null || days < 30) reasons.push('El menor aún no cumple 30 días de nacido.');
-    if (days !== null && !isBeforeFourthBirthday(birthDate, operationDate)) {
-        reasons.push('El menor ya cumplió cuatro años.');
+    // HU 33: quien cumple cuatro años dentro del ciclo se recibe hasta el 31 de julio; después egresa.
+    if (days !== null && !isWithinAgeLimit(birthDate, operationDate)) {
+        const birthday = fourthBirthday(birthDate);
+        reasons.push(`El menor cumplió cuatro años el ${birthday} y su ciclo cerró el ${cycleEndFor(birthday)}: corresponde su egreso por edad.`);
     }
     if (operationTime < '08:00:00' || (operationTime > '09:00:00' && !allowLateForTesting)) {
         reasons.push('La recepción solo se permite de 08:00 a 09:00.');

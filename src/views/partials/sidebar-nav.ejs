@@ -46,6 +46,15 @@
             <a class="sidebar-link <%= activePage === 'grupos' ? 'active' : '' %>" href="/guarderia/grupos" title="Salas y grupos" <%- activePage === 'grupos' ? 'aria-current="page"' : '' %>>
                 <i class="bi bi-grid-3x3-gap-fill" aria-hidden="true"></i><span>Salas y grupos</span>
             </a>
+            <a class="sidebar-link <%= activePage === 'lista-espera' ? 'active' : '' %>" href="/guarderia/lista-espera" title="Lista de espera" <%- activePage === 'lista-espera' ? 'aria-current="page"' : '' %>>
+                <i class="bi bi-hourglass-top" aria-hidden="true"></i><span>Lista de espera</span>
+            </a>
+            <a class="sidebar-link <%= activePage === 'bajas' ? 'active' : '' %>" href="/guarderia/bajas" title="Bajas y egresos" <%- activePage === 'bajas' ? 'aria-current="page"' : '' %>>
+                <i class="bi bi-person-dash-fill" aria-hidden="true"></i><span>Bajas y egresos</span>
+            </a>
+            <a class="sidebar-link <%= activePage === 'cuotas' ? 'active' : '' %>" href="/guarderia/cuotas" title="Cuotas" <%- activePage === 'cuotas' ? 'aria-current="page"' : '' %>>
+                <i class="bi bi-cash-coin" aria-hidden="true"></i><span>Cuotas</span>
+            </a>
             <a class="sidebar-link <%= activePage === 'usuarios' ? 'active' : '' %>" href="/usuarios" title="Usuarios" <%- activePage === 'usuarios' ? 'aria-current="page"' : '' %>>
                 <i class="bi bi-people-fill" aria-hidden="true"></i>
                 <span>Usuarios</span>

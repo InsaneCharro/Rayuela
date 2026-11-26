@@ -1,24 +1,9 @@
-import { ageInDays } from './rules.js';
 import { upperText } from './text.js';
+import { AGE_BANDS, ageBandFor } from './age-bands.js';
+import { isWithinAgeLimit } from './cycle.js';
+import { eligibleWaiting } from './waitlist.js';
 
-export const AGE_BANDS = Object.freeze([
-    { key: 'BEBES', label: 'De 30 días a menos de 1 año', years: 0 },
-    { key: 'UNO_DOS', label: 'De 1 a menos de 2 años', years: 1 },
-    { key: 'DOS_TRES', label: 'De 2 a menos de 3 años', years: 2 },
-    { key: 'TRES_CUATRO', label: 'De 3 a menos de 4 años', years: 3 }
-]);
-
-export function ageBandFor(birthDate, operationDate) {
-    const days = ageInDays(birthDate, operationDate);
-    if (days === null || days < 30) return null;
-    const [birthYear, birthMonth, birthDay] = birthDate.split('-').map(Number);
-    const current = new Date(`${operationDate}T00:00:00.000Z`);
-    for (let years = 1; years <= 4; years += 1) {
-        const birthday = new Date(Date.UTC(birthYear + years, birthMonth - 1, birthDay));
-        if (current < birthday) return AGE_BANDS[years - 1].key;
-    }
-    return null;
-}
+export { AGE_BANDS, ageBandFor };
 
 export function groupInput(body = {}) {
     return {
@@ -56,6 +41,9 @@ export function groupAdmissionIssue(enrollment, birthDate, operationDate) {
         || enrollment.responsable_rol !== 'responsable') {
         return 'El grupo asignado no está disponible o no tiene responsable vigente.';
     }
+    if (!isWithinAgeLimit(birthDate, operationDate)) {
+        return 'El ciclo en que cumplió cuatro años ya cerró: corresponde su egreso por edad.';
+    }
     if (ageBandFor(birthDate, operationDate) !== enrollment.banda_edad) {
         return 'La edad del menor ya no corresponde a su grupo; administración debe reasignarlo.';
     }
@@ -78,27 +66,83 @@ export async function loadActiveEnrollment(db, childId) {
     return rows[0] || null;
 }
 
-export async function loadGroupOptions(db, birthDate, operationDate) {
-    const band = ageBandFor(birthDate, operationDate);
+// Lugares ocupados de una sala: inscripciones activas más vacantes vigentes apartadas para la lista de espera.
+const OCCUPIED_SQL = `
+    (SELECT COUNT(*) FROM inscripciones_grupo i JOIN grupos gx ON gx.id = i.grupo_id
+     WHERE gx.sala_id = s.id AND i.fin_at IS NULL) AS inscritos,
+    (SELECT COUNT(*) FROM ofertas_vacante o JOIN grupos gy ON gy.id = o.grupo_id
+     WHERE gy.sala_id = s.id AND o.resultado = 'pendiente' AND o.vence_el >= ?) AS apartados`;
+
+// `permanence: false` para una inscripción nueva o un reingreso (menos de cuatro años).
+export async function loadGroupOptions(db, birthDate, operationDate, { permanence = true } = {}) {
+    const band = ageBandFor(birthDate, operationDate, { permanence });
     if (!band) return [];
     const [rows] = await db.execute(`
         SELECT g.id, g.nombre, g.banda_edad, s.nombre AS sala_nombre,
                s.cupo, u.nombre AS responsable_nombre, u.apellido AS responsable_apellido,
-               (SELECT COUNT(*) FROM inscripciones_grupo i
-                JOIN grupos gx ON gx.id = i.grupo_id
-                WHERE gx.sala_id = s.id AND i.fin_at IS NULL) AS inscritos
+               ${OCCUPIED_SQL}
         FROM grupos g JOIN salas s ON s.id = g.sala_id
         JOIN usuarios u ON u.id = g.responsable_id AND u.rol = 'responsable'
         WHERE g.activo = TRUE AND s.activa = TRUE AND g.banda_edad = ?
         ORDER BY g.nombre, g.id
-    `, [band]);
-    return rows.map((row) => ({ ...row, disponible: Number(row.inscritos) < Number(row.cupo) }));
+    `, [operationDate, band]);
+    return rows.map((row) => ({
+        ...row,
+        ocupados: Number(row.inscritos) + Number(row.apartados),
+        disponible: Number(row.inscritos) + Number(row.apartados) < Number(row.cupo)
+    }));
 }
 
 export class GroupAssignmentError extends Error {
     constructor(message) {
         super(message);
         this.name = 'GroupAssignmentError';
+    }
+}
+
+// Ocupación de la sala dentro de una transacción; `excludeOfferId` descuenta la vacante que se está usando.
+export async function roomOccupancy(db, roomId, date, { excludeOfferId = null } = {}) {
+    const [[row]] = await db.execute(`
+        SELECT
+            (SELECT COUNT(*) FROM inscripciones_grupo i JOIN grupos g ON g.id = i.grupo_id
+             WHERE g.sala_id = ? AND i.fin_at IS NULL) AS inscritos,
+            (SELECT COUNT(*) FROM ofertas_vacante o JOIN grupos g ON g.id = o.grupo_id
+             WHERE g.sala_id = ? AND o.resultado = 'pendiente' AND o.vence_el >= ? AND o.id <> ?) AS apartados
+    `, [roomId, roomId, date, excludeOfferId || 0]);
+    return Number(row.inscritos) + Number(row.apartados);
+}
+
+// Bloquea y valida el grupo destino: activo, con responsable, rango de edad y cupo. Una inscripción nueva
+// (o un reingreso) exige menos de cuatro años; un traslado admite la permanencia hasta el cierre del ciclo.
+export async function lockTargetGroup(db, groupId, birthDate, date, { newEnrollment, excludeOfferId = null }) {
+    const [[target]] = await db.execute(`
+        SELECT g.id, g.nombre, g.banda_edad, g.activo, g.responsable_id, s.id AS sala_id, s.cupo,
+               s.activa AS sala_activa, u.rol AS responsable_rol
+        FROM grupos g JOIN salas s ON s.id = g.sala_id
+        LEFT JOIN usuarios u ON u.id = g.responsable_id
+        WHERE g.id = ? FOR UPDATE
+    `, [groupId]);
+    if (!target || !target.activo || !target.sala_activa || target.responsable_rol !== 'responsable') {
+        throw new GroupAssignmentError('Selecciona un grupo activo con responsable vigente.');
+    }
+    const band = ageBandFor(birthDate, date, { permanence: !newEnrollment });
+    if (!band || band !== target.banda_edad) {
+        throw new GroupAssignmentError(newEnrollment && !band && ageBandFor(birthDate, date)
+            ? 'El menor ya cumplió cuatro años: sólo permanece quien ya estaba inscrito; no admite una inscripción nueva ni un reingreso.'
+            : 'La edad del menor no corresponde al rango del grupo.');
+    }
+    if (await roomOccupancy(db, target.sala_id, date, { excludeOfferId }) >= Number(target.cupo)) {
+        throw new GroupAssignmentError('La sala ya alcanzó su cupo (cuentan las vacantes apartadas para la lista de espera).');
+    }
+    return target;
+}
+
+// Regla de la fila (HU 30 y HU 31): si alguien de la lista de espera puede ocupar hoy un lugar del grupo,
+// la vacante se le ofrece primero; una inscripción directa o un reingreso no se la salta.
+export async function assertNoWaitingQueue(db, target, date) {
+    const waiting = await eligibleWaiting(db, target, date);
+    if (waiting.length) {
+        throw new GroupAssignmentError(`Hay ${waiting.length} ${waiting.length === 1 ? 'solicitud' : 'solicitudes'} en la lista de espera de ${target.nombre} que ya puede ocupar el lugar: ofrece primero la vacante desde Lista de espera.`);
     }
 }
 
@@ -111,19 +155,10 @@ export async function assignChildToGroup(pool, { childId, groupId, actorId, reas
             FROM menores WHERE id = ? FOR UPDATE
         `, [childId]);
         if (!child) throw new GroupAssignmentError('El menor ya no existe.');
-        const [[target]] = await db.execute(`
-            SELECT g.id, g.banda_edad, g.activo, s.id AS sala_id, s.cupo, s.activa AS sala_activa,
-                   u.rol AS responsable_rol
-            FROM grupos g JOIN salas s ON s.id = g.sala_id
-            LEFT JOIN usuarios u ON u.id = g.responsable_id
-            WHERE g.id = ? FOR UPDATE
-        `, [groupId]);
-        if (!target || !target.activo || !target.sala_activa || target.responsable_rol !== 'responsable') {
-            throw new GroupAssignmentError('Selecciona un grupo activo con responsable vigente.');
-        }
-        const band = ageBandFor(child.fecha_nacimiento, date);
-        if (!band || band !== target.banda_edad) {
-            throw new GroupAssignmentError('La edad del menor no corresponde al rango del grupo.');
+        const [[withdrawn]] = await db.execute(
+            'SELECT id FROM bajas_menor WHERE menor_baja_activa = ? LIMIT 1', [childId]);
+        if (withdrawn) {
+            throw new GroupAssignmentError('El menor está dado de baja: usa Reinscribir en su ficha para dejar constancia del reingreso.');
         }
         const [[current]] = await db.execute(`
             SELECT id, grupo_id FROM inscripciones_grupo
@@ -135,14 +170,8 @@ export async function assignChildToGroup(pool, { childId, groupId, actorId, reas
         if (current && !upperText(reason, 255)) {
             throw new GroupAssignmentError('Indica el motivo del cambio de grupo.');
         }
-        const [[occupancy]] = await db.execute(`
-            SELECT COUNT(*) AS total FROM inscripciones_grupo i
-            JOIN grupos g ON g.id = i.grupo_id
-            WHERE g.sala_id = ? AND i.fin_at IS NULL
-        `, [target.sala_id]);
-        if (Number(occupancy.total) >= Number(target.cupo)) {
-            throw new GroupAssignmentError('La sala ya alcanzó su cupo.');
-        }
+        const target = await lockTargetGroup(db, groupId, child.fecha_nacimiento, date, { newEnrollment: !current });
+        if (!current) await assertNoWaitingQueue(db, target, date);
         if (current) {
             await db.execute(`
                 UPDATE inscripciones_grupo SET fin_at = CURRENT_TIMESTAMP, motivo_fin = ?

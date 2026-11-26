@@ -6,6 +6,8 @@ import sharp from 'sharp';
 import bcrypt from 'bcryptjs';
 import { localOperationTime } from '../src/guarderia/rules.js';
 import { migrateAuthorizedPeople } from '../src/guarderia/schema.js';
+import { addDays, addMonths, cycleEndFor, cycleLabel, cycleStartFor } from '../src/guarderia/cycle.js';
+import { mondayOf } from '../src/guarderia/fees.js';
 
 const base = process.env.SMOKE_BASE_URL || 'http://127.0.0.1:3000';
 const email = `qa-guarderia-${randomBytes(5).toString('hex')}@example.test`;
@@ -23,6 +25,10 @@ let secondGroupId = null;
 let babyChildId = null;
 let babyRoomId = null;
 let babyGroupId = null;
+let waitlistChildId = null;
+let ageChildId = null;
+let ageRoomId = null;
+let ageGroupId = null;
 
 async function request(path, { method = 'GET', fields, files } = {}) {
     const headers = cookie ? { Cookie: cookie } : {};
@@ -1319,8 +1325,305 @@ try {
         "SELECT nombre_completo FROM autorizados_menor WHERE menor_id = ? AND lugar = 'tutor1' AND baja_at IS NULL", [secondChildId]);
     assert.equal(legacyRow.nombre_completo, 'NOMBRE ANTERIOR QA');
 
-    console.log(`Smoke OK: recepción, fotos, 5 autorizados, grupos, cupo, traslado, permisos del responsable, jornada, materiales, dosis, receta, historial, dietas, alimentación, enfermería, peso y talla, y entrega del menor (${afterHours ? 'después de las 16:00' : earlyPickup ? 'salida anticipada' : 'en horario'}, restricción, aviso del tutor, devolución de medicamento y DIF).`);
+    // Sprint 7 · HU 29 a HU 33: cuotas, baja con acuse, lista de espera, reingreso y egreso por edad.
+    cookie = adminCookie;
+    await database.execute("UPDATE usuarios SET rol = 'administrador' WHERE email = ?", [email]);
+    const [[adminUser]] = await database.execute('SELECT id FROM usuarios WHERE email = ?', [email]);
+    const profileUrl = `/guarderia/menores/${childId}`;
+    const feesUrl = `/guarderia/menores/${childId}/cuotas`;
+    // Su inscripción vigente empezó tres semanas antes de esta: se cobran 4 semanas de 500 pesos.
+    await database.execute('UPDATE inscripciones_grupo SET inicio_at = ? WHERE menor_id = ? AND fin_at IS NULL',
+        [`${addDays(mondayOf(today), -21)} 08:00:00`, childId]);
+    let profile7 = await request(profileUrl);
+    assert.match(profile7.html, /Continuidad del servicio/);
+    assert.match(profile7.html, /data-form-baja="baja"/);
+    assert.match(profile7.html, /data-cuota-estado="adeudo"/);
+    const paymentsTotal = async () => Number((await database.execute(
+        'SELECT COALESCE(SUM(importe), 0) AS total FROM pagos_cuota WHERE menor_id = ? AND anulado_at IS NULL', [childId]))[0][0].total);
+
+    // HU 32: el operador ve sólo el aviso, sin montos, y no entra al control de cuotas.
+    await database.execute("UPDATE usuarios SET rol = 'operador' WHERE email = ?", [email]);
+    const operatorProfile = await request(profileUrl);
+    assert.match(operatorProfile.html, /Adeudo de cuotas: pasar a administración/);
+    assert.doesNotMatch(operatorProfile.html, /Pagos y prórrogas/);
+    for (const url of ['/guarderia/cuotas', feesUrl, '/guarderia/bajas', '/guarderia/lista-espera']) {
+        assert.equal((await request(url)).response.status, 403, `${url} es sólo del administrador`);
+    }
+    assert.equal((await request(`${profileUrl}/baja`, { method: 'POST', fields: { _csrf: csrf(operatorProfile.html) } })).response.status, 403);
+    await database.execute("UPDATE usuarios SET rol = 'administrador' WHERE email = ?", [email]);
+
+    let feesPage = await request(feesUrl);
+    assert.equal(feesPage.response.status, 200);
+    assert.match(feesPage.html, /data-semanas-cubiertas>0 \/ 4/);
+    await request(`${feesUrl}/pagos`, { method: 'POST', fields: { _csrf: csrf(feesPage.html), importe: 'abc', fecha_pago: today } });
+    assert.equal(await paymentsTotal(), 0, 'Un importe inválido no se registra');
+    await request(`${feesUrl}/pagos`, { method: 'POST', fields: { _csrf: csrf(feesPage.html), importe: '1500', fecha_pago: today, referencia: 'Recibo QA 1' } });
+    assert.equal(await paymentsTotal(), 1500);
+    feesPage = await request(feesUrl);
+    assert.match(feesPage.html, /data-semanas-cubiertas>3 \/ 4/);
+    assert.match(feesPage.html, /data-cuota-estado="adeudo"/);
+    const extensionUrl = `${feesUrl}/prorrogas`;
+    await request(extensionUrl, { method: 'POST', fields: { _csrf: csrf(feesPage.html), plazo: addDays(today, 7), motivo_prorroga: '' } });
+    assert.equal(await countRows('prorrogas_cuota'), 0, 'La prórroga exige motivo');
+    await request(extensionUrl, { method: 'POST', fields: { _csrf: csrf(feesPage.html), plazo: addDays(today, 7), motivo_prorroga: 'Paga el resto la próxima semana QA' } });
+    const [[extensionRow]] = await database.execute(
+        "SELECT importe_adeudado, semanas_adeudadas, DATE_FORMAT(plazo, '%Y-%m-%d') AS plazo, aprobada_por FROM prorrogas_cuota WHERE menor_id = ?", [childId]);
+    assert.deepEqual([Number(extensionRow.importe_adeudado), extensionRow.semanas_adeudadas, extensionRow.plazo, Number(extensionRow.aprobada_por)],
+        [500, 1, addDays(today, 7), Number(adminUser.id)]);
+    await request(extensionUrl, { method: 'POST', fields: { _csrf: csrf(feesPage.html), plazo: addDays(today, 9), motivo_prorroga: 'Otra QA' } });
+    assert.equal(await countRows('prorrogas_cuota'), 1, 'No se apila una segunda prórroga vigente');
+    assert.match((await request(feesUrl)).html, /data-cuota-estado="prorroga"/);
+    await request(`${feesUrl}/pagos`, { method: 'POST', fields: { _csrf: csrf(feesPage.html), importe: '500', fecha_pago: today } });
+    assert.match((await request(feesUrl)).html, /data-cuota-estado="al_corriente"/);
+    const [[lastPayment]] = await database.execute('SELECT id FROM pagos_cuota WHERE menor_id = ? ORDER BY id DESC LIMIT 1', [childId]);
+    await request(`${feesUrl}/pagos/${lastPayment.id}/anular`, { method: 'POST', fields: { _csrf: csrf(feesPage.html) } });
+    assert.equal(await paymentsTotal(), 2000, 'Anular un pago exige motivo');
+    await request(`${feesUrl}/pagos/${lastPayment.id}/anular`, { method: 'POST', fields: { _csrf: csrf(feesPage.html), motivo_anulacion: 'Importe duplicado QA' } });
+    assert.equal(await paymentsTotal(), 1500);
+    feesPage = await request(feesUrl);
+    assert.match(feesPage.html, /Anulado el .*IMPORTE DUPLICADO QA/);
+    assert.match(feesPage.html, /data-cuota-estado="prorroga"/, 'Con la prórroga vigente no aparece como adeudo');
+    assert.match((await request('/guarderia/cuotas')).html, new RegExp(`data-cuota-menor="${childId}" data-cuota-estado="prorroga"`));
+
+    // HU 29: baja con motivo y acuse; termina la inscripción, avisa al responsable sin el motivo y bloquea la recepción.
+    profile7 = await request(profileUrl);
+    const withdrawUrl = `${profileUrl}/baja`;
+    const withdrawalCount = async (id = childId) => Number((await database.execute(
+        'SELECT COUNT(*) AS total FROM bajas_menor WHERE menor_id = ?', [id]))[0][0].total);
+    await request(withdrawUrl, { method: 'POST', fields: { _csrf: csrf(profile7.html), motivo_baja: 'preescolar', acuse_persona: 'tutor1' } });
+    assert.equal(await withdrawalCount(), 0, 'Sin el acuse no hay baja');
+    await request(withdrawUrl, { method: 'POST', fields: { _csrf: csrf(profile7.html), motivo_baja: 'otro', acuse_persona: 'tutor1', acuse_baja: 'on' } });
+    assert.equal(await withdrawalCount(), 0, 'Otro motivo exige el detalle');
+    const withdrawn = await request(withdrawUrl, { method: 'POST', fields: {
+        _csrf: csrf(profile7.html), motivo_baja: 'preescolar', detalle_baja: 'Entra al kínder QA', acuse_persona: 'tutor1', acuse_baja: 'on'
+    } });
+    assert.equal(withdrawn.response.status, 302);
+    const [[withdrawalRow]] = await database.execute(`
+        SELECT tipo, motivo, detalle, DATE_FORMAT(fecha_baja, '%Y-%m-%d') AS fecha_baja, acuse_aceptado, acuse_nombre,
+               grupo_id, registrada_por, reingreso_at
+        FROM bajas_menor WHERE menor_id = ?
+    `, [childId]);
+    assert.deepEqual([withdrawalRow.tipo, withdrawalRow.motivo, withdrawalRow.detalle, withdrawalRow.fecha_baja, withdrawalRow.acuse_aceptado],
+        ['baja', 'preescolar', 'ENTRA AL KÍNDER QA', today, 1]);
+    assert.equal(Number(withdrawalRow.grupo_id), Number(secondGroupId));
+    assert.equal(Number(withdrawalRow.registrada_por), Number(adminUser.id));
+    assert.ok(withdrawalRow.acuse_nombre);
+    const [[endedEnrollment]] = await database.execute(
+        'SELECT COUNT(*) AS activas, MAX(motivo_fin) AS motivo FROM inscripciones_grupo WHERE menor_id = ? AND (fin_at IS NULL OR motivo_fin LIKE ?)', [childId, 'BAJA:%']);
+    assert.equal(endedEnrollment.motivo, 'BAJA: CAMBIO A PREESCOLAR (KÍNDER)');
+    assert.equal(Number((await database.execute('SELECT COUNT(*) AS n FROM inscripciones_grupo WHERE menor_id = ? AND fin_at IS NULL', [childId]))[0][0].n), 0);
+    const [[staffNotice]] = await database.execute(
+        "SELECT id, responsable_id, mensaje FROM avisos_responsable WHERE menor_id = ? AND tipo = 'baja'", [childId]);
+    assert.equal(Number(staffNotice.responsable_id), Number(secondStaff.id));
+    assert.match(staffNotice.mensaje, /ya no asistirá/);
+    assert.doesNotMatch(staffNotice.mensaje, /PREESCOLAR|KÍNDER/, 'El aviso al responsable no lleva el motivo');
+    await request(withdrawUrl, { method: 'POST', fields: { _csrf: csrf(profile7.html), motivo_baja: 'voluntaria', acuse_persona: 'tutor1', acuse_baja: 'on' } });
+    assert.equal(await withdrawalCount(), 1, 'No hay dos bajas abiertas');
+    profile7 = await request(profileUrl);
+    assert.match(profile7.html, /data-baja-activa="baja"/);
+    assert.match(profile7.html, /data-form-reingreso/);
+    assert.doesNotMatch(profile7.html, /Evaluar recepción/);
+    assert.doesNotMatch((await request('/guarderia')).html, new RegExp(`data-search="[^"]* ${childId}"`), 'Un menor dado de baja sale de la lista del día');
+    assert.match((await request('/guarderia/bajas')).html, /data-baja="baja"/);
+    const simulateUrl = `${profileUrl}/simular`;
+    const simulated = await request(simulateUrl, { method: 'POST', fields: {
+        _csrf: csrf(profile7.html), fecha_simulada: today, hora_simulada: '08:30', portador_opcion: 'tutor1'
+    } });
+    assert.match(simulated.html, /se rechazaría la recepción/);
+    assert.match(simulated.html, /dado de baja desde el/);
+    await request(`${profileUrl}/grupo`, { method: 'POST', fields: { _csrf: csrf(profile7.html), grupo_id: String(secondGroupId) } });
+    assert.equal(Number((await database.execute('SELECT COUNT(*) AS n FROM inscripciones_grupo WHERE menor_id = ? AND fin_at IS NULL', [childId]))[0][0].n),
+        0, 'Un menor dado de baja vuelve sólo por reingreso');
+    // El responsable recibe el aviso y lo marca como enterado.
+    cookie = secondStaffCookie;
+    let staffHomeGroups = await request('/guarderia/mis-grupos');
+    assert.match(staffHomeGroups.html, /data-aviso-responsable="baja"/);
+    await request(`/guarderia/mis-grupos/avisos/${staffNotice.id}/enterado`, { method: 'POST', fields: { _csrf: csrf(staffHomeGroups.html) } });
+    assert.ok((await database.execute('SELECT leido_at FROM avisos_responsable WHERE id = ?', [staffNotice.id]))[0][0].leido_at);
+    staffHomeGroups = await request('/guarderia/mis-grupos');
+    assert.doesNotMatch(staffHomeGroups.html, /data-aviso-responsable="baja"/);
+    assert.equal((await request('/guarderia/cuotas')).response.status, 403);
+    cookie = nurseCookie;
+    assert.equal((await request('/guarderia/bajas')).response.status, 403);
+    cookie = adminCookie;
+
+    // HU 31: preinscripción y lista de espera; HU 30: el reingreso respeta la fila.
+    let waitPage = await request('/guarderia/lista-espera');
+    assert.equal(waitPage.response.status, 200);
+    const toddlerBirth = addMonths(today, -27);
+    const waitFields = (overrides = {}) => ({
+        _csrf: csrf(waitPage.html), nacido: 'si', fecha_nacimiento: toddlerBirth, menor_nombre: 'Espera QA',
+        menor_apellido_paterno: 'Fila', contacto_nombre: 'Marta', contacto_apellido_paterno: 'Fila',
+        contacto_relacion: 'MAMÁ', contacto_telefono: '4779990001', grupo_id: String(secondGroupId), turno: 'matutino',
+        ...overrides
+    });
+    const requestRow = async (contact) => (await database.execute(`
+        SELECT id, estado, nacido, DATE_FORMAT(fecha_nacimiento, '%Y-%m-%d') AS fecha_nacimiento, menor_id, turno
+        FROM solicitudes_espera WHERE grupo_id IN (?, ?) AND contacto_nombre = ? ORDER BY id DESC LIMIT 1
+    `, [secondGroupId, babyGroupId, contact]))[0][0];
+    await request('/guarderia/lista-espera', { method: 'POST', fields: waitFields({ contacto_telefono: '123' }) });
+    assert.equal(await requestRow('MARTA'), undefined, 'El teléfono de contacto exige 10 dígitos');
+    await request('/guarderia/lista-espera', { method: 'POST', fields: waitFields() });
+    const firstRequest = await requestRow('MARTA');
+    assert.deepEqual([firstRequest.estado, firstRequest.nacido, firstRequest.turno], ['en_espera', 1, 'matutino']);
+    await request('/guarderia/lista-espera', { method: 'POST', fields: waitFields({ contacto_nombre: 'Lucía', menor_nombre: 'Segunda QA', contacto_telefono: '4779990002' }) });
+    const secondRequest = await requestRow('LUCÍA');
+    const reentryUrl = `${profileUrl}/reingreso`;
+    await request(reentryUrl, { method: 'POST', fields: { _csrf: csrf(profile7.html), grupo_id: String(secondGroupId), observacion_reingreso: 'Regresa QA' } });
+    assert.equal((await database.execute('SELECT reingreso_at FROM bajas_menor WHERE menor_id = ?', [childId]))[0][0].reingreso_at,
+        null, 'Con familias en espera que ya pueden ocupar el lugar, el reingreso no se salta la fila');
+    // Reserva de un bebé por nacer: desde cuatro meses antes del nacimiento previsto.
+    const unbornFields = waitFields({ nacido: 'no', fecha_nacimiento: addMonths(today, 5), menor_nombre: '', menor_apellido_paterno: '',
+        contacto_nombre: 'Paola', contacto_telefono: '4779990003', grupo_id: String(babyGroupId) });
+    await request('/guarderia/lista-espera', { method: 'POST', fields: unbornFields });
+    assert.equal(await requestRow('PAOLA'), undefined, 'Más de cuatro meses antes del nacimiento no se reserva');
+    await request('/guarderia/lista-espera', { method: 'POST', fields: { ...unbornFields, fecha_nacimiento: addMonths(today, 3) } });
+    const unbornRequest = await requestRow('PAOLA');
+    assert.deepEqual([unbornRequest.estado, unbornRequest.nacido], ['en_espera', 0]);
+    const offersFor = async (requestId) => (await database.execute(`
+        SELECT resultado, DATE_FORMAT(vence_el, '%Y-%m-%d') AS vence_el FROM ofertas_vacante WHERE solicitud_id = ? ORDER BY id
+    `, [requestId]))[0];
+    const offerUrl = (group) => `/guarderia/lista-espera/grupos/${group}/ofrecer`;
+    await request(offerUrl(babyGroupId), { method: 'POST', fields: { _csrf: csrf(waitPage.html) } });
+    assert.equal((await offersFor(unbornRequest.id)).length, 0, 'Un bebé por nacer no recibe vacante');
+    await request(`/guarderia/lista-espera/${unbornRequest.id}/nacimiento`, { method: 'POST', fields: {
+        _csrf: csrf(waitPage.html), fecha_nacimiento: addDays(today, -10), menor_nombre: 'Bebé QA', menor_apellido_paterno: 'Fila'
+    } });
+    const bornRequest = await requestRow('PAOLA');
+    assert.deepEqual([bornRequest.nacido, bornRequest.fecha_nacimiento], [1, addDays(today, -10)]);
+    await request(offerUrl(babyGroupId), { method: 'POST', fields: { _csrf: csrf(waitPage.html) } });
+    assert.equal((await offersFor(unbornRequest.id)).length, 0, 'Antes de los 30 días no se ofrece vacante');
+    // La vacante va al primero de la fila; si la rechaza pierde su turno y pasa al siguiente.
+    await request(offerUrl(secondGroupId), { method: 'POST', fields: { _csrf: csrf(waitPage.html) } });
+    assert.deepEqual(await offersFor(firstRequest.id), [{ resultado: 'pendiente', vence_el: addDays(today, 3) }]);
+    assert.equal((await requestRow('MARTA')).estado, 'vacante_ofrecida');
+    assert.equal((await offersFor(secondRequest.id)).length, 0);
+    waitPage = await request('/guarderia/lista-espera');
+    assert.match(waitPage.html, new RegExp(`data-solicitud="${firstRequest.id}" data-estado="vacante_ofrecida"`));
+    await request(`/guarderia/lista-espera/${firstRequest.id}/rechazar`, { method: 'POST', fields: { _csrf: csrf(waitPage.html) } });
+    assert.equal((await requestRow('MARTA')).estado, 'rechazada');
+    assert.equal((await offersFor(firstRequest.id))[0].resultado, 'rechazada');
+    await request(offerUrl(secondGroupId), { method: 'POST', fields: { _csrf: csrf(waitPage.html) } });
+    assert.equal((await offersFor(secondRequest.id))[0].resultado, 'pendiente');
+    // Aceptó: se completa la ficha precargada y en la misma transacción queda inscrito en el grupo ofrecido.
+    const acceptedForm = await request(`/guarderia/menores/nuevo?solicitud=${secondRequest.id}`);
+    assert.equal(acceptedForm.response.status, 200);
+    assert.match(acceptedForm.html, new RegExp(`data-solicitud-espera="${secondRequest.id}"`));
+    assert.match(acceptedForm.html, /value="SEGUNDA QA"/);
+    assert.match(acceptedForm.html, /value="LUCÍA"/);
+    const enrolledFromList = await request('/guarderia/menores', { method: 'POST', fields: {
+        _csrf: csrf(acceptedForm.html), solicitud_id: String(secondRequest.id), nombre: 'Segunda QA', apellido_paterno: 'Fila',
+        fecha_nacimiento: toddlerBirth, calle: 'Av. Álamos', numero_exterior: '14', codigo_postal: '37000',
+        colonia: 'Centro', municipio: 'León', estado: 'Guanajuato',
+        tutor1_nombre: 'Lucía', tutor1_apellido_paterno: 'Fila', tutor1_telefono: '4779990002', tutor1_relacion: 'MAMÁ'
+    } });
+    assert.equal(enrolledFromList.response.status, 302);
+    waitlistChildId = Number(enrolledFromList.response.headers.get('location').split('/').pop());
+    assert.ok(waitlistChildId);
+    const enrolledRequest = await requestRow('LUCÍA');
+    assert.deepEqual([enrolledRequest.estado, Number(enrolledRequest.menor_id)], ['inscrita', waitlistChildId]);
+    assert.equal((await offersFor(secondRequest.id))[0].resultado, 'aceptada');
+    const [[listEnrollment]] = await database.execute('SELECT grupo_id FROM inscripciones_grupo WHERE menor_id = ? AND fin_at IS NULL', [waitlistChildId]);
+    assert.equal(Number(listEnrollment.grupo_id), Number(secondGroupId));
+    // Una vacante sin respuesta en 3 días vence y la solicitud pierde su turno; mientras está vigente aparta el cupo.
+    await request('/guarderia/lista-espera', { method: 'POST', fields: waitFields({ contacto_nombre: 'Elsa', menor_nombre: 'Tercera QA', contacto_telefono: '4779990004' }) });
+    const thirdRequest = await requestRow('ELSA');
+    await request(offerUrl(secondGroupId), { method: 'POST', fields: { _csrf: csrf(waitPage.html) } });
+    assert.equal((await offersFor(thirdRequest.id))[0].resultado, 'pendiente');
+    assert.match((await request('/guarderia/grupos')).html, /1 lugar apartado para la lista de espera/);
+    await request(reentryUrl, { method: 'POST', fields: { _csrf: csrf(profile7.html), grupo_id: String(secondGroupId), observacion_reingreso: 'Regresa QA' } });
+    assert.equal((await database.execute('SELECT reingreso_at FROM bajas_menor WHERE menor_id = ?', [childId]))[0][0].reingreso_at,
+        null, 'La vacante ofrecida aparta el último lugar de la sala');
+    await database.execute("UPDATE ofertas_vacante SET vence_el = ? WHERE solicitud_id = ? AND resultado = 'pendiente'", [addDays(today, -1), thirdRequest.id]);
+    waitPage = await request('/guarderia/lista-espera');
+    assert.equal((await requestRow('ELSA')).estado, 'vencida');
+    assert.equal((await offersFor(thirdRequest.id))[0].resultado, 'vencida');
+    assert.match(waitPage.html, /data-solicitud-cerrada="vencida"/);
+    // HU 30: sin nadie elegible en la fila y con lugar libre, el reingreso procede y deja constancia.
+    await request(reentryUrl, { method: 'POST', fields: { _csrf: csrf(profile7.html), grupo_id: String(secondGroupId) } });
+    assert.equal((await database.execute('SELECT reingreso_at FROM bajas_menor WHERE menor_id = ?', [childId]))[0][0].reingreso_at,
+        null, 'El reingreso exige su motivo');
+    const reentered = await request(reentryUrl, { method: 'POST', fields: { _csrf: csrf(profile7.html), grupo_id: String(secondGroupId), observacion_reingreso: 'La familia regresó QA' } });
+    assert.equal(reentered.response.status, 302);
+    const [[reentryRow]] = await database.execute(`
+        SELECT b.reingreso_at, b.reingreso_observacion, b.reingreso_inscripcion_id, i.grupo_id, i.fin_at
+        FROM bajas_menor b JOIN inscripciones_grupo i ON i.id = b.reingreso_inscripcion_id WHERE b.menor_id = ?
+    `, [childId]);
+    assert.ok(reentryRow.reingreso_at);
+    assert.deepEqual([reentryRow.reingreso_observacion, Number(reentryRow.grupo_id), reentryRow.fin_at],
+        ['LA FAMILIA REGRESÓ QA', Number(secondGroupId), null]);
+    assert.equal(Number((await database.execute("SELECT COUNT(*) AS n FROM avisos_responsable WHERE menor_id = ? AND tipo = 'reingreso'", [childId]))[0][0].n), 1);
+    profile7 = await request(profileUrl);
+    assert.doesNotMatch(profile7.html, /data-baja-activa/);
+    assert.match(profile7.html, /Historial de bajas y reingresos \(1\)/);
+    assert.match(profile7.html, /Reingresó el .*LA FAMILIA REGRESÓ QA/);
+
+    // HU 33: quien cumple cuatro años dentro del ciclo permanece hasta el 31 de julio y luego egresa.
+    const cycleStart = cycleStartFor(today);
+    const [ageRoom] = await database.execute('INSERT INTO salas (nombre, cupo) VALUES (?, 3)', [`SALA QA ${randomBytes(4).toString('hex')}`.toUpperCase()]);
+    ageRoomId = ageRoom.insertId;
+    const [ageGroup] = await database.execute(`
+        INSERT INTO grupos (nombre, banda_edad, sala_id, responsable_id) VALUES (?, 'TRES_CUATRO', ?, ?)
+    `, [`GRUPO QA ${randomBytes(4).toString('hex')}`.toUpperCase(), ageRoomId, staff.id]);
+    ageGroupId = ageGroup.insertId;
+    const [ageChild] = await database.execute(`
+        INSERT INTO menores (nombre, apellidos, apellido_paterno, fecha_nacimiento) VALUES ('EGRESO QA', 'EDAD', 'EDAD', ?)
+    `, [addMonths(cycleStart, -48)]);
+    ageChildId = ageChild.insertId;
+    await database.execute(`
+        INSERT INTO autorizados_menor (menor_id, lugar, nombre, apellido_paterno, nombre_completo, relacion, telefono)
+        VALUES (?, 'tutor1', 'TUTORA', 'EGRESO', 'TUTORA EGRESO QA', 'MAMÁ', '4779990005')
+    `, [ageChildId]);
+    const ageUrl = `/guarderia/menores/${ageChildId}`;
+    let ageProfile = await request(ageUrl);
+    await request(`${ageUrl}/grupo`, { method: 'POST', fields: { _csrf: csrf(ageProfile.html), grupo_id: String(ageGroupId) } });
+    assert.equal(Number((await database.execute('SELECT COUNT(*) AS n FROM inscripciones_grupo WHERE menor_id = ?', [ageChildId]))[0][0].n),
+        0, 'Con cuatro años cumplidos no admite una inscripción nueva');
+    // Ya estaba inscrito antes de cumplirlos: permanece.
+    await database.execute('INSERT INTO inscripciones_grupo (menor_id, grupo_id, inicio_at) VALUES (?, ?, ?)', [ageChildId, ageGroupId, `${addDays(cycleStart, -60)} 08:00:00`]);
+    ageProfile = await request(ageUrl);
+    assert.match(ageProfile.html, /data-egreso-edad="permanencia"/);
+    assert.match(ageProfile.html, /data-form-baja="egreso_edad"/);
+    const ageSimulation = (date) => request(`${ageUrl}/simular`, { method: 'POST', fields: {
+        _csrf: csrf(ageProfile.html), fecha_simulada: date, hora_simulada: '08:30', portador_opcion: 'tutor1'
+    } });
+    assert.match((await ageSimulation(today)).html, /se aceptaría la recepción/);
+    const afterClose = await ageSimulation(addDays(cycleEndFor(today), 1));
+    assert.match(afterClose.html, /se rechazaría la recepción/);
+    assert.match(afterClose.html, /corresponde su egreso por edad/);
+    assert.match((await request('/guarderia/bajas')).html, new RegExp(`data-egreso="permanencia"[\\s\\S]*EGRESO QA EDAD`));
+    await request(`${ageUrl}/egreso`, { method: 'POST', fields: { _csrf: csrf(ageProfile.html), acuse_persona: 'tutor1', acuse_baja: 'on' } });
+    const [[ageExitRow]] = await database.execute('SELECT tipo, motivo, detalle, ciclo FROM bajas_menor WHERE menor_id = ?', [ageChildId]);
+    assert.deepEqual([ageExitRow.tipo, ageExitRow.motivo, ageExitRow.ciclo], ['egreso_edad', 'edad', cycleLabel(today)]);
+    assert.match(ageExitRow.detalle, /CUMPLIÓ CUATRO AÑOS/);
+    assert.equal((await database.execute('SELECT motivo_fin FROM inscripciones_grupo WHERE menor_id = ?', [ageChildId]))[0][0].motivo_fin, 'EGRESO POR EDAD');
+    assert.equal(Number((await database.execute("SELECT COUNT(*) AS n FROM avisos_responsable WHERE menor_id = ? AND tipo = 'egreso_edad' AND responsable_id = ?", [ageChildId, staff.id]))[0][0].n), 1);
+    await request(`${ageUrl}/reingreso`, { method: 'POST', fields: { _csrf: csrf(ageProfile.html), grupo_id: String(ageGroupId), observacion_reingreso: 'QA' } });
+    assert.equal((await database.execute('SELECT reingreso_at FROM bajas_menor WHERE menor_id = ?', [ageChildId]))[0][0].reingreso_at,
+        null, 'Un egresado por edad no se reinscribe');
+    assert.match((await request(ageUrl)).html, /data-baja-activa="egreso_edad"/);
+
+    console.log(`Smoke OK: recepción, fotos, 5 autorizados, grupos, cupo, traslado, permisos del responsable, jornada, materiales, dosis, receta, historial, dietas, alimentación, enfermería, peso y talla, y entrega del menor (${afterHours ? 'después de las 16:00' : earlyPickup ? 'salida anticipada' : 'en horario'}, restricción, aviso del tutor, devolución de medicamento y DIF), y Sprint 7 (cuotas con prórroga, baja con acuse y aviso, lista de espera, reingreso que respeta la fila y egreso por edad).`);
 } finally {
+    // Sprint 7: lista de espera, bajas, avisos y cuotas de los menores y grupos QA (sin borrado en cascada).
+    const qaGroups = [groupId, secondGroupId, babyGroupId, ageGroupId].filter(Boolean);
+    if (qaGroups.length) {
+        const marks = qaGroups.map(() => '?').join(', ');
+        await database.execute(`DELETE o FROM ofertas_vacante o JOIN solicitudes_espera s ON s.id = o.solicitud_id
+            WHERE s.grupo_id IN (${marks}) OR o.grupo_id IN (${marks})`, [...qaGroups, ...qaGroups]);
+        await database.execute(`DELETE FROM solicitudes_espera WHERE grupo_id IN (${marks})`, qaGroups);
+    }
+    for (const id of [childId, secondChildId, babyChildId, waitlistChildId, ageChildId].filter(Boolean)) {
+        for (const table of ['avisos_responsable', 'pagos_cuota', 'prorrogas_cuota', 'bajas_menor']) {
+            await database.execute(`DELETE FROM ${table} WHERE menor_id = ?`, [id]);
+        }
+    }
+    for (const id of [waitlistChildId, ageChildId].filter(Boolean)) {
+        await database.execute('DELETE FROM inscripciones_grupo WHERE menor_id = ?', [id]);
+        await database.execute('DELETE FROM menores WHERE id = ?', [id]);
+    }
+    if (ageGroupId) await database.execute('DELETE FROM grupos WHERE id = ?', [ageGroupId]);
+    if (ageRoomId) await database.execute('DELETE FROM salas WHERE id = ?', [ageRoomId]);
     // Sprint 5 y 6: primero lo que depende de menores, recepciones y grupos sin borrado en cascada.
     for (const id of [childId, secondChildId, babyChildId].filter(Boolean)) {
         await database.execute('DELETE FROM entregas WHERE menor_id = ?', [id]);

@@ -23,14 +23,18 @@ test('la hora operativa se calcula en Ciudad de México', () => {
         { date: '2026-10-10', time: '08:00:00' });
 });
 
-test('admite desde los 30 días, pero no a los 29 ni en el cuarto cumpleaños', () => {
+test('admite desde los 30 días y, si cumple cuatro años dentro del ciclo, hasta el 31 de julio (HU 33)', () => {
     assert.equal(decide({ birthDate: '2026-09-10' }).accepted, true);
     assert.match(decide({ birthDate: '2026-09-11' }).reasons.join(' '), /30 días/);
     const newborn = decide({ birthDate: '2026-10-06', operationDate: '2026-10-15' });
     assert.equal(newborn.accepted, false);
     assert.match(newborn.reasons.join(' '), /30 días/);
-    assert.match(decide({ birthDate: '2022-10-10' }).reasons.join(' '), /cuatro años/);
-    assert.equal(decide({ birthDate: '2022-10-11' }).accepted, true);
+    // Ciclo del 1 de agosto de 2026 al 31 de julio de 2027: quien cumple cuatro dentro del ciclo permanece.
+    assert.equal(decide({ birthDate: '2022-10-10' }).accepted, true);
+    assert.equal(decide({ birthDate: '2022-08-01' }).accepted, true);
+    assert.match(decide({ birthDate: '2022-07-31' }).reasons.join(' '), /cuatro años.*egreso por edad/);
+    assert.equal(decide({ birthDate: '2023-04-10', operationDate: '2027-07-31' }).accepted, true);
+    assert.match(decide({ birthDate: '2023-04-10', operationDate: '2027-08-01' }).reasons.join(' '), /ciclo cerró el 2027-07-31/);
 });
 
 test('acepta exactamente a las 09:00 y rechaza después', () => {

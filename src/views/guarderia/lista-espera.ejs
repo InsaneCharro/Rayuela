@@ -1,0 +1,163 @@
+<%- include('_top') %>
+
+<header class="d-flex flex-wrap align-items-end justify-content-between gap-3 mb-4">
+    <div>
+        <div class="page-eyebrow">Administración · preinscripciones</div>
+        <h1 class="page-title">Lista de espera</h1>
+        <p class="page-description">Cada grupo tiene su fila, en orden de solicitud. Una vacante se ofrece al primero que puede ocuparla hoy (nacimiento confirmado, 30 días cumplidos y edad del grupo); la familia tiene <%= diasRespuesta %> días para responder. Si la rechaza o no contesta, la solicitud pierde su turno.</p>
+    </div>
+    <a class="btn btn-primary px-4" href="#nueva-solicitud"><i class="bi bi-plus-lg me-2" aria-hidden="true"></i>Nueva solicitud</a>
+</header>
+
+<% if (flash) { %><div class="alert alert-<%= flash.type %>" role="status"><%= flash.message %></div><% } %>
+
+<% if (!queues.length) { %>
+    <section class="content-card p-4 mb-4"><p class="mb-0 text-secondary">No hay grupos activos con responsable. Crea uno en Salas y grupos para recibir solicitudes.</p></section>
+<% } %>
+
+<% for (const grupo of queues.filter((item) => item.solicitudes.length)) { %>
+    <section class="content-card p-4 mb-4" aria-labelledby="fila-<%= grupo.id %>" data-fila-grupo="<%= grupo.id %>">
+        <div class="d-flex flex-wrap justify-content-between align-items-start gap-3">
+            <div>
+                <span class="section-kicker"><%= grupo.sala_nombre %> · <%= etiquetaBanda(grupo.banda_edad) %></span>
+                <h2 class="h4 mb-1" id="fila-<%= grupo.id %>"><%= grupo.nombre %></h2>
+                <small class="text-secondary">Cupo <%= grupo.cupo %> · <%= grupo.inscritos %> <%= plural(grupo.inscritos, 'inscrito', 'inscritos') %> · <%= grupo.apartados %> <%= plural(grupo.apartados, 'vacante ofrecida', 'vacantes ofrecidas') %> · <strong data-libres="<%= grupo.libres %>"><%= grupo.libres %> <%= plural(grupo.libres, 'lugar libre', 'lugares libres') %></strong></small>
+            </div>
+            <div class="text-md-end ms-md-auto">
+                <form action="/guarderia/lista-espera/grupos/<%= grupo.id %>/ofrecer" method="post">
+                    <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+                    <button class="btn btn-primary" type="submit" <%= grupo.libres && grupo.siguiente ? '' : 'disabled' %>><i class="bi bi-megaphone me-1" aria-hidden="true"></i>Ofrecer vacante</button>
+                </form>
+                <small class="d-block text-secondary mt-1"><%= grupo.siguiente ? `Siguiente en la fila: ${nombreSolicitud(grupo.siguiente)}` : grupo.solicitudes.length ? 'Nadie en la fila puede ocupar hoy un lugar.' : 'Sin solicitudes en espera.' %><%= grupo.siguiente && !grupo.libres ? ' · sin lugar libre' : '' %></small>
+            </div>
+        </div>
+        <% if (grupo.solicitudes.length) { %>
+            <div class="table-responsive mt-3">
+                <table class="table table-modern align-middle mb-0">
+                    <thead><tr><th>#</th><th>Solicitud</th><th>Menor</th><th>Contacto</th><th>Estado</th><th class="text-end">Acciones</th></tr></thead>
+                    <tbody>
+                        <% for (const solicitud of grupo.solicitudes) { const estado = estadosSolicitud[solicitud.estado]; %>
+                            <tr data-solicitud="<%= solicitud.id %>" data-estado="<%= solicitud.estado %>">
+                                <td class="fw-bold"><%= solicitud.posicion %></td>
+                                <td class="text-nowrap"><%= solicitud.solicitada_at.slice(0, 16) %><br><small class="text-secondary">Turno <%= turnos[solicitud.turno] %></small></td>
+                                <td><strong><%= nombreSolicitud(solicitud) %></strong><br><small class="text-secondary"><%= Number(solicitud.nacido) ? `Nació el ${solicitud.fecha_nacimiento}` : `Nacimiento previsto: ${solicitud.fecha_nacimiento}` %></small><% if (solicitud.observaciones) { %><small class="d-block text-secondary"><%= solicitud.observaciones %></small><% } %></td>
+                                <td><%= solicitud.contacto_nombre %> <%= solicitud.contacto_apellido_paterno %> <%= solicitud.contacto_apellido_materno || '' %><br><small class="text-secondary"><%= solicitud.contacto_relacion %> · tel. <%= solicitud.contacto_telefono %></small></td>
+                                <td><span class="badge text-bg-<%= estado.color %>"><%= estado.label %></span>
+                                    <% if (solicitud.estado === 'vacante_ofrecida') { %><small class="d-block text-secondary mt-1">Responde a más tardar el <%= solicitud.oferta_vence %></small><% } %>
+                                    <% if (solicitud.impedimento) { %><small class="d-block text-warning-emphasis mt-1"><%= solicitud.impedimento %></small><% } %>
+                                </td>
+                                <td class="text-end">
+                                    <div class="d-flex flex-column align-items-end gap-1">
+                                        <% if (solicitud.estado === 'vacante_ofrecida') { %>
+                                            <a class="btn btn-sm btn-success" href="/guarderia/menores/nuevo?solicitud=<%= solicitud.id %>">Aceptó: completar ficha</a>
+                                            <form action="/guarderia/lista-espera/<%= solicitud.id %>/rechazar" method="post"><input type="hidden" name="_csrf" value="<%= csrfToken %>"><button class="btn btn-sm btn-outline-secondary" type="submit">Rechazó la vacante</button></form>
+                                        <% } %>
+                                        <% if (solicitud.estado === 'en_espera' && !Number(solicitud.nacido)) { %>
+                                            <details class="text-start"><summary class="small">Registrar nacimiento</summary>
+                                                <form action="/guarderia/lista-espera/<%= solicitud.id %>/nacimiento" method="post" class="mt-2" style="min-width: 16rem">
+                                                    <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+                                                    <label class="form-label small" for="nac_fecha_<%= solicitud.id %>">Fecha real</label><input class="form-control form-control-sm mb-1" id="nac_fecha_<%= solicitud.id %>" name="fecha_nacimiento" type="date" max="<%= today %>" required>
+                                                    <label class="form-label small" for="nac_nombre_<%= solicitud.id %>">Nombre</label><input class="form-control form-control-sm mb-1" id="nac_nombre_<%= solicitud.id %>" name="menor_nombre" maxlength="120" required>
+                                                    <label class="form-label small" for="nac_ap_<%= solicitud.id %>">Apellido paterno</label><input class="form-control form-control-sm mb-1" id="nac_ap_<%= solicitud.id %>" name="menor_apellido_paterno" maxlength="100" value="<%= solicitud.contacto_apellido_paterno %>" required>
+                                                    <label class="form-label small" for="nac_am_<%= solicitud.id %>">Apellido materno</label><input class="form-control form-control-sm mb-2" id="nac_am_<%= solicitud.id %>" name="menor_apellido_materno" maxlength="100">
+                                                    <button class="btn btn-sm btn-primary" type="submit">Guardar nacimiento</button>
+                                                </form>
+                                            </details>
+                                        <% } %>
+                                        <% if (solicitud.estado === 'en_espera' && solicitud.ajusteGrupo) { %>
+                                            <details class="text-start"><summary class="small text-warning-emphasis">Cambiar de grupo</summary>
+                                                <form action="/guarderia/lista-espera/<%= solicitud.id %>/grupo" method="post" class="mt-2">
+                                                    <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+                                                    <small class="d-block text-secondary mb-1"><%= solicitud.ajusteGrupo %></small>
+                                                    <select class="form-select form-select-sm mb-1" name="grupo_id" required aria-label="Nuevo grupo"><% for (const opcion of groups) { %><option value="<%= opcion.id %>"><%= opcion.nombre %> · <%= etiquetaBanda(opcion.banda_edad) %></option><% } %></select>
+                                                    <button class="btn btn-sm btn-outline-primary" type="submit">Mover conservando su fecha</button>
+                                                </form>
+                                            </details>
+                                        <% } %>
+                                        <details class="text-start"><summary class="small text-danger">Cancelar</summary>
+                                            <form action="/guarderia/lista-espera/<%= solicitud.id %>/cancelar" method="post" class="mt-2">
+                                                <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+                                                <input class="form-control form-control-sm mb-1" name="motivo" maxlength="200" placeholder="Motivo" required aria-label="Motivo de la cancelación">
+                                                <button class="btn btn-sm btn-outline-danger" type="submit">Cancelar solicitud</button>
+                                            </form>
+                                        </details>
+                                    </div>
+                                </td>
+                            </tr>
+                        <% } %>
+                    </tbody>
+                </table>
+            </div>
+        <% } else { %><p class="text-secondary small mt-3 mb-0">Nadie espera un lugar en este grupo.</p><% } %>
+    </section>
+<% } %>
+
+<% const sinFila = queues.filter((item) => !item.solicitudes.length); %>
+<% if (sinFila.length) { %>
+    <section class="content-card p-4 mb-4" aria-labelledby="sin-fila-heading">
+        <h2 class="h5 fw-bold" id="sin-fila-heading">Grupos sin solicitudes en espera</h2>
+        <div class="table-responsive">
+            <table class="table table-modern align-middle mb-0">
+                <thead><tr><th>Grupo</th><th>Rango de edad</th><th class="text-end">Cupo</th><th class="text-end">Inscritos</th><th class="text-end">Vacantes ofrecidas</th><th class="text-end">Libres</th></tr></thead>
+                <tbody>
+                    <% for (const grupo of sinFila) { %>
+                        <tr data-fila-grupo="<%= grupo.id %>"><td><strong><%= grupo.nombre %></strong><br><small class="text-secondary"><%= grupo.sala_nombre %></small></td><td><%= etiquetaBanda(grupo.banda_edad) %></td><td class="text-end"><%= grupo.cupo %></td><td class="text-end"><%= grupo.inscritos %></td><td class="text-end"><%= grupo.apartados %></td><td class="text-end fw-semibold"><%= grupo.libres %></td></tr>
+                    <% } %>
+                </tbody>
+            </table>
+        </div>
+    </section>
+<% } %>
+
+<% if (sinGrupoActivo.length) { %>
+    <section class="content-card p-4 mb-4" aria-labelledby="sin-grupo-heading">
+        <h2 class="h5 fw-bold" id="sin-grupo-heading">Solicitudes de un grupo que ya no está activo</h2>
+        <ul class="list-unstyled mb-0">
+            <% for (const solicitud of sinGrupoActivo) { %>
+                <li class="border-top py-2 d-flex flex-wrap justify-content-between gap-2"><span><%= nombreSolicitud(solicitud) %> · pidió <%= solicitud.grupo_nombre %> el <%= solicitud.solicitada_at.slice(0, 10) %></span>
+                    <form action="/guarderia/lista-espera/<%= solicitud.id %>/grupo" method="post" class="d-flex gap-2"><input type="hidden" name="_csrf" value="<%= csrfToken %>"><select class="form-select form-select-sm" name="grupo_id" required aria-label="Nuevo grupo"><% for (const opcion of groups) { %><option value="<%= opcion.id %>"><%= opcion.nombre %></option><% } %></select><button class="btn btn-sm btn-outline-primary text-nowrap" type="submit">Mover</button></form>
+                </li>
+            <% } %>
+        </ul>
+    </section>
+<% } %>
+
+<% const b = borrador || {}; %>
+<section class="content-card p-4 mb-4" aria-labelledby="nueva-solicitud">
+    <h2 class="h5 form-step-title" id="nueva-solicitud"><span class="form-step-title__number"><i class="bi bi-hourglass-top" aria-hidden="true"></i></span>Nueva preinscripción</h2>
+    <p class="text-secondary small">Se puede apartar lugar desde <%= mesesReserva %> meses antes del nacimiento previsto. La fecha de solicitud la pone el sistema y define el orden en la fila.</p>
+    <form action="/guarderia/lista-espera" method="post" class="row g-3" data-form-espera>
+        <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+        <fieldset class="col-12">
+            <legend class="form-label fw-semibold fs-6">¿El menor ya nació?</legend>
+            <div class="form-check form-check-inline"><input class="form-check-input" type="radio" name="nacido" id="nacido_si" value="si" <%= b.nacido !== false ? 'checked' : '' %>><label class="form-check-label" for="nacido_si">Ya nació</label></div>
+            <div class="form-check form-check-inline"><input class="form-check-input" type="radio" name="nacido" id="nacido_no" value="no" <%= b.nacido === false ? 'checked' : '' %>><label class="form-check-label" for="nacido_no">Aún no nace (embarazo)</label></div>
+        </fieldset>
+        <div class="col-md-4"><label class="form-label" for="espera_fecha">Fecha de nacimiento (real o prevista)</label><input class="form-control" id="espera_fecha" name="fecha_nacimiento" type="date" value="<%= b.fecha_nacimiento || '' %>" required></div>
+        <div class="col-md-4"><label class="form-label" for="espera_nombre">Nombre del menor <span class="text-secondary">(si ya nació)</span></label><input class="form-control" id="espera_nombre" name="menor_nombre" maxlength="120" value="<%= b.menor_nombre || '' %>"></div>
+        <div class="col-md-2"><label class="form-label" for="espera_ap">Apellido paterno</label><input class="form-control" id="espera_ap" name="menor_apellido_paterno" maxlength="100" value="<%= b.menor_apellido_paterno || '' %>"></div>
+        <div class="col-md-2"><label class="form-label" for="espera_am">Apellido materno</label><input class="form-control" id="espera_am" name="menor_apellido_materno" maxlength="100" value="<%= b.menor_apellido_materno || '' %>"></div>
+        <div class="col-md-4"><label class="form-label" for="contacto_nombre">Nombre del contacto</label><input class="form-control" id="contacto_nombre" name="contacto_nombre" maxlength="60" value="<%= b.contacto_nombre || '' %>" required></div>
+        <div class="col-md-4"><label class="form-label" for="contacto_ap">Apellido paterno</label><input class="form-control" id="contacto_ap" name="contacto_apellido_paterno" maxlength="48" value="<%= b.contacto_apellido_paterno || '' %>" required></div>
+        <div class="col-md-4"><label class="form-label" for="contacto_am">Apellido materno</label><input class="form-control" id="contacto_am" name="contacto_apellido_materno" maxlength="48" value="<%= b.contacto_apellido_materno || '' %>"></div>
+        <div class="col-md-4"><label class="form-label" for="contacto_relacion">Relación con el menor</label><select class="form-select" id="contacto_relacion" name="contacto_relacion" required><option value="">Selecciona</option><% for (const relacion of relacionesTutor) { %><option value="<%= relacion %>" <%= b.contacto_relacion === relacion ? 'selected' : '' %>><%= relacion %></option><% } %></select></div>
+        <div class="col-md-4"><label class="form-label" for="contacto_telefono">Teléfono (10 dígitos)</label><input class="form-control" id="contacto_telefono" name="contacto_telefono" inputmode="numeric" maxlength="14" value="<%= b.contacto_telefono || '' %>" required></div>
+        <div class="col-md-4"><label class="form-label" for="espera_turno">Turno</label><select class="form-select" id="espera_turno" name="turno" required><% for (const [clave, etiqueta] of Object.entries(turnos)) { %><option value="<%= clave %>" <%= b.turno === clave ? 'selected' : '' %>><%= etiqueta %></option><% } %></select></div>
+        <div class="col-md-6"><label class="form-label" for="espera_grupo">Grupo solicitado</label><select class="form-select" id="espera_grupo" name="grupo_id" required><option value="">Selecciona</option><% for (const opcion of groups) { %><option value="<%= opcion.id %>" <%= Number(b.grupo_id) === Number(opcion.id) ? 'selected' : '' %>><%= opcion.nombre %> · <%= etiquetaBanda(opcion.banda_edad) %></option><% } %></select><small class="text-secondary">Debe corresponder a su edad al ingresar (desde los 30 días).</small></div>
+        <div class="col-md-6"><label class="form-label" for="espera_obs">Observaciones</label><input class="form-control" id="espera_obs" name="observaciones" maxlength="500" value="<%= b.observaciones || '' %>"></div>
+        <div class="col-12"><button class="btn btn-primary" type="submit">Registrar solicitud</button></div>
+    </form>
+</section>
+
+<% if (cerradas.length) { %>
+    <section class="content-card p-4" aria-labelledby="cerradas-heading">
+        <h2 class="h5 fw-bold" id="cerradas-heading">Solicitudes cerradas (últimos 60 días)</h2>
+        <ul class="list-unstyled mb-0 small">
+            <% for (const solicitud of cerradas) { const estado = estadosSolicitud[solicitud.estado]; %>
+                <li class="border-top py-2" data-solicitud-cerrada="<%= solicitud.estado %>"><span class="badge text-bg-<%= estado.color %> me-1"><%= estado.label %></span><%= nombreSolicitud(solicitud) %> · <%= solicitud.grupo_nombre %> · solicitó el <%= solicitud.solicitada_at.slice(0, 10) %> · cerrada el <%= solicitud.cerrada_at %><%= solicitud.motivo_cierre ? ` · ${solicitud.motivo_cierre}` : '' %><% if (solicitud.menor_id) { %> · <a href="/guarderia/menores/<%= solicitud.menor_id %>">ver ficha</a><% } %></li>
+            <% } %>
+        </ul>
+    </section>
+<% } %>
+
+<%- include('_bottom') %>

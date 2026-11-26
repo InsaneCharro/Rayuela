@@ -581,6 +581,7 @@ export async function initializeGuarderiaTables(pool) {
     await initializeAuthorizedPeopleTables(pool);
     await migrateAuthorizedPeople(pool);
     await initializeDeliveryTables(pool);
+    await initializeContinuityTables(pool);
 }
 
 // Migraciones de datos que deben correr una sola vez, aunque la aplicación se reinicie.
@@ -851,4 +852,177 @@ async function initializeDeliveryTables(pool) {
             await pool.query(`ALTER TABLE ${table} ADD UNIQUE KEY ${newIndex} (${columns})${names.has(oldIndex) ? `, DROP INDEX ${oldIndex}` : ''}`);
         }
     }
+}
+
+// Sprint 7 · continuidad del servicio (HU 29 a HU 33). Sólo crea tablas nuevas: no modifica datos existentes.
+async function initializeContinuityTables(pool) {
+    // HU 29, 30 y 33: baja o egreso por edad, con acuse; el reingreso cierra la baja y apunta a la nueva
+    // inscripción. Una sola baja abierta por menor; el expediente nunca se borra. MySQL no admite borrado en
+    // cascada sobre la columna base de una columna generada, por eso `menor_id` no lleva ON DELETE CASCADE.
+    await pool.query(`
+        CREATE TABLE IF NOT EXISTS bajas_menor (
+            id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+            menor_id BIGINT UNSIGNED NOT NULL,
+            tipo ENUM('baja', 'egreso_edad') NOT NULL,
+            motivo ENUM('voluntaria', 'preescolar', 'domicilio', 'expulsion', 'otro', 'edad') NOT NULL,
+            detalle VARCHAR(1000) NULL,
+            fecha_baja DATE NOT NULL,
+            acuse_aceptado BOOLEAN NOT NULL,
+            acuse_autorizado_id BIGINT UNSIGNED NULL,
+            acuse_nombre VARCHAR(160) NOT NULL,
+            acuse_relacion VARCHAR(100) NULL,
+            inscripcion_id BIGINT UNSIGNED NULL,
+            grupo_id BIGINT UNSIGNED NULL,
+            ciclo VARCHAR(9) NULL,
+            registrada_por INT UNSIGNED NULL,
+            created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            reingreso_at DATETIME NULL,
+            reingreso_por INT UNSIGNED NULL,
+            reingreso_inscripcion_id BIGINT UNSIGNED NULL,
+            reingreso_observacion VARCHAR(500) NULL,
+            menor_baja_activa BIGINT UNSIGNED GENERATED ALWAYS AS
+                (CASE WHEN reingreso_at IS NULL THEN menor_id ELSE NULL END) STORED,
+            PRIMARY KEY (id),
+            UNIQUE KEY bajas_menor_activa_unica (menor_baja_activa),
+            KEY bajas_menor_historial_idx (menor_id, created_at),
+            KEY bajas_fecha_idx (fecha_baja),
+            CONSTRAINT bajas_menor_fk FOREIGN KEY (menor_id) REFERENCES menores(id),
+            CONSTRAINT bajas_acuse_fk FOREIGN KEY (acuse_autorizado_id)
+                REFERENCES autorizados_menor(id) ON DELETE SET NULL,
+            CONSTRAINT bajas_inscripcion_fk FOREIGN KEY (inscripcion_id)
+                REFERENCES inscripciones_grupo(id) ON DELETE SET NULL,
+            CONSTRAINT bajas_grupo_fk FOREIGN KEY (grupo_id) REFERENCES grupos(id) ON DELETE SET NULL,
+            CONSTRAINT bajas_registrada_fk FOREIGN KEY (registrada_por)
+                REFERENCES usuarios(id) ON DELETE SET NULL,
+            CONSTRAINT bajas_reingreso_fk FOREIGN KEY (reingreso_por)
+                REFERENCES usuarios(id) ON DELETE SET NULL,
+            CONSTRAINT bajas_reingreso_inscripcion_fk FOREIGN KEY (reingreso_inscripcion_id)
+                REFERENCES inscripciones_grupo(id) ON DELETE SET NULL
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    `);
+
+    // HU 29: aviso automático al responsable del grupo ("Juanito ya no va a venir"), sin el motivo.
+    await pool.query(`
+        CREATE TABLE IF NOT EXISTS avisos_responsable (
+            id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+            responsable_id INT UNSIGNED NOT NULL,
+            menor_id BIGINT UNSIGNED NOT NULL,
+            grupo_id BIGINT UNSIGNED NULL,
+            tipo ENUM('baja', 'egreso_edad', 'reingreso') NOT NULL,
+            mensaje VARCHAR(255) NOT NULL,
+            created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            leido_at DATETIME NULL,
+            PRIMARY KEY (id),
+            KEY avisos_responsable_pendientes_idx (responsable_id, leido_at),
+            CONSTRAINT avisos_responsable_usuario_fk FOREIGN KEY (responsable_id)
+                REFERENCES usuarios(id) ON DELETE CASCADE,
+            CONSTRAINT avisos_responsable_menor_fk FOREIGN KEY (menor_id) REFERENCES menores(id) ON DELETE CASCADE,
+            CONSTRAINT avisos_responsable_grupo_fk FOREIGN KEY (grupo_id) REFERENCES grupos(id) ON DELETE SET NULL
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    `);
+
+    // HU 31: preinscripción y lista de espera. El orden es la fecha de solicitud (hora del servidor).
+    await pool.query(`
+        CREATE TABLE IF NOT EXISTS solicitudes_espera (
+            id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+            solicitada_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            grupo_id BIGINT UNSIGNED NOT NULL,
+            turno ENUM('matutino') NOT NULL DEFAULT 'matutino',
+            nacido BOOLEAN NOT NULL,
+            fecha_nacimiento DATE NOT NULL,
+            menor_nombre VARCHAR(120) NULL,
+            menor_apellido_paterno VARCHAR(100) NULL,
+            menor_apellido_materno VARCHAR(100) NULL,
+            contacto_nombre VARCHAR(60) NOT NULL,
+            contacto_apellido_paterno VARCHAR(48) NOT NULL,
+            contacto_apellido_materno VARCHAR(48) NULL,
+            contacto_relacion VARCHAR(20) NOT NULL,
+            contacto_telefono VARCHAR(30) NOT NULL,
+            observaciones VARCHAR(500) NULL,
+            estado ENUM('en_espera', 'vacante_ofrecida', 'inscrita', 'rechazada', 'vencida', 'cancelada')
+                NOT NULL DEFAULT 'en_espera',
+            registrada_por INT UNSIGNED NULL,
+            cerrada_at DATETIME NULL,
+            cerrada_por INT UNSIGNED NULL,
+            motivo_cierre VARCHAR(255) NULL,
+            menor_id BIGINT UNSIGNED NULL,
+            PRIMARY KEY (id),
+            KEY solicitudes_fila_idx (grupo_id, estado, solicitada_at),
+            CONSTRAINT solicitudes_grupo_fk FOREIGN KEY (grupo_id) REFERENCES grupos(id),
+            CONSTRAINT solicitudes_menor_fk FOREIGN KEY (menor_id) REFERENCES menores(id) ON DELETE SET NULL,
+            CONSTRAINT solicitudes_registrada_fk FOREIGN KEY (registrada_por)
+                REFERENCES usuarios(id) ON DELETE SET NULL,
+            CONSTRAINT solicitudes_cerrada_fk FOREIGN KEY (cerrada_por)
+                REFERENCES usuarios(id) ON DELETE SET NULL
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    `);
+
+    // Cada vacante ofrecida, con su plazo de 3 días y su resultado. Una oferta pendiente por solicitud;
+    // mientras está vigente aparta un lugar del cupo de la sala.
+    await pool.query(`
+        CREATE TABLE IF NOT EXISTS ofertas_vacante (
+            id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+            solicitud_id BIGINT UNSIGNED NOT NULL,
+            grupo_id BIGINT UNSIGNED NOT NULL,
+            ofrecida_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            vence_el DATE NOT NULL,
+            resultado ENUM('pendiente', 'aceptada', 'rechazada', 'vencida') NOT NULL DEFAULT 'pendiente',
+            ofrecida_por INT UNSIGNED NULL,
+            cerrada_at DATETIME NULL,
+            cerrada_por INT UNSIGNED NULL,
+            observacion VARCHAR(255) NULL,
+            solicitud_pendiente BIGINT UNSIGNED GENERATED ALWAYS AS
+                (CASE WHEN resultado = 'pendiente' THEN solicitud_id ELSE NULL END) STORED,
+            PRIMARY KEY (id),
+            UNIQUE KEY ofertas_pendiente_unica (solicitud_pendiente),
+            KEY ofertas_grupo_idx (grupo_id, resultado, vence_el),
+            CONSTRAINT ofertas_solicitud_fk FOREIGN KEY (solicitud_id) REFERENCES solicitudes_espera(id),
+            CONSTRAINT ofertas_grupo_fk FOREIGN KEY (grupo_id) REFERENCES grupos(id),
+            CONSTRAINT ofertas_ofrecida_fk FOREIGN KEY (ofrecida_por)
+                REFERENCES usuarios(id) ON DELETE SET NULL,
+            CONSTRAINT ofertas_cerrada_fk FOREIGN KEY (cerrada_por)
+                REFERENCES usuarios(id) ON DELETE SET NULL
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    `);
+
+    // HU 32: pagos de cuota semanal (un pago mal capturado se anula con motivo, no se borra).
+    await pool.query(`
+        CREATE TABLE IF NOT EXISTS pagos_cuota (
+            id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+            menor_id BIGINT UNSIGNED NOT NULL,
+            fecha_pago DATE NOT NULL,
+            importe DECIMAL(10,2) NOT NULL,
+            referencia VARCHAR(80) NULL,
+            observacion VARCHAR(255) NULL,
+            registrado_por INT UNSIGNED NULL,
+            created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            anulado_at DATETIME NULL,
+            anulado_por INT UNSIGNED NULL,
+            motivo_anulacion VARCHAR(255) NULL,
+            PRIMARY KEY (id),
+            KEY pagos_menor_idx (menor_id, anulado_at, fecha_pago),
+            CONSTRAINT pagos_menor_fk FOREIGN KEY (menor_id) REFERENCES menores(id) ON DELETE CASCADE,
+            CONSTRAINT pagos_registrado_fk FOREIGN KEY (registrado_por) REFERENCES usuarios(id) ON DELETE SET NULL,
+            CONSTRAINT pagos_anulado_fk FOREIGN KEY (anulado_por) REFERENCES usuarios(id) ON DELETE SET NULL,
+            CONSTRAINT pagos_importe_valido CHECK (importe > 0 AND importe <= 100000)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    `);
+
+    // HU 32: prórroga autorizada para pagar un adeudo: quién la aprobó, el plazo y el adeudo de ese momento.
+    await pool.query(`
+        CREATE TABLE IF NOT EXISTS prorrogas_cuota (
+            id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+            menor_id BIGINT UNSIGNED NOT NULL,
+            importe_adeudado DECIMAL(10,2) NOT NULL,
+            semanas_adeudadas SMALLINT UNSIGNED NOT NULL,
+            plazo DATE NOT NULL,
+            motivo VARCHAR(500) NOT NULL,
+            aprobada_por INT UNSIGNED NULL,
+            aprobada_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (id),
+            KEY prorrogas_menor_idx (menor_id, plazo),
+            CONSTRAINT prorrogas_menor_fk FOREIGN KEY (menor_id) REFERENCES menores(id) ON DELETE CASCADE,
+            CONSTRAINT prorrogas_aprobada_fk FOREIGN KEY (aprobada_por) REFERENCES usuarios(id) ON DELETE SET NULL
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    `);
 }

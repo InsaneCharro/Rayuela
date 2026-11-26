@@ -57,7 +57,7 @@
                             <div class="col-sm-3"><label class="form-label small" for="sala_cupo_<%= sala.id %>">Cupo</label><input class="form-control form-control-sm" id="sala_cupo_<%= sala.id %>" name="cupo" type="number" min="1" max="999" value="<%= sala.cupo %>" required></div>
                             <div class="col-sm-3"><button class="btn btn-sm btn-outline-primary w-100" type="submit">Guardar</button></div>
                         </form>
-                        <small class="text-secondary d-block mt-2"><%= sala.inscritos %> <%= plural(sala.inscritos, 'menor inscrito', 'menores inscritos') %> en esta sala</small>
+                        <small class="text-secondary d-block mt-2"><%= sala.inscritos %> <%= plural(sala.inscritos, 'menor inscrito', 'menores inscritos') %> en esta sala<% if (Number(sala.apartados)) { %> · <%= sala.apartados %> <%= plural(sala.apartados, 'lugar apartado', 'lugares apartados') %> para la lista de espera<% } %></small>
                     </div>
                 </div>
             <% } %>

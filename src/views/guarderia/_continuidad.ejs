@@ -1,0 +1,92 @@
+<%# Sprint 7 · HU 29, 30, 32 y 33: baja, reingreso, egreso por edad y resumen de cuotas en la ficha. %>
+<% const esAdmin = usuarioActual.rol === 'administrador'; %>
+<% const presenteHoy = Boolean(salidaHoy.reception && !salidaHoy.delivery); %>
+<% const bloqueadas = new Set(restriccionesAutorizados.filter((item) => item.estado === 'vigente').map((item) => Number(item.autorizado_id))); %>
+<% const tutores = autorizados.filter((persona) => persona.tipo === 'tutor'); %>
+<% const borrador = borradorBaja ? borradorBaja.data : {}; %>
+<section class="content-card p-4 mb-4" aria-labelledby="continuidad-heading">
+    <div class="d-flex flex-wrap justify-content-between align-items-start gap-2">
+        <div>
+            <h2 class="h5 fw-bold mb-1" id="continuidad-heading"><i class="bi bi-arrow-repeat me-2" aria-hidden="true"></i>Continuidad del servicio</h2>
+            <p class="text-secondary small mb-0">Baja, reingreso, egreso por edad y cuotas. El expediente del menor nunca se borra.</p>
+        </div>
+        <% if (esAdmin) { %><a class="btn btn-sm btn-outline-primary" href="/guarderia/bajas">Ver bajas y egresos</a><% } %>
+    </div>
+
+    <% if (egresoEdad && !baja) { %>
+        <div class="alert alert-<%= egresoEdad.status === 'egreso_pendiente' ? 'danger' : 'info' %> small mt-3 mb-0" data-egreso-edad="<%= egresoEdad.status %>">
+            <i class="bi bi-mortarboard me-1" aria-hidden="true"></i>
+            <% if (egresoEdad.status === 'cumple_en_ciclo') { %>Cumple cuatro años el <%= fechaLegible(egresoEdad.fourthBirthday) %>: puede permanecer hasta el <%= fechaLegible(egresoEdad.lastDay) %>, cierre del ciclo <%= egresoEdad.cycle %>.
+            <% } else if (egresoEdad.status === 'permanencia') { %>Cumplió cuatro años el <%= fechaLegible(egresoEdad.fourthBirthday) %>: permanece hasta el <%= fechaLegible(egresoEdad.lastDay) %> y egresa el <%= fechaLegible(egresoEdad.exitDate) %>.
+            <% } else { %>El ciclo en que cumplió cuatro años cerró el <%= fechaLegible(egresoEdad.lastDay) %>: ya no puede recibirse. Registra su egreso por edad.<% } %>
+        </div>
+    <% } %>
+
+    <% if (esAdmin && cuota) { const estadoCuota = estadosCuota[cuota.estado]; %>
+        <div class="border rounded-3 p-3 mt-3" data-cuota-estado="<%= cuota.estado %>">
+            <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
+                <div><strong>Cuotas</strong> <span class="badge text-bg-<%= estadoCuota.color %> ms-1"><%= estadoCuota.label %></span></div>
+                <a class="btn btn-sm btn-outline-primary" href="/guarderia/menores/<%= menor.id %>/cuotas"><i class="bi bi-cash-coin me-1" aria-hidden="true"></i>Pagos y prórrogas</a>
+            </div>
+            <small class="d-block text-secondary mt-1"><%= cuota.semanasCubiertas %> de <%= cuota.semanas %> <%= plural(cuota.semanas, 'semana cubierta', 'semanas cubiertas') %> · pagado <%= moneda(cuota.pagado) %> · <%= cuota.saldo > 0 ? `saldo ${moneda(cuota.saldo)}` : cuota.saldo < 0 ? `saldo a favor ${moneda(-cuota.saldo)}` : 'sin saldo' %><%= cuota.ultimoPago ? ` · último pago ${cuota.ultimoPago}` : ' · sin pagos registrados' %><%= cuota.prorroga ? ` · prórroga hasta ${cuota.prorroga.plazo}` : '' %></small>
+        </div>
+    <% } %>
+
+    <% if (esAdmin && !baja) { %>
+        <% if (presenteHoy) { %>
+            <p class="text-warning-emphasis small mt-3 mb-0"><i class="bi bi-door-open me-1" aria-hidden="true"></i>El menor está en la guardería: para darlo de baja, primero <a href="/guarderia/menores/<%= menor.id %>/entrega">registra su entrega de hoy</a>.</p>
+        <% } else { %>
+            <% for (const tipo of egresoEdad ? ['baja', 'egreso_edad'] : ['baja']) { const abierto = borradorBaja && borradorBaja.tipo === tipo; const datosForm = abierto ? borrador : {}; %>
+                <details class="mt-3 border-top pt-3" <%= abierto ? 'open' : '' %>>
+                    <summary class="fw-semibold"><%= tipo === 'baja' ? 'Dar de baja' : 'Registrar egreso por edad' %></summary>
+                    <p class="small text-secondary mt-2"><%= tipo === 'baja'
+                        ? 'La baja tiene efecto hoy: termina su inscripción, libera su lugar, bloquea nuevas recepciones y avisa a su responsable (sin el motivo). La ficha, los autorizados y el historial se conservan.'
+                        : 'El egreso por edad termina su inscripción al cerrar su ciclo y conserva motivo, fecha e historial. Avisa a su responsable.' %></p>
+                    <form action="/guarderia/menores/<%= menor.id %>/<%= tipo === 'baja' ? 'baja' : 'egreso' %>" method="post" class="row g-3" data-form-baja="<%= tipo %>">
+                        <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+                        <% if (tipo === 'baja') { %>
+                            <div class="col-md-5"><label class="form-label" for="motivo_baja">Motivo</label><select class="form-select" id="motivo_baja" name="motivo_baja" required><option value="">Selecciona</option><% for (const [clave, etiqueta] of Object.entries(motivosBaja)) { %><option value="<%= clave %>" <%= datosForm.motivo === clave ? 'selected' : '' %>><%= etiqueta %></option><% } %></select></div>
+                        <% } %>
+                        <div class="<%= tipo === 'baja' ? 'col-md-7' : 'col-12' %>"><label class="form-label" for="detalle_<%= tipo %>">Detalle <span class="text-secondary">(<%= tipo === 'baja' ? 'obligatorio si es otro motivo' : 'opcional' %>)</span></label><input class="form-control" id="detalle_<%= tipo %>" name="detalle_baja" maxlength="1000" value="<%= datosForm.detalle || '' %>"></div>
+                        <div class="col-md-6"><label class="form-label" for="acuse_persona_<%= tipo %>">Tutor que acepta el acuse</label><select class="form-select" id="acuse_persona_<%= tipo %>" name="acuse_persona" required><option value="">Selecciona</option><% for (const tutor of tutores) { %><option value="<%= tutor.lugar %>" <%= datosForm.acuse_persona === tutor.lugar ? 'selected' : '' %> <%= bloqueadas.has(Number(tutor.id)) ? 'disabled' : '' %>><%= tutor.etiqueta %> · <%= tutor.nombre_completo %><%= bloqueadas.has(Number(tutor.id)) ? ' (restricción vigente)' : '' %></option><% } %></select></div>
+                        <div class="col-md-6 d-flex align-items-end"><div class="form-check"><input class="form-check-input" type="checkbox" id="acuse_baja_<%= tipo %>" name="acuse_baja" required><label class="form-check-label" for="acuse_baja_<%= tipo %>">La familia acepta que el menor se entregó en buenas condiciones <span class="text-secondary">(sustituye la firma)</span></label></div></div>
+                        <div class="col-12"><button class="btn btn-<%= tipo === 'baja' ? 'danger' : 'secondary' %>" type="submit"><%= tipo === 'baja' ? 'Registrar baja' : 'Registrar egreso' %></button></div>
+                    </form>
+                </details>
+            <% } %>
+        <% } %>
+    <% } %>
+
+    <% if (esAdmin && baja) { const opcionesReingreso = gruposDisponibles.filter((grupo) => grupo.disponible); const r = borradorReingreso || {}; %>
+        <div class="mt-3 border-top pt-3">
+            <h3 class="h6 fw-bold">Reinscribir</h3>
+            <p class="small text-secondary">El reingreso comprueba la edad (menos de cuatro años), el grupo y el cupo. Si alguien de la lista de espera ya puede ocupar ese lugar, la vacante se le ofrece primero. La baja anterior queda en el historial.</p>
+            <% if (opcionesReingreso.length) { %>
+                <form action="/guarderia/menores/<%= menor.id %>/reingreso" method="post" class="row g-2 align-items-end" data-form-reingreso>
+                    <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+                    <div class="col-lg-4"><label class="form-label" for="grupo_reingreso">Grupo</label><select class="form-select" id="grupo_reingreso" name="grupo_id" required><option value="">Selecciona</option><% for (const grupo of opcionesReingreso) { %><option value="<%= grupo.id %>" <%= Number(r.grupo_id) === Number(grupo.id) ? 'selected' : '' %>><%= grupo.nombre %> · <%= grupo.sala_nombre %> (<%= grupo.ocupados %>/<%= grupo.cupo %>)</option><% } %></select></div>
+                    <div class="col-lg-6"><label class="form-label" for="observacion_reingreso">Motivo del reingreso</label><input class="form-control" id="observacion_reingreso" name="observacion_reingreso" maxlength="500" value="<%= r.observacion || '' %>" required></div>
+                    <div class="col-lg-2"><button class="btn btn-primary w-100" type="submit">Reinscribir</button></div>
+                </form>
+            <% } else { %>
+                <p class="text-secondary small mb-0"><%= gruposDisponibles.length ? 'Los grupos de su edad no tienen lugar libre.' : 'No hay un grupo para su edad: el reingreso exige menos de cuatro años y un grupo activo de su rango.' %></p>
+            <% } %>
+        </div>
+    <% } %>
+
+    <% if (esAdmin && historialBajas.length) { %>
+        <details class="mt-3 border-top pt-3" <%= baja ? 'open' : '' %>>
+            <summary class="fw-semibold">Historial de bajas y reingresos (<%= historialBajas.length %>)</summary>
+            <ul class="list-unstyled small mt-2 mb-0">
+                <% for (const registro of historialBajas) { const tipo = tiposBaja[registro.tipo]; %>
+                    <li class="border-top py-2" data-historial-baja="<%= registro.tipo %>">
+                        <span class="badge text-bg-<%= tipo.color %>"><%= tipo.label %></span> <strong><%= registro.fecha_baja %></strong> · <%= motivoBaja(registro) %><%= registro.grupo_nombre ? ` · dejó ${registro.grupo_nombre}` : '' %>
+                        <% if (registro.detalle) { %><br><span class="text-secondary">Detalle: <%= registro.detalle %></span><% } %>
+                        <br><span class="text-secondary">Acuse aceptado por <%= registro.acuse_nombre %><%= registro.acuse_relacion ? ` (${registro.acuse_relacion})` : '' %> · registró <%= registro.registrada_nombre || 'administración' %><%= registro.registrada_apellido ? ` ${registro.registrada_apellido}` : '' %></span>
+                        <% if (registro.reingreso_at) { %><br><span class="text-success-emphasis"><i class="bi bi-person-plus me-1" aria-hidden="true"></i>Reingresó el <%= registro.reingreso_at %><%= registro.reingreso_grupo_nombre ? ` a ${registro.reingreso_grupo_nombre}` : '' %>: <%= registro.reingreso_observacion %> · registró <%= registro.reingreso_nombre || 'administración' %><%= registro.reingreso_apellido ? ` ${registro.reingreso_apellido}` : '' %></span><% } %>
+                    </li>
+                <% } %>
+            </ul>
+        </details>
+    <% } %>
+</section>
