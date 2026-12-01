@@ -1,0 +1,74 @@
+<%# Inicio de enfermería: el resumen del día, los reportes por atender, las atenciones y quién falta de medir. %>
+<% if (!resumenEnfermeria || !tablero) { %>
+    <div class="alert alert-warning" role="status">No fue posible cargar el resumen de enfermería. <a href="/guarderia/enfermeria">Abrir Enfermería</a></div>
+<% } else { const t = tablero; %>
+<section class="mb-4" aria-labelledby="hoy-heading">
+    <div class="section-heading">
+        <div><span class="section-kicker">Enfermería hoy</span><h2 class="h4 text-capitalize-first" id="hoy-heading"><%= fechaLarga %></h2></div>
+        <a class="btn btn-primary" href="/guarderia/enfermeria"><i class="bi bi-bandaid me-2" aria-hidden="true"></i>Ir a enfermería</a>
+    </div>
+    <div class="row g-3">
+        <div class="col-md-4"><a class="content-card nursery-summary h-100 text-decoration-none text-reset" href="/guarderia/enfermeria#pendientes-heading"><span class="stat-icon coral"><i class="bi bi-bell-fill" aria-hidden="true"></i></span><div><strong><%= resumenEnfermeria.pendientes %></strong><small><%= resumenEnfermeria.pendientes === 1 ? 'reporte por atender' : 'reportes por atender' %></small></div></a></div>
+        <div class="col-md-4"><a class="content-card nursery-summary h-100 text-decoration-none text-reset" href="/guarderia/enfermeria#presentes-heading"><span class="stat-icon"><i class="bi bi-people-fill" aria-hidden="true"></i></span><div><strong><%= resumenEnfermeria.presentes %></strong><small><%= resumenEnfermeria.presentes === 1 ? 'menor presente' : 'menores presentes' %> · <%= resumenEnfermeria.atenciones %> <%= resumenEnfermeria.atenciones === 1 ? 'atención' : 'atenciones' %></small></div></a></div>
+        <div class="col-md-4"><a class="content-card nursery-summary h-100 text-decoration-none text-reset" href="/guarderia/enfermeria#presentes-heading"><span class="stat-icon yellow"><i class="bi bi-rulers" aria-hidden="true"></i></span><div><strong><%= resumenEnfermeria.sin_medicion %></strong><small>sin peso y talla este mes de <%= resumenEnfermeria.inscritos %> <%= resumenEnfermeria.inscritos === 1 ? 'inscrito' : 'inscritos' %></small></div></a></div>
+    </div>
+</section>
+
+<div class="row g-4 mb-4">
+    <section class="col-xl-7" aria-labelledby="reportes-heading">
+        <div class="content-card h-100 p-4">
+            <div class="section-heading mb-3">
+                <div><span class="section-kicker">De los grupos</span><h2 class="h5" id="reportes-heading">Reportes por atender</h2></div>
+                <a class="small fw-semibold" href="/guarderia/enfermeria#pendientes-heading">Ver todos</a>
+            </div>
+            <% if (t.pendientes.length) { %>
+                <ul class="dash-list">
+                    <% for (const reporte of t.pendientes) { %>
+                        <li class="dash-row align-items-start">
+                            <time class="dash-time"><%= reporte.hora %></time>
+                            <span class="child-avatar child-avatar-sm"><% if (Number(reporte.tiene_foto)) { %><img src="/guarderia/enfermeria/menores/<%= reporte.menor_id %>/foto" alt="" loading="lazy"><% } else { %><span aria-hidden="true"><%= iniciales(reporte.nombre, reporte.apellidos) %></span><% } %></span>
+                            <div class="dash-main">
+                                <span class="dash-name"><%= reporte.nombre %> <%= reporte.apellidos %></span>
+                                <small class="dash-meta"><span class="badge text-bg-<%= reporte.tipo === 'sintoma' ? 'warning' : 'danger' %>"><%= reporte.tipo === 'sintoma' ? 'Síntoma' : 'Incidente' %></span><%= reporte.grupo_nombre %></small>
+                                <p class="small mb-0 mt-1"><%= reporte.descripcion %></p>
+                            </div>
+                            <a class="btn btn-sm btn-danger" href="/guarderia/enfermeria/menores/<%= reporte.menor_id %>?reporte=<%= reporte.id %>#atencion-heading">Atender</a>
+                        </li>
+                    <% } %>
+                </ul>
+            <% } else { %>
+                <div class="empty-state"><i class="bi bi-check2-all" aria-hidden="true"></i><div><strong class="d-block mb-1">Sin reportes pendientes</strong><p>Cuando un grupo informe un incidente o un síntoma, aparecerá aquí para atenderlo.</p></div></div>
+            <% } %>
+        </div>
+    </section>
+    <div class="col-xl-5 d-grid gap-4 align-content-start">
+        <section class="content-card p-4" aria-labelledby="atenciones-heading">
+            <div class="section-heading mb-3"><div><span class="section-kicker">Registro</span><h2 class="h5" id="atenciones-heading">Atenciones de hoy</h2></div></div>
+            <% if (t.atenciones.length) { %>
+                <ul class="dash-list">
+                    <% for (const atencion of t.atenciones) { const decision = decisionesEnfermeria[atencion.decision]; %>
+                        <li class="dash-row align-items-start">
+                            <time class="dash-time"><%= atencion.hora %></time>
+                            <div class="dash-main"><a class="dash-name" href="/guarderia/enfermeria/menores/<%= atencion.menor_id %>"><%= atencion.nombre %> <%= atencion.apellidos %></a><small class="d-block text-secondary"><%= atencion.motivo %></small><% if (decision) { %><span class="badge text-bg-<%= decision.color %> mt-1"><%= decision.label %></span><% } %></div>
+                        </li>
+                    <% } %>
+                </ul>
+            <% } else { %><p class="text-secondary small mb-0">Todavía no hay atenciones registradas hoy.</p><% } %>
+        </section>
+        <section class="content-card p-4" aria-labelledby="medir-heading">
+            <div class="section-heading mb-3"><div><span class="section-kicker">Peso y talla</span><h2 class="h5" id="medir-heading">Presentes sin medir este mes</h2></div></div>
+            <% if (t.sinMedicion.length) { %>
+                <ul class="dash-list">
+                    <% for (const menor of t.sinMedicion) { const n = casilla(menor.banda_edad); %>
+                        <li class="dash-row">
+                            <span class="child-avatar child-avatar-sm"<%- n ? ` data-casilla="${n}"` : '' %>><% if (Number(menor.tiene_foto)) { %><img src="/guarderia/enfermeria/menores/<%= menor.id %>/foto" alt="" loading="lazy"><% } else { %><span aria-hidden="true"><%= iniciales(menor.nombre, menor.apellidos) %></span><% } %></span>
+                            <div class="dash-main"><span class="dash-name"><%= menor.nombre %> <%= menor.apellidos %></span><small class="dash-meta"><%= menor.grupo_nombre || 'Sin grupo' %></small></div>
+                            <a class="btn btn-sm btn-outline-primary" href="/guarderia/enfermeria/menores/<%= menor.id %>">Medir</a>
+                        </li>
+                    <% } %>
+                </ul>
+            <% } else { %><p class="text-secondary small mb-0">Todos los presentes ya tienen su medición de este mes.</p><% } %>
+        </section>
+    </div>
+</div>
+<% } %>

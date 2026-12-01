@@ -48,9 +48,9 @@
     <h2 class="h5 fw-bold" id="salas-heading">Salas registradas</h2>
     <% if (!salas.length) { %><p class="text-secondary mb-0">Todavía no hay salas.</p><% } else { %>
         <div class="row g-3 mt-1">
-            <% for (const sala of salas) { %>
+            <% for (const sala of salas) { const grupoSala = grupos.find((grupo) => grupo.activo && Number(grupo.sala_id) === Number(sala.id)); const nSala = grupoSala ? casilla(grupoSala.banda_edad) : null; %>
                 <div class="col-lg-6">
-                    <div class="border rounded-4 p-3 h-100">
+                    <div class="group-block p-3 h-100">
                         <form action="/guarderia/grupos/salas/<%= sala.id %>/editar" method="post" class="row g-2 align-items-end">
                             <input type="hidden" name="_csrf" value="<%= csrfToken %>">
                             <div class="col-sm-6"><label class="form-label small" for="sala_nombre_<%= sala.id %>">Nombre</label><input class="form-control form-control-sm" id="sala_nombre_<%= sala.id %>" name="nombre" value="<%= sala.nombre %>" maxlength="100" required></div>
@@ -58,6 +58,7 @@
                             <div class="col-sm-3"><button class="btn btn-sm btn-outline-primary w-100" type="submit">Guardar</button></div>
                         </form>
                         <small class="text-secondary d-block mt-2"><%= sala.inscritos %> <%= plural(sala.inscritos, 'menor inscrito', 'menores inscritos') %> en esta sala<% if (Number(sala.apartados)) { %> · <%= sala.apartados %> <%= plural(sala.apartados, 'lugar apartado', 'lugares apartados') %> para la lista de espera<% } %></small>
+                        <div class="occ-cells mt-2"<%- nSala ? ` data-casilla="${nSala}"` : '' %> role="img" aria-label="<%= sala.inscritos %> inscritos y <%= sala.apartados %> apartados de <%= sala.cupo %>"><% for (let i = 0; i < Number(sala.cupo); i += 1) { %><i class="occ-cell" data-estado="<%= i < Number(sala.inscritos) ? 'inscrito' : i < Number(sala.inscritos) + Number(sala.apartados) ? 'apartado' : 'libre' %>"></i><% } %></div>
                     </div>
                 </div>
             <% } %>
@@ -71,9 +72,9 @@
         <div class="row g-3 mt-1">
             <% for (const grupo of grupos) { %>
                 <article class="col-xl-6">
-                    <div class="border rounded-4 p-3 h-100">
+                    <div class="group-block p-3 h-100">
                         <div class="d-flex align-items-start justify-content-between gap-2">
-                            <div><h3 class="h6 fw-bold mb-1"><%= grupo.nombre %></h3><small class="text-secondary"><%= bandas.find((b) => b.key === grupo.banda_edad)?.label %> · <%= grupo.sala_nombre %></small></div>
+                            <div><h3 class="h6 fw-bold mb-1 grupo-casilla"><% if (casilla(grupo.banda_edad)) { %><span class="casilla" data-casilla="<%= casilla(grupo.banda_edad) %>" aria-hidden="true"><%= casilla(grupo.banda_edad) %></span><% } %><%= grupo.nombre %></h3><small class="text-secondary"><%= bandas.find((b) => b.key === grupo.banda_edad)?.label %> · <%= grupo.sala_nombre %></small></div>
                             <span class="badge text-bg-<%= grupo.activo ? 'success' : 'secondary' %>"><%= grupo.activo ? 'Activo' : 'Cerrado' %></span>
                         </div>
                         <p class="small mt-2 mb-2"><strong><%= grupo.inscritos %> / <%= grupo.cupo %></strong> <%= plural(grupo.cupo, 'lugar ocupado', 'lugares ocupados') %></p>

@@ -7,12 +7,12 @@
 
 <header class="d-flex flex-wrap align-items-start justify-content-between gap-3 mb-4">
     <div class="d-flex align-items-center gap-3">
-        <span class="child-avatar child-avatar-lg"><% if (Number(menor.tiene_foto)) { %><img src="/guarderia/menores/<%= menor.id %>/foto" alt="Foto de <%= menor.nombre %>"><% } else { %><i class="bi bi-person-heart" aria-hidden="true"></i><% } %></span>
+        <span class="child-avatar child-avatar-lg"<%- inscripcion && casilla(inscripcion.banda_edad) ? ` data-casilla="${casilla(inscripcion.banda_edad)}"` : '' %>><% if (Number(menor.tiene_foto)) { %><img src="/guarderia/menores/<%= menor.id %>/foto" alt="Foto de <%= menor.nombre %>"><% } else { %><span aria-hidden="true"><%= iniciales(menor.nombre, menor.apellidos) %></span><% } %></span>
         <div>
             <a class="small text-decoration-none" href="/guarderia/salida"><i class="bi bi-arrow-left me-1" aria-hidden="true"></i>Salida de hoy</a>
             <div class="page-eyebrow mt-2">Entrega del menor · <%= operacion.date %> · <%= operacion.time %> h</div>
             <h1 class="page-title mb-1"><%= menor.nombre %> <%= menor.apellidos %></h1>
-            <p class="page-description mb-0"><%= edadTexto %> · <%= inscripcion ? inscripcion.grupo_nombre : 'Sin grupo' %><% if (recepcion) { %> · recibido a las <%= recepcion.hora_recepcion %> por <%= recepcion.portador_nombre %><% } %></p>
+            <p class="page-description mb-0 grupo-casilla flex-wrap"><%= edadTexto %> ·<% if (inscripcion && casilla(inscripcion.banda_edad)) { %> <span class="casilla" data-casilla="<%= casilla(inscripcion.banda_edad) %>" aria-hidden="true"><%= casilla(inscripcion.banda_edad) %></span><% } %> <%= inscripcion ? inscripcion.grupo_nombre : 'Sin grupo' %><% if (recepcion) { %> · recibido a las <%= recepcion.hora_recepcion %> por <%= recepcion.portador_nombre %><% } %></p>
         </div>
     </div>
     <% if (recepcion && !entrega) { const v = ventanasSalida[ventana]; %><span class="badge text-bg-<%= v.color %> fs-6"><%= v.label %></span><% } %>
@@ -87,7 +87,7 @@
             <h2 class="h5 form-step-title" id="aviso-heading"><span class="form-step-title__number"><i class="bi bi-telephone-inbound" aria-hidden="true"></i></span>Aviso del tutor para un ayudante</h2>
             <p class="text-secondary small">Un ayudante sólo recoge si un tutor avisó hoy que irá él. Vale el último aviso: si avisó que iría el tío y llega la abuela, no se le entrega.</p>
             <% if (avisoVigente) { %>
-                <p class="mb-2"><span class="badge text-bg-info">Hoy recoge: <%= avisoVigente.ayudante_nombre %></span> <small class="text-secondary">Avisó <%= avisoVigente.tutor_nombre %> a las <%= avisoVigente.hora_aviso %> · <%= mediosAviso[avisoVigente.medio] %></small></p>
+                <p class="mb-2"><span class="badge aviso text-bg-info"><i class="bi bi-person-check me-1" aria-hidden="true"></i>Hoy recoge: <%= avisoVigente.ayudante_nombre %></span> <small class="text-secondary">Avisó <%= avisoVigente.tutor_nombre %> a las <%= avisoVigente.hora_aviso %> · <%= mediosAviso[avisoVigente.medio] %></small></p>
             <% } else { %><p class="small text-secondary mb-2">Sin aviso del tutor hoy.</p><% } %>
             <% if (avisos.length > 1) { %><details class="small mb-2"><summary>Avisos anteriores de hoy (<%= avisos.length - 1 %>)</summary><ul class="mb-0 mt-1"><% for (const aviso of avisos.slice(1)) { %><li><%= aviso.hora_aviso %> · <%= aviso.tutor_nombre %> avisó que recogería <%= aviso.ayudante_nombre %> (reemplazado)</li><% } %></ul></details><% } %>
             <% if (tutores.length) { %>
@@ -115,10 +115,11 @@
                 <div class="row g-2">
                     <% for (const persona of autorizados) {
                         const restringida = bloqueados.has(Number(persona.id));
-                        const sinAviso = persona.tipo === 'ayudante' && Number(avisoVigente?.ayudante_id) !== Number(persona.id); %>
+                        const sinAviso = persona.tipo === 'ayudante' && Number(avisoVigente?.ayudante_id) !== Number(persona.id);
+                        const estadoRecoge = restringida ? { clave: 'restringida', texto: 'No se le entrega' } : sinAviso ? { clave: 'sin-aviso', texto: 'Sin aviso hoy' } : { clave: 'puede', texto: 'Puede recogerlo' }; %>
                         <div class="col-md-6 col-xl-4">
                             <input class="btn-check carrier-input" type="radio" name="receptor" id="receptor_<%= persona.lugar %>" value="<%= persona.lugar %>" <%= datos.receptor === persona.lugar ? 'checked' : '' %> <%= restringida ? 'disabled' : '' %> required>
-                            <label class="carrier-option" for="receptor_<%= persona.lugar %>"><i class="bi bi-<%= persona.tipo === 'tutor' ? 'person-heart' : 'people' %>" aria-hidden="true"></i><span><strong><%= persona.nombre_completo %></strong><small><%= persona.etiqueta %><%= persona.relacion ? ` · ${persona.relacion}` : '' %><%= persona.telefono ? ` · ${persona.telefono}` : '' %></small>
+                            <label class="carrier-option" for="receptor_<%= persona.lugar %>" data-recoge="<%= estadoRecoge.clave %>"><span class="carrier-status"><%= estadoRecoge.texto %></span><i class="bi bi-<%= persona.tipo === 'tutor' ? 'person-heart' : 'people' %>" aria-hidden="true"></i><span><strong><%= persona.nombre_completo %></strong><small><%= persona.etiqueta %><%= persona.relacion ? ` · ${persona.relacion}` : '' %><%= persona.telefono ? ` · ${persona.telefono}` : '' %></small>
                                 <small class="<%= Number(persona.tiene_identificacion) ? 'text-success' : 'text-warning-emphasis' %>"><%= Number(persona.tiene_identificacion) ? 'Identificación en expediente' : 'Sin identificación en expediente' %></small>
                                 <% if (restringida) { %><small class="text-danger fw-semibold">Restricción vigente: no se le entrega</small><% } else if (sinAviso) { %><small class="text-danger">Sin aviso del tutor hoy</small><% } else if (persona.tipo === 'ayudante') { %><small class="text-success">Con aviso del tutor</small><% } %>
                             </span></label>

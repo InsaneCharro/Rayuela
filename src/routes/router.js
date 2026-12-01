@@ -5,7 +5,14 @@ import createGuarderiaRouter from './guarderia.js';
 import { upperText } from '../guarderia/text.js';
 import { localOperationTime } from '../guarderia/rules.js';
 import { formatLongDate, loadTodaySummary } from '../guarderia/today.js';
-import { loadNursingSummary } from '../guarderia/nursing.js';
+import { ATTENTION_DECISIONS, loadNursingSummary } from '../guarderia/nursing.js';
+import {
+    loadAdminOverview, loadDayAlerts, loadGroupPresence, loadNursingOverview, loadPendingArrivals, loadResponsibleOverview, loadTodayArrivals
+} from '../guarderia/dashboard.js';
+import { AGE_EXIT_STATUS } from '../guarderia/cycle.js';
+import { formatMoney } from '../guarderia/fees.js';
+import { NOTICE_TYPES } from '../guarderia/withdrawals.js';
+import { bandLabel } from '../guarderia/age-bands.js';
 import sharp from 'sharp';
 import { photoMime, receiveFile, uploadPhoto } from '../guarderia/uploads.js';
 
@@ -127,18 +134,31 @@ export default function createRouter(pool) {
         const loginExitoso = req.session.loginExitoso === true;
         delete req.session.loginExitoso;
         const usuario = req.session.usuario || null;
-        // Recepción y administración ven el resumen del día; enfermería, sus pendientes y mediciones.
+        // Cada rol ve su tablero: recepción y administración el día y la ocupación; enfermería sus pendientes;
+        // la persona responsable sus grupos y avisos.
         let resumenHoy = null;
         let resumenEnfermeria = null;
+        let tablero = null;
         let fechaLarga = '';
-        if (usuario && usuario.rol !== 'responsable') {
+        if (usuario) {
             try {
                 const fecha = localOperationTime().date;
-                if (usuario.rol === 'enfermeria') resumenEnfermeria = await loadNursingSummary(pool, fecha);
-                else resumenHoy = await loadTodaySummary(pool, fecha);
                 fechaLarga = formatLongDate(fecha);
+                if (usuario.rol === 'enfermeria') {
+                    [resumenEnfermeria, tablero] = await Promise.all([loadNursingSummary(pool, fecha), loadNursingOverview(pool, fecha)]);
+                } else if (usuario.rol === 'responsable') {
+                    tablero = await loadResponsibleOverview(pool, usuario.id, fecha);
+                } else {
+                    const [resumen, pendientes, llegadas, avisos, presencia, admin] = await Promise.all([
+                        loadTodaySummary(pool, fecha), loadPendingArrivals(pool, fecha, 7), loadTodayArrivals(pool, fecha, 5),
+                        loadDayAlerts(pool, fecha), loadGroupPresence(pool, fecha),
+                        usuario.rol === 'administrador' ? loadAdminOverview(pool, fecha) : null
+                    ]);
+                    resumenHoy = resumen;
+                    tablero = { pendientes, llegadas, avisos, presencia, admin };
+                }
             } catch (error) {
-                console.error('Error al cargar el resumen del día:', error);
+                console.error('Error al cargar el tablero de inicio:', error);
             }
         }
 
@@ -148,7 +168,13 @@ export default function createRouter(pool) {
             loginExitoso,
             resumenHoy,
             resumenEnfermeria,
-            fechaLarga
+            tablero,
+            fechaLarga,
+            estadosEgreso: AGE_EXIT_STATUS,
+            decisionesEnfermeria: ATTENTION_DECISIONS,
+            tiposAviso: NOTICE_TYPES,
+            moneda: formatMoney,
+            rangoEdad: bandLabel
         });
     });
 

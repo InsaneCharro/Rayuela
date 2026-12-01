@@ -1,0 +1,10 @@
+<%# La rayuela del día: cada casilla es un estado y cuenta cuántos menores van en ella. %>
+<% const enGuarderia = Math.max(resumenHoy.recibidos - resumenHoy.entregados, 0); %>
+<section class="hop-day mb-4" aria-label="Resumen de hoy">
+    <ol class="hop-track">
+        <li class="hop-cell" data-resumen="pendiente"><span class="hop-num"><%= resumenHoy.faltan %></span><span class="hop-label">Por recibir</span><small>de <%= resumenHoy.inscritos %> <%= plural(resumenHoy.inscritos, 'inscrito', 'inscritos') %></small></li>
+        <li class="hop-cell" data-resumen="presente"><span class="hop-num"><%= enGuarderia %></span><span class="hop-label">En la guardería</span><small><%= resumenHoy.recibidos %> <%= plural(resumenHoy.recibidos, 'recibido hoy', 'recibidos hoy') %></small></li>
+        <li class="hop-cell" data-resumen="entregado"><span class="hop-num"><%= resumenHoy.entregados %></span><span class="hop-label"><%= plural(resumenHoy.entregados, 'Entregado', 'Entregados') %></span><small>ya salieron con una persona autorizada</small></li>
+    </ol>
+    <div class="hop-aside<%= resumenHoy.rechazados ? '' : ' is-zero' %>" data-resumen="rechazado"><span class="hop-num"><%= resumenHoy.rechazados %></span><span class="hop-label"><%= plural(resumenHoy.rechazados, 'rechazado hoy', 'rechazados hoy') %></span><small>sin recepción aceptada</small></div>
+</section>

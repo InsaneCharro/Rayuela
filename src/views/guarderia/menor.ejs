@@ -1,38 +1,57 @@
 <%- include('_top') %>
 
-<header class="d-flex flex-wrap align-items-start justify-content-between gap-3 mb-4">
-    <div>
-        <a class="text-decoration-none small" href="/guarderia"><i class="bi bi-arrow-left me-1" aria-hidden="true"></i>Volver a recepción</a>
-        <div class="page-eyebrow mt-3">Ficha del menor · ID #<%= menor.id %></div>
+<% const nCasilla = inscripcion ? casilla(inscripcion.banda_edad) : null; %>
+<% const vigentesEntrega = restriccionesAutorizados.filter((item) => item.estado === 'vigente').length; %>
+<% const necesarios = pendientes.filter((item) => item.bloqueante).length; %>
+<% const ultimoIntento = historial[0]; const rechazadoHoy = !salidaHoy.reception && ultimoIntento && ultimoIntento.fecha_operativa === today && ultimoIntento.estado !== 'aceptado'; %>
+<% const registrosHoy = jornadaHoy.length + alimentacionHoy.length + administracionesHoy.length; %>
+<% const pestanaInicial = borradorDieta ? 'salud' : borradorRestriccion ? 'familia' : (borradorBaja || borradorReingreso) ? 'continuidad' : 'resumen'; %>
+<a class="ficha-crumb" href="/guarderia"><i class="bi bi-arrow-left" aria-hidden="true"></i>Volver a recepción</a>
+<header class="content-card ficha-head mb-4">
+    <div class="ficha-head__photo">
+        <div class="child-profile-photo"<%- nCasilla ? ` data-casilla="${nCasilla}"` : '' %>>
+            <% if (menor.tiene_foto) { %><img src="/guarderia/menores/<%= menor.id %>/foto" alt="Foto de <%= menor.nombre %> <%= menor.apellidos %>"><% } else { %><span aria-hidden="true"><%= iniciales(menor.nombre, menor.apellidos) %></span><span class="visually-hidden">Sin foto</span><% } %>
+        </div>
+        <% if (usuarioActual.rol === 'administrador') { %>
+            <details class="ficha-photo-edit">
+                <summary><%= menor.tiene_foto ? 'Cambiar foto' : 'Subir foto' %></summary>
+                <form class="mt-2" action="/guarderia/menores/<%= menor.id %>/foto" method="post" enctype="multipart/form-data">
+                    <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+                    <label class="visually-hidden" for="foto_menor">Seleccionar foto</label>
+                    <input class="form-control form-control-sm" id="foto_menor" name="foto" type="file" accept="image/jpeg,image/png,image/webp" required>
+                    <button class="btn btn-sm btn-outline-primary mt-2" type="submit"><%= menor.tiene_foto ? 'Cambiar foto' : 'Subir foto' %></button>
+                </form>
+                <% if (menor.tiene_foto) { %><form action="/guarderia/menores/<%= menor.id %>/foto/eliminar" method="post" class="mt-1"><input type="hidden" name="_csrf" value="<%= csrfToken %>"><button class="btn btn-sm btn-link text-danger p-0" type="submit">Eliminar foto</button></form><% } %>
+                <small class="d-block text-secondary mt-1">JPG, PNG o WebP · hasta 3 MB</small>
+            </details>
+        <% } %>
+    </div>
+    <div class="ficha-head__id">
+        <div class="page-eyebrow">Ficha del menor · ID #<%= menor.id %></div>
         <h1 class="page-title"><%= menor.nombre %> <%= menor.apellidos %></h1>
         <p class="page-description">Nacimiento: <%= menor.fecha_nacimiento %> · <%= edadTexto %></p>
+        <p class="ficha-head__group">
+            <% if (inscripcion) { %><% if (nCasilla) { %><span class="casilla" data-casilla="<%= nCasilla %>" aria-hidden="true"><%= nCasilla %></span><% } %><strong><%= inscripcion.grupo_nombre %></strong><span class="text-secondary">· <%= inscripcion.sala_nombre %> · responsable <%= inscripcion.responsable_nombre %> <%= inscripcion.responsable_apellido %></span>
+            <% } else { %><span class="casilla" aria-hidden="true">–</span><span class="text-secondary"><%= baja ? 'Sin grupo desde su baja' : 'Sin grupo asignado' %></span><% } %>
+        </p>
+        <div class="ficha-head__chips">
+            <% if (salidaHoy.delivery) { %><span class="badge text-bg-secondary">Entregado · <%= salidaHoy.delivery.hora_entrega %></span>
+            <% } else if (salidaHoy.reception) { %><span class="badge text-bg-success">Recibido · <%= salidaHoy.reception.hora_recepcion %></span>
+            <% } else if (rechazadoHoy) { %><span class="badge text-bg-danger">Rechazado hoy</span>
+            <% } else if (inscripcion) { %><span class="badge text-bg-warning">Por recibir</span><% } %>
+            <% if (restricciones.length) { %><a class="badge aviso text-bg-danger text-decoration-none" href="#dieta-heading"><i class="bi bi-egg-fried me-1" aria-hidden="true"></i>Dieta especial vigente</a><% } %>
+            <% if (vigentesEntrega) { %><a class="badge aviso text-bg-danger text-decoration-none" href="#autorizados-heading"><i class="bi bi-slash-circle me-1" aria-hidden="true"></i>Restricción de entrega: <%= vigentesEntrega %> <%= plural(vigentesEntrega, 'persona', 'personas') %></a><% } %>
+            <% if (!autorizados.length) { %><a class="badge aviso text-bg-danger text-decoration-none" href="#autorizados-heading">Sin personas autorizadas</a><% } %>
+            <% if (necesarios) { %><a class="badge aviso text-bg-warning text-decoration-none" href="#pendientes-heading"><i class="bi bi-basket2 me-1" aria-hidden="true"></i><%= necesarios %> <%= plural(necesarios, 'pendiente necesario', 'pendientes necesarios') %></a><% } %>
+            <% if (egresoEdad && !baja) { %><a class="badge aviso text-bg-<%= egresoEdad.status === 'egreso_pendiente' ? 'danger' : 'info' %> text-decoration-none" href="#continuidad-heading"><i class="bi bi-mortarboard me-1" aria-hidden="true"></i><%= egresoEdad.status === 'permanencia' ? 'Permanencia por edad' : egresoEdad.status === 'egreso_pendiente' ? 'Egreso por edad pendiente' : 'Cumple 4 en este ciclo' %></a><% } %>
+            <% if (cuota && cuota.estado === 'adeudo' && usuarioActual.rol === 'administrador') { %><a class="badge aviso text-bg-warning text-decoration-none" href="#continuidad-heading"><i class="bi bi-cash-coin me-1" aria-hidden="true"></i>Adeudo de cuotas</a><% } %>
+        </div>
     </div>
-    <div class="child-profile-actions">
-        <div class="child-photo-panel">
-            <div class="child-profile-photo">
-                <% if (menor.tiene_foto) { %><img src="/guarderia/menores/<%= menor.id %>/foto" alt="Foto de <%= menor.nombre %> <%= menor.apellidos %>"><% } else { %><i class="bi bi-person-heart" aria-hidden="true"></i><span class="visually-hidden">Sin foto</span><% } %>
-            </div>
-            <div class="child-photo-panel__body">
-                <strong>Foto del menor</strong>
-                <small class="d-block text-secondary"><%= menor.tiene_foto ? 'Imagen registrada' : 'Sin imagen todavía' %></small>
-                <% if (usuarioActual.rol === 'administrador') { %>
-                    <form class="mt-2" action="/guarderia/menores/<%= menor.id %>/foto" method="post" enctype="multipart/form-data">
-                        <input type="hidden" name="_csrf" value="<%= csrfToken %>">
-                        <label class="visually-hidden" for="foto_menor">Seleccionar foto</label>
-                        <input class="form-control form-control-sm" id="foto_menor" name="foto" type="file" accept="image/jpeg,image/png,image/webp" required>
-                        <button class="btn btn-sm btn-outline-primary mt-2" type="submit"><%= menor.tiene_foto ? 'Cambiar foto' : 'Subir foto' %></button>
-                    </form>
-                    <% if (menor.tiene_foto) { %><form action="/guarderia/menores/<%= menor.id %>/foto/eliminar" method="post" class="mt-1"><input type="hidden" name="_csrf" value="<%= csrfToken %>"><button class="btn btn-sm btn-link text-danger p-0" type="submit">Eliminar foto</button></form><% } %>
-                    <small class="d-block text-secondary mt-1">JPG, PNG o WebP · hasta 3 MB</small>
-                <% } %>
-            </div>
-        </div>
-        <div class="d-flex flex-wrap justify-content-end gap-2">
-            <a class="btn btn-outline-primary" href="/guarderia/menores/<%= menor.id %>/editar"><i class="bi bi-pencil me-2" aria-hidden="true"></i>Editar ficha</a>
-            <a class="btn btn-outline-primary" href="/guarderia/menores/<%= menor.id %>/simular"><i class="bi bi-play-circle me-2" aria-hidden="true"></i>Simular reglas</a>
-            <% if (!problemaGrupo) { %><a class="btn btn-<%= salidaHoy.reception ? 'outline-primary' : 'primary px-4' %>" href="/guarderia/menores/<%= menor.id %>/recepciones/nueva"><i class="bi bi-clipboard-check me-2" aria-hidden="true"></i>Evaluar recepción</a><% } %>
-            <% if (salidaHoy.reception && !salidaHoy.delivery) { %><a class="btn btn-primary px-4" href="/guarderia/menores/<%= menor.id %>/entrega"><i class="bi bi-door-open me-2" aria-hidden="true"></i>Entregar</a><% } %>
-        </div>
+    <div class="ficha-head__actions">
+        <% if (salidaHoy.reception && !salidaHoy.delivery) { %><a class="btn btn-primary" href="/guarderia/menores/<%= menor.id %>/entrega"><i class="bi bi-door-open me-2" aria-hidden="true"></i>Entregar</a><% } %>
+        <% if (!problemaGrupo) { %><a class="btn btn-<%= salidaHoy.reception ? 'outline-primary' : 'primary' %>" href="/guarderia/menores/<%= menor.id %>/recepciones/nueva"><i class="bi bi-clipboard-check me-2" aria-hidden="true"></i>Evaluar recepción</a><% } %>
+        <a class="btn btn-outline-primary" href="/guarderia/menores/<%= menor.id %>/editar"><i class="bi bi-pencil me-2" aria-hidden="true"></i>Editar ficha</a>
+        <a class="btn btn-outline-secondary" href="/guarderia/menores/<%= menor.id %>/simular"><i class="bi bi-play-circle me-2" aria-hidden="true"></i>Simular reglas</a>
     </div>
 </header>
 
@@ -45,210 +64,280 @@
     <p class="text-secondary small">La ficha registrada no equivale a una recepción aceptada. Cada intento se evalúa por separado.</p>
 <% } %>
 
-<% if (salidaHoy.reception) { const entrega = salidaHoy.delivery; %>
-    <section class="content-card p-4 mb-4" aria-labelledby="salida-hoy-heading">
-        <div class="d-flex flex-wrap justify-content-between align-items-start gap-2">
-            <div>
-                <h2 class="h5 fw-bold mb-1" id="salida-hoy-heading"><i class="bi bi-door-open me-2" aria-hidden="true"></i>Salida de hoy</h2>
-                <% if (entrega) { const ventana = ventanasSalida[entrega.horario]; %>
-                    <p class="mb-1"><span class="badge text-bg-secondary">Entregado · <%= entrega.hora_entrega %></span> <span class="badge text-bg-<%= ventana.color %>"><%= ventana.label %></span></p>
-                    <p class="mb-1">Lo recogió <strong><%= entrega.receptor_nombre %></strong> (<%= entrega.receptor_relacion %>)<%= entrega.dif_folio ? ` · folio ${entrega.dif_folio}` : '' %>. Identificación revisada: <%= entrega.identidad_verificada ? 'sí' : 'no' %>.</p>
-                    <small class="text-secondary d-block">Avisos comunicados: <%= entrega.avisos.length ? entrega.avisos.map((aviso) => aviso.titulo).join(', ') : 'no hubo avisos del día' %><%= entrega.medicamento_devuelto ? ' · medicamento devuelto' : '' %><%= entrega.dosificador_devuelto ? ' · dosificador devuelto' : '' %> · acuse de recibido <%= entrega.acuse_recibido ? 'sí' : 'no' %> · entregó <%= entrega.entregado_nombre || 'personal' %><%= entrega.entregado_apellido ? ` ${entrega.entregado_apellido}` : '' %></small>
-                    <% if (entrega.motivo_anticipada) { %><small class="text-secondary d-block">Motivo de la salida anticipada: <%= entrega.motivo_anticipada %></small><% } %>
-                <% } else { %>
-                    <p class="mb-0">Recibido a las <%= salidaHoy.reception.hora_recepcion %>; aún no se entrega. La salida ordinaria es de <%= horarioSalida.inicio %> a <%= horarioSalida.fin %>.</p>
-                <% } %>
-                <% if (salidaHoy.late) { %><small class="text-danger-emphasis d-block mt-1"><i class="bi bi-alarm me-1" aria-hidden="true"></i>Recogida tardía documentada<%= salidaHoy.late.oportunidad_numero ? ` · oportunidad ${salidaHoy.late.oportunidad_numero} de ${oportunidadesPorAnio}` : ' · con reporte' %><%= salidaHoy.late.canalizar_dif ? ' · canalizado al DIF' : '' %><%= salidaHoy.late.prueba ? ' · prueba' : '' %></small><% } %>
-            </div>
-            <% if (!entrega) { %><a class="btn btn-sm btn-primary" href="/guarderia/menores/<%= menor.id %>/entrega">Registrar entrega</a><% } %>
-        </div>
-    </section>
-<% } %>
+<nav class="nav ficha-tabs" role="tablist" aria-label="Secciones de la ficha">
+    <button class="nav-link ficha-tab<%= pestanaInicial === 'resumen' ? ' active' : '' %>" id="tab-resumen-btn" type="button" role="tab" data-bs-toggle="tab" data-bs-target="#tab-resumen" aria-controls="tab-resumen" aria-selected="<%= pestanaInicial === 'resumen' %>"><i class="bi bi-grid-1x2" aria-hidden="true"></i><span>Resumen</span></button>
+    <button class="nav-link ficha-tab<%= pestanaInicial === 'hoy' ? ' active' : '' %>" id="tab-hoy-btn" type="button" role="tab" data-bs-toggle="tab" data-bs-target="#tab-hoy" aria-controls="tab-hoy" aria-selected="<%= pestanaInicial === 'hoy' %>"><i class="bi bi-sun" aria-hidden="true"></i><span>Hoy</span><% if (registrosHoy) { %><span class="ficha-tab__count"><%= registrosHoy %></span><% } %></button>
+    <button class="nav-link ficha-tab<%= pestanaInicial === 'salud' ? ' active' : '' %>" id="tab-salud-btn" type="button" role="tab" data-bs-toggle="tab" data-bs-target="#tab-salud" aria-controls="tab-salud" aria-selected="<%= pestanaInicial === 'salud' %>"><i class="bi bi-heart-pulse" aria-hidden="true"></i><span>Salud</span><% if (restricciones.length) { %><span class="ficha-tab__dot" title="Dieta especial vigente"></span><% } %></button>
+    <button class="nav-link ficha-tab<%= pestanaInicial === 'familia' ? ' active' : '' %>" id="tab-familia-btn" type="button" role="tab" data-bs-toggle="tab" data-bs-target="#tab-familia" aria-controls="tab-familia" aria-selected="<%= pestanaInicial === 'familia' %>"><i class="bi bi-people" aria-hidden="true"></i><span>Familia</span><span class="ficha-tab__count"><%= autorizados.length %></span><% if (vigentesEntrega) { %><span class="ficha-tab__dot" title="Restricción de entrega vigente"></span><% } %></button>
+    <button class="nav-link ficha-tab<%= pestanaInicial === 'continuidad' ? ' active' : '' %>" id="tab-continuidad-btn" type="button" role="tab" data-bs-toggle="tab" data-bs-target="#tab-continuidad" aria-controls="tab-continuidad" aria-selected="<%= pestanaInicial === 'continuidad' %>"><i class="bi bi-arrow-repeat" aria-hidden="true"></i><span>Continuidad</span><% if (baja || (cuota && cuota.estado === 'adeudo' && usuarioActual.rol === 'administrador')) { %><span class="ficha-tab__dot"></span><% } %></button>
+    <button class="nav-link ficha-tab<%= pestanaInicial === 'historial' ? ' active' : '' %>" id="tab-historial-btn" type="button" role="tab" data-bs-toggle="tab" data-bs-target="#tab-historial" aria-controls="tab-historial" aria-selected="<%= pestanaInicial === 'historial' %>"><i class="bi bi-clock-history" aria-hidden="true"></i><span>Historial</span><span class="ficha-tab__count"><%= historiaPaginacion.total %></span></button>
+</nav>
 
-<section class="content-card p-4 mb-4" aria-labelledby="grupo-heading">
-    <div class="d-flex flex-wrap justify-content-between align-items-start gap-2">
-        <div>
-            <h2 class="h5 fw-bold mb-1" id="grupo-heading">Inscripción en grupo</h2>
-            <% if (inscripcion) { %>
-                <p class="mb-1"><strong><%= inscripcion.grupo_nombre %></strong> · <%= inscripcion.sala_nombre %></p>
-                <small class="text-secondary">Responsable: <%= inscripcion.responsable_nombre %> <%= inscripcion.responsable_apellido %> · desde <%= inscripcion.fecha_inicio %></small>
-            <% } else { %>
-                <p class="<%= baja ? 'text-secondary' : 'text-warning-emphasis' %> mb-0"><%= baja ? 'Sin grupo desde su baja. Para volver a recibirlo, administración debe reinscribirlo.' : 'Sin grupo asignado. La recepción no puede aceptarse hasta inscribir al menor.' %></p>
-            <% } %>
-            <% if (inscripcion && problemaGrupo) { %><p class="text-warning-emphasis small mt-2 mb-0"><%= problemaGrupo %></p><% } %>
-        </div>
-        <% if (usuarioActual.rol === 'administrador') { %><a class="btn btn-sm btn-outline-primary" href="/guarderia/grupos">Ver salas y grupos</a><% } %>
-    </div>
-    <% if (usuarioActual.rol === 'administrador' && !baja) { %>
-        <% const opciones = gruposDisponibles.filter((grupo) => grupo.disponible && Number(grupo.id) !== Number(inscripcion?.grupo_id)); %>
-        <% if (opciones.length) { %>
-            <form action="/guarderia/menores/<%= menor.id %>/grupo" method="post" class="row g-2 align-items-end mt-2">
-                <input type="hidden" name="_csrf" value="<%= csrfToken %>">
-                <div class="col-lg-5"><label class="form-label" for="grupo_id"><%= inscripcion ? 'Nuevo grupo compatible' : 'Grupo compatible' %></label><select class="form-select" id="grupo_id" name="grupo_id" required><option value="">Selecciona</option><% for (const grupo of opciones) { %><option value="<%= grupo.id %>"><%= grupo.nombre %> · <%= grupo.sala_nombre %> (<%= grupo.inscritos %>/<%= grupo.cupo %>)</option><% } %></select></div>
-                <% if (inscripcion) { %><div class="col-lg-5"><label class="form-label" for="motivo_grupo">Motivo del cambio</label><input class="form-control" id="motivo_grupo" name="motivo" maxlength="255" required></div><% } %>
-                <div class="col-lg-2"><button class="btn btn-primary w-100" type="submit"><%= inscripcion ? 'Cambiar' : 'Inscribir' %></button></div>
-            </form>
-        <% } else { %>
-            <p class="text-secondary small mt-3 mb-0"><%= inscripcion
-                ? 'No hay otro grupo compatible con lugar disponible para un traslado.'
-                : 'No hay grupos compatibles con lugar disponible. Revisa las salas y los rangos de edad.' %></p>
-        <% } %>
-    <% } %>
-    <% if (historialGrupos.length) { %>
-        <details class="mt-3">
-            <summary class="fw-semibold">Historial de grupos (<%= historialGrupos.length %>)</summary>
-            <ul class="list-unstyled small mt-2 mb-0">
-                <% for (const movimiento of historialGrupos) { %>
-                    <li class="border-top py-2"><strong><%= movimiento.grupo_nombre %></strong> · <%= movimiento.sala_nombre %><br>
-                        <span class="text-secondary">Desde <%= movimiento.inicio %><%= movimiento.fin ? ` hasta ${movimiento.fin}` : ' · vigente' %><%= movimiento.asignado_nombre ? ` · registrado por ${movimiento.asignado_nombre} ${movimiento.asignado_apellido}` : '' %></span>
-                        <% if (movimiento.motivo_fin) { %><br>Motivo del cambio: <%= movimiento.motivo_fin %><% } %>
-                    </li>
-                <% } %>
-            </ul>
-        </details>
-    <% } %>
-</section>
-
-<%- include('_continuidad') %>
-
-<section class="content-card p-4 mb-4" aria-labelledby="dieta-heading">
-    <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-2">
-        <div><h2 class="h5 fw-bold mb-1" id="dieta-heading"><i class="bi bi-egg-fried me-2" aria-hidden="true"></i>Dieta especial</h2><p class="text-secondary small mb-0">Sólo una autorización vigente se muestra como instrucción para el personal de alimentación.</p></div>
-        <a class="btn btn-sm btn-outline-primary" href="/guarderia/dietas">Ver todas las dietas</a>
-    </div>
-    <% if (restricciones.length) { %><%- include('_restricciones', { restricciones }) %><% } else { %><p class="small text-secondary mb-0">Sin restricciones vigentes hoy.</p><% } %>
-    <% if (usuarioActual.rol === 'administrador') { const d = borradorDieta || {}; %>
-        <details class="mt-3 border-top pt-3" <%= borradorDieta ? 'open' : '' %>>
-            <summary class="fw-semibold">Registrar dieta autorizada</summary>
-            <p class="small text-secondary mt-2">Revisa la indicación médica que entrega la familia y adjúntala. Para condiciones permanentes, como gluten, lactosa o diabetes, deja vacía la fecha de fin. Si requiere fórmula especial, la familia la entrega.</p>
-            <form action="/guarderia/menores/<%= menor.id %>/dietas" method="post" enctype="multipart/form-data" class="row g-3">
-                <input type="hidden" name="_csrf" value="<%= csrfToken %>">
-                <div class="col-md-4"><label class="form-label" for="dieta_categoria">Tipo de restricción</label><select class="form-select" id="dieta_categoria" name="categoria" required><option value="">Selecciona</option><% for (const [clave, categoria] of Object.entries(categoriasDieta)) { %><option value="<%= clave %>" <%= d.categoria === clave ? 'selected' : '' %>><%= categoria.label %></option><% } %></select></div>
-                <div class="col-md-8"><label class="form-label" for="dieta_restriccion">Alimento o condición</label><input class="form-control" id="dieta_restriccion" name="restriccion" maxlength="160" value="<%= d.restriccion || '' %>" required placeholder="Ejemplo: gluten, lactosa o diabetes"></div>
-                <div class="col-12"><label class="form-label" for="dieta_indicacion">Indicación para el personal de alimentación</label><textarea class="form-control" id="dieta_indicacion" name="indicacion" rows="2" maxlength="2000" required placeholder="Ejemplo: sin pan ni pasta de trigo; la familia entrega la fórmula especial"><%= d.indicacion || '' %></textarea></div>
-                <div class="col-md-6"><label class="form-label" for="dieta_medico">Médico que la indica</label><input class="form-control" id="dieta_medico" name="medico_nombre" maxlength="160" value="<%= d.medico_nombre || '' %>" required></div>
-                <div class="col-md-6"><label class="form-label" for="dieta_cedula">Cédula profesional</label><input class="form-control" id="dieta_cedula" name="medico_cedula" maxlength="80" value="<%= d.medico_cedula || '' %>" required></div>
-                <div class="col-md-4"><label class="form-label" for="dieta_inicio">Inicio</label><input class="form-control" id="dieta_inicio" name="fecha_inicio" type="date" value="<%= d.fecha_inicio || today %>" required></div>
-                <div class="col-md-4"><label class="form-label" for="dieta_fin">Fin <span class="text-secondary">(vacío = permanente)</span></label><input class="form-control" id="dieta_fin" name="fecha_fin" type="date" min="<%= today %>" value="<%= d.fecha_fin || '' %>"></div>
-                <div class="col-md-4"><label class="form-label" for="dieta_evidencia">Indicación médica (evidencia)</label><input class="form-control" id="dieta_evidencia" name="evidencia" type="file" accept="image/jpeg,image/png,image/webp,application/pdf" required><small class="text-secondary">Imagen o PDF, máximo 5 MB.</small></div>
-                <div class="col-12"><button class="btn btn-primary" type="submit">Autorizar dieta</button></div>
-            </form>
-        </details>
-    <% } %>
-    <% if (dietas.length) { %>
-        <details class="mt-3 border-top pt-3">
-            <summary class="fw-semibold">Dietas registradas (<%= dietas.length %>)</summary>
-            <ul class="list-unstyled mt-2 mb-0">
-                <% for (const dieta of dietas) { const estado = estadosDieta[dieta.estado]; %>
-                    <li class="border-top py-2">
-                        <div class="d-flex flex-wrap gap-2 align-items-center"><strong><%= dieta.restriccion %></strong><span class="badge text-bg-<%= estado.color %>"><%= estado.label %></span><small class="text-secondary"><%= categoriasDieta[dieta.categoria].label %></small></div>
-                        <p class="small mb-1"><%= dieta.indicacion %></p>
-                        <small class="text-secondary d-block">Del <%= dieta.fecha_inicio %> <%= dieta.fecha_fin ? `al ${dieta.fecha_fin}` : 'sin fecha de fin (permanente)' %> · <%= dieta.medico_nombre %>, cédula <%= dieta.medico_cedula %> · autorizó <%= dieta.autorizada_nombre || 'administración' %><%= dieta.autorizada_apellido ? ` ${dieta.autorizada_apellido}` : '' %> el <%= dieta.autorizada_at %></small>
-                        <% if (dieta.revocada_at) { %><small class="d-block text-secondary">Revocada el <%= dieta.revocada_at %>: <%= dieta.motivo_revocacion %></small><% } %>
-                        <% if (dieta.tiene_evidencia) { %><a class="small" href="/guarderia/menores/<%= menor.id %>/dietas/<%= dieta.id %>/evidencia"><i class="bi bi-paperclip me-1" aria-hidden="true"></i>Descargar indicación médica</a><% } %>
-                        <% if (usuarioActual.rol === 'administrador' && (dieta.estado === 'vigente' || dieta.estado === 'programada')) { %>
-                            <form action="/guarderia/menores/<%= menor.id %>/dietas/<%= dieta.id %>/revocar" method="post" class="row g-2 align-items-end mt-1">
-                                <input type="hidden" name="_csrf" value="<%= csrfToken %>">
-                                <div class="col-md-8"><label class="form-label small" for="revocar_<%= dieta.id %>">Motivo para revocarla</label><input class="form-control form-control-sm" id="revocar_<%= dieta.id %>" name="motivo_revocacion" maxlength="255" required></div>
-                                <div class="col-md-4"><button class="btn btn-sm btn-outline-danger w-100" type="submit">Revocar</button></div>
-                            </form>
+<div class="tab-content ficha-panes">
+<div class="tab-pane fade<%= pestanaInicial === 'resumen' ? ' show active' : '' %>" id="tab-resumen" role="tabpanel" aria-labelledby="tab-resumen-btn" tabindex="0">
+<div class="row g-4">
+    <div class="col-xl-7">
+        <% if (salidaHoy.reception) { const entrega = salidaHoy.delivery; %>
+            <section class="content-card p-4 mb-4" aria-labelledby="salida-hoy-heading">
+                <div class="d-flex flex-wrap justify-content-between align-items-start gap-2">
+                    <div>
+                        <h2 class="h5 fw-bold mb-1" id="salida-hoy-heading"><i class="bi bi-door-open me-2" aria-hidden="true"></i>Salida de hoy</h2>
+                        <% if (entrega) { const ventana = ventanasSalida[entrega.horario]; %>
+                            <p class="mb-1"><span class="badge text-bg-secondary">Entregado · <%= entrega.hora_entrega %></span> <span class="badge text-bg-<%= ventana.color %>"><%= ventana.label %></span></p>
+                            <p class="mb-1">Lo recogió <strong><%= entrega.receptor_nombre %></strong> (<%= entrega.receptor_relacion %>)<%= entrega.dif_folio ? ` · folio ${entrega.dif_folio}` : '' %>. Identificación revisada: <%= entrega.identidad_verificada ? 'sí' : 'no' %>.</p>
+                            <small class="text-secondary d-block">Avisos comunicados: <%= entrega.avisos.length ? entrega.avisos.map((aviso) => aviso.titulo).join(', ') : 'no hubo avisos del día' %><%= entrega.medicamento_devuelto ? ' · medicamento devuelto' : '' %><%= entrega.dosificador_devuelto ? ' · dosificador devuelto' : '' %> · acuse de recibido <%= entrega.acuse_recibido ? 'sí' : 'no' %> · entregó <%= entrega.entregado_nombre || 'personal' %><%= entrega.entregado_apellido ? ` ${entrega.entregado_apellido}` : '' %></small>
+                            <% if (entrega.motivo_anticipada) { %><small class="text-secondary d-block">Motivo de la salida anticipada: <%= entrega.motivo_anticipada %></small><% } %>
+                        <% } else { %>
+                            <p class="mb-0">Recibido a las <%= salidaHoy.reception.hora_recepcion %>; aún no se entrega. La salida ordinaria es de <%= horarioSalida.inicio %> a <%= horarioSalida.fin %>.</p>
                         <% } %>
-                    </li>
-                <% } %>
-            </ul>
-        </details>
-    <% } %>
-</section>
-
-<section class="content-card p-4 mb-4" aria-labelledby="jornada-heading">
-    <div class="d-flex flex-wrap justify-content-between align-items-start gap-2">
-        <div><h2 class="h5 fw-bold mb-1" id="jornada-heading">Jornada de hoy</h2><p class="text-secondary small mb-0">Actividades e incidentes registrados por su grupo.</p></div>
-        <span class="badge text-bg-light border"><%= jornadaHoy.length %> <%= plural(jornadaHoy.length, 'registro', 'registros') %></span>
-    </div>
-    <% if (jornadaHoy.length) { %>
-        <ol class="list-unstyled border-top mt-3 mb-0 pt-2">
-            <% for (const entry of jornadaHoy) { %>
-                <li class="d-flex gap-3 py-2 border-bottom">
-                    <time class="small text-secondary text-nowrap" datetime="<%= entry.fecha %>T<%= entry.hora %>"><%= entry.hora %></time>
-                    <div><%- include('_jornada-entry', { entry, grupoNombre: entry.grupo_nombre, evidenceUrl: `/guarderia/menores/${menor.id}/jornada/${entry.id}/evidencia` }) %></div>
-                </li>
-            <% } %>
-        </ol>
-    <% } else { %><p class="text-secondary small mt-3 mb-0">Todavía no hay actividades, incidentes ni síntomas registrados para la jornada de hoy.</p><% } %>
-</section>
-
-<section class="content-card p-4 mb-4" aria-labelledby="alimentacion-heading">
-    <div class="d-flex flex-wrap justify-content-between align-items-start gap-2">
-        <div><h2 class="h5 fw-bold mb-1" id="alimentacion-heading"><i class="bi bi-cup-hot me-2" aria-hidden="true"></i>Alimentación de hoy</h2><p class="text-secondary small mb-0">Lo que comió o tomó, para informar a la persona que lo recoge.</p></div>
-        <span class="badge text-bg-light border"><%= alimentacionHoy.length %> <%= plural(alimentacionHoy.length, 'registro', 'registros') %></span>
-    </div>
-    <% if (alimentacionHoy.length) { %><div class="border-top mt-3"><%- include('_alimentacion-lista', { registros: alimentacionHoy }) %></div>
-    <% } else { %><p class="text-secondary small mt-3 mb-0">Su responsable todavía no registra alimentos ni tomas hoy.</p><% } %>
-</section>
-
-<section class="content-card p-4 mb-4" aria-labelledby="enfermeria-heading">
-    <div class="d-flex flex-wrap justify-content-between align-items-start gap-2">
-        <div><h2 class="h5 fw-bold mb-1" id="enfermeria-heading"><i class="bi bi-bandaid me-2" aria-hidden="true"></i>Enfermería</h2><p class="text-secondary small mb-0">Atenciones recientes y control de peso y talla registrados por enfermería.</p></div>
-        <span class="badge text-bg-<%= estadosMedicion[estadoMensual].color %>"><%= estadosMedicion[estadoMensual].label %></span>
-    </div>
-    <% if (atenciones.length) { %>
-        <ul class="list-unstyled border-top mt-3 mb-0">
-            <% for (const atencion of atenciones) { %>
-                <li class="d-flex gap-3 py-2 border-bottom">
-                    <time class="small text-secondary text-nowrap"><%= atencion.fecha %><br><%= atencion.hora %></time>
-                    <div class="min-w-0"><%- include('_atencion', { atencion, detallado: true, evidenceUrl: `/guarderia/menores/${menor.id}/enfermeria/${atencion.id}/evidencia` }) %></div>
-                </li>
-            <% } %>
-        </ul>
-    <% } else { %><p class="text-secondary small mt-3 mb-0">Sin atenciones de enfermería.</p><% } %>
-    <h3 class="h6 fw-bold mt-4 mb-2">Peso y talla</h3>
-    <%- include('_evolucion', { evolucion, limite: 6 }) %>
-</section>
-
-<% const materialesActivos = suministros.filter((item) => item.activo); %>
-<% if (materialesActivos.length) { %>
-    <section class="content-card p-4 mb-4" aria-labelledby="materiales-control-heading">
-        <h2 class="h5 fw-bold mb-1" id="materiales-control-heading">Existencia de materiales</h2>
-        <p class="text-secondary small">El responsable actualiza la estimación. Hay avisos progresivos con tres, dos y un día restantes; la recepción se bloquea si se agotan.</p>
-        <%- include('_supply-status', { suministros }) %>
-    </section>
-<% } %>
-
-<section class="content-card p-4 mb-4" aria-labelledby="medicamentos-jornada-heading">
-    <div class="d-flex flex-wrap justify-content-between align-items-start gap-2">
-        <div><h2 class="h5 fw-bold mb-1" id="medicamentos-jornada-heading">Administración de medicamentos hoy</h2><p class="text-secondary small mb-0">Registro de dosis indicadas y observaciones del responsable.</p></div>
-        <span class="badge text-bg-light border"><%= administracionesHoy.length %> <%= plural(administracionesHoy.length, 'dosis registrada', 'dosis registradas') %></span>
-    </div>
-    <% if (administracionesHoy.length) { %>
-        <ul class="list-unstyled border-top mt-3 mb-0 pt-2">
-            <% for (const dose of administracionesHoy) { %>
-                <li class="d-flex gap-3 py-2 border-bottom">
-                    <time class="small text-secondary text-nowrap"><%= dose.hora_administracion %></time>
-                    <div><strong><%= dose.medicamento_nombre %></strong> · <%= dose.medicamento_dosis %> · vía <%= dose.medicamento_via %><br>
-                        <span class="badge text-bg-<%= dose.administrado ? 'success' : 'warning' %>"><%= dose.administrado ? 'Administrado' : 'No administrado' %></span><small class="text-secondary ms-2">Horario indicado: <%= dose.horario_programado %></small>
-                        <p class="small mb-1 mt-1"><%= dose.observacion %></p><small class="text-secondary"><%= dose.registrado_nombre || 'Personal' %><%= dose.registrado_apellido ? ` ${dose.registrado_apellido}` : '' %></small>
+                        <% if (salidaHoy.late) { %><small class="text-danger-emphasis d-block mt-1"><i class="bi bi-alarm me-1" aria-hidden="true"></i>Recogida tardía documentada<%= salidaHoy.late.oportunidad_numero ? ` · oportunidad ${salidaHoy.late.oportunidad_numero} de ${oportunidadesPorAnio}` : ' · con reporte' %><%= salidaHoy.late.canalizar_dif ? ' · canalizado al DIF' : '' %><%= salidaHoy.late.prueba ? ' · prueba' : '' %></small><% } %>
                     </div>
-                </li>
+                    <% if (!entrega) { %><a class="btn btn-sm btn-primary" href="/guarderia/menores/<%= menor.id %>/entrega">Registrar entrega</a><% } %>
+                </div>
+            </section>
+        <% } %>
+        <section class="content-card p-4 mb-4" aria-labelledby="grupo-heading">
+            <div class="d-flex flex-wrap justify-content-between align-items-start gap-2">
+                <div>
+                    <h2 class="h5 fw-bold mb-1" id="grupo-heading">Inscripción en grupo</h2>
+                    <% if (inscripcion) { %>
+                        <p class="mb-1"><strong><%= inscripcion.grupo_nombre %></strong> · <%= inscripcion.sala_nombre %></p>
+                        <small class="text-secondary">Responsable: <%= inscripcion.responsable_nombre %> <%= inscripcion.responsable_apellido %> · desde <%= inscripcion.fecha_inicio %></small>
+                    <% } else { %>
+                        <p class="<%= baja ? 'text-secondary' : 'text-warning-emphasis' %> mb-0"><%= baja ? 'Sin grupo desde su baja. Para volver a recibirlo, administración debe reinscribirlo.' : 'Sin grupo asignado. La recepción no puede aceptarse hasta inscribir al menor.' %></p>
+                    <% } %>
+                    <% if (inscripcion && problemaGrupo) { %><p class="text-warning-emphasis small mt-2 mb-0"><%= problemaGrupo %></p><% } %>
+                </div>
+                <% if (usuarioActual.rol === 'administrador') { %><a class="btn btn-sm btn-outline-primary" href="/guarderia/grupos">Ver salas y grupos</a><% } %>
+            </div>
+            <% if (usuarioActual.rol === 'administrador' && !baja) { %>
+                <% const opciones = gruposDisponibles.filter((grupo) => grupo.disponible && Number(grupo.id) !== Number(inscripcion?.grupo_id)); %>
+                <% if (opciones.length) { %>
+                    <form action="/guarderia/menores/<%= menor.id %>/grupo" method="post" class="row g-2 align-items-end mt-2">
+                        <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+                        <div class="col-lg-5"><label class="form-label" for="grupo_id"><%= inscripcion ? 'Nuevo grupo compatible' : 'Grupo compatible' %></label><select class="form-select" id="grupo_id" name="grupo_id" required><option value="">Selecciona</option><% for (const grupo of opciones) { %><option value="<%= grupo.id %>"><%= grupo.nombre %> · <%= grupo.sala_nombre %> (<%= grupo.inscritos %>/<%= grupo.cupo %>)</option><% } %></select></div>
+                        <% if (inscripcion) { %><div class="col-lg-5"><label class="form-label" for="motivo_grupo">Motivo del cambio</label><input class="form-control" id="motivo_grupo" name="motivo" maxlength="255" required></div><% } %>
+                        <div class="col-lg-2"><button class="btn btn-primary w-100" type="submit"><%= inscripcion ? 'Cambiar' : 'Inscribir' %></button></div>
+                    </form>
+                <% } else { %>
+                    <p class="text-secondary small mt-3 mb-0"><%= inscripcion
+                        ? 'No hay otro grupo compatible con lugar disponible para un traslado.'
+                        : 'No hay grupos compatibles con lugar disponible. Revisa las salas y los rangos de edad.' %></p>
+                <% } %>
             <% } %>
-        </ul>
-    <% } else { %><p class="text-secondary small mt-3 mb-0">No hay dosis registradas para hoy.</p><% } %>
-</section>
-
-<section class="content-card p-4 mb-4" aria-labelledby="domicilio-heading">
-    <h2 class="h5 form-step-title" id="domicilio-heading"><span class="form-step-title__number"><i class="bi bi-geo-alt-fill" aria-hidden="true"></i></span>Domicilio del menor</h2>
-    <% if (menor.calle) { %>
-        <address class="mb-0 mt-3">
-            <strong><%= menor.calle %> #<%= menor.numero_exterior %><% if (menor.numero_interior) { %>, INT. <%= menor.numero_interior %><% } %></strong><br>
-            <%= menor.colonia %>, C.P. <%= menor.codigo_postal %><br>
-            <%= menor.municipio %>, <%= menor.estado %>
-        </address>
-    <% } else { %>
-        <p class="text-secondary small mb-0">Domicilio aún no registrado. Puedes agregarlo al editar la ficha.</p>
-    <% } %>
-</section>
-
+            <% if (historialGrupos.length) { %>
+                <details class="mt-3">
+                    <summary class="fw-semibold">Historial de grupos (<%= historialGrupos.length %>)</summary>
+                    <ul class="list-unstyled small mt-2 mb-0">
+                        <% for (const movimiento of historialGrupos) { %>
+                            <li class="border-top py-2"><strong><%= movimiento.grupo_nombre %></strong> · <%= movimiento.sala_nombre %><br>
+                                <span class="text-secondary">Desde <%= movimiento.inicio %><%= movimiento.fin ? ` hasta ${movimiento.fin}` : ' · vigente' %><%= movimiento.asignado_nombre ? ` · registrado por ${movimiento.asignado_nombre} ${movimiento.asignado_apellido}` : '' %></span>
+                                <% if (movimiento.motivo_fin) { %><br>Motivo del cambio: <%= movimiento.motivo_fin %><% } %>
+                            </li>
+                        <% } %>
+                    </ul>
+                </details>
+            <% } %>
+        </section>
+    </div>
+    <div class="col-xl-5 d-grid gap-4 align-content-start">
+        <section class="content-card p-4" aria-labelledby="breve-heading">
+            <div class="section-heading mb-3"><div><span class="section-kicker">Hoy en breve</span><h2 class="h5" id="breve-heading">Lo que lleva el día</h2></div><a class="small fw-semibold" href="#tab-hoy">Ver Hoy</a></div>
+            <ul class="ficha-facts">
+                <li><span class="ficha-facts__num"><%= jornadaHoy.length %></span><span><%= plural(jornadaHoy.length, 'registro de jornada', 'registros de jornada') %></span></li>
+                <li><span class="ficha-facts__num"><%= alimentacionHoy.length %></span><span><%= plural(alimentacionHoy.length, 'registro de alimentación', 'registros de alimentación') %></span></li>
+                <li><span class="ficha-facts__num"><%= administracionesHoy.length %></span><span><%= plural(administracionesHoy.length, 'dosis registrada', 'dosis registradas') %></span></li>
+                <li><span class="ficha-facts__num"><%= pendientes.length %></span><span><%= plural(pendientes.length, 'pendiente activo', 'pendientes activos') %><%= necesarios ? ` · ${necesarios} ${plural(necesarios, 'necesario', 'necesarios')} hoy` : '' %></span></li>
+            </ul>
+        </section>
+        <section class="content-card p-4" aria-labelledby="recogen-heading">
+            <div class="section-heading mb-3"><div><span class="section-kicker">Salida</span><h2 class="h5" id="recogen-heading">Quién puede recogerlo</h2></div><a class="small fw-semibold" href="#tab-familia">Ver Familia</a></div>
+            <% if (autorizados.length) { const bloqueadasResumen = new Set(restriccionesAutorizados.filter((item) => item.estado === 'vigente').map((item) => Number(item.autorizado_id))); %>
+                <ul class="dash-list">
+                    <% for (const persona of autorizados) { const bloqueada = bloqueadasResumen.has(Number(persona.id)); %>
+                        <li class="dash-row">
+                            <span class="user-avatar user-avatar-sm" aria-hidden="true"><%= (persona.nombre_completo || '?').charAt(0) %></span>
+                            <div class="dash-main"><span class="dash-name"><%= persona.nombre_completo %></span><small class="dash-meta"><%= persona.etiqueta %><%= persona.relacion ? ` · ${persona.relacion}` : '' %></small></div>
+                            <% if (bloqueada) { %><span class="badge text-bg-danger">Restringida</span><% } else if (persona.tipo === 'tutor') { %><span class="badge text-bg-success">Recoge</span><% } else { %><span class="badge text-bg-light border">Con aviso del tutor</span><% } %>
+                        </li>
+                    <% } %>
+                </ul>
+            <% } else { %><p class="text-warning-emphasis small mb-0">No hay personas autorizadas: sin ellas el menor no se puede entregar.</p><% } %>
+        </section>
+    </div>
+</div>
+</div>
+<div class="tab-pane fade<%= pestanaInicial === 'hoy' ? ' show active' : '' %>" id="tab-hoy" role="tabpanel" aria-labelledby="tab-hoy-btn" tabindex="0">
+<div class="row g-4">
+    <div class="col-xl-6">
+        <section class="content-card p-4 mb-4" aria-labelledby="jornada-heading">
+            <div class="d-flex flex-wrap justify-content-between align-items-start gap-2">
+                <div><h2 class="h5 fw-bold mb-1" id="jornada-heading">Jornada de hoy</h2><p class="text-secondary small mb-0">Actividades e incidentes registrados por su grupo.</p></div>
+                <span class="badge text-bg-light border"><%= jornadaHoy.length %> <%= plural(jornadaHoy.length, 'registro', 'registros') %></span>
+            </div>
+            <% if (jornadaHoy.length) { %>
+                <ol class="list-unstyled border-top mt-3 mb-0 pt-2">
+                    <% for (const entry of jornadaHoy) { %>
+                        <li class="d-flex gap-3 py-2 border-bottom">
+                            <time class="small text-secondary text-nowrap" datetime="<%= entry.fecha %>T<%= entry.hora %>"><%= entry.hora %></time>
+                            <div><%- include('_jornada-entry', { entry, grupoNombre: entry.grupo_nombre, evidenceUrl: `/guarderia/menores/${menor.id}/jornada/${entry.id}/evidencia` }) %></div>
+                        </li>
+                    <% } %>
+                </ol>
+            <% } else { %><p class="text-secondary small mt-3 mb-0">Todavía no hay actividades, incidentes ni síntomas registrados para la jornada de hoy.</p><% } %>
+        </section>
+        <section class="content-card p-4 mb-4" aria-labelledby="alimentacion-heading">
+            <div class="d-flex flex-wrap justify-content-between align-items-start gap-2">
+                <div><h2 class="h5 fw-bold mb-1" id="alimentacion-heading"><i class="bi bi-cup-hot me-2" aria-hidden="true"></i>Alimentación de hoy</h2><p class="text-secondary small mb-0">Lo que comió o tomó, para informar a la persona que lo recoge.</p></div>
+                <span class="badge text-bg-light border"><%= alimentacionHoy.length %> <%= plural(alimentacionHoy.length, 'registro', 'registros') %></span>
+            </div>
+            <% if (alimentacionHoy.length) { %><div class="border-top mt-3"><%- include('_alimentacion-lista', { registros: alimentacionHoy }) %></div>
+            <% } else { %><p class="text-secondary small mt-3 mb-0">Su responsable todavía no registra alimentos ni tomas hoy.</p><% } %>
+        </section>
+    </div>
+    <div class="col-xl-6">
+        <section class="content-card p-4 mb-4" aria-labelledby="medicamentos-jornada-heading">
+            <div class="d-flex flex-wrap justify-content-between align-items-start gap-2">
+                <div><h2 class="h5 fw-bold mb-1" id="medicamentos-jornada-heading">Administración de medicamentos hoy</h2><p class="text-secondary small mb-0">Registro de dosis indicadas y observaciones del responsable.</p></div>
+                <span class="badge text-bg-light border"><%= administracionesHoy.length %> <%= plural(administracionesHoy.length, 'dosis registrada', 'dosis registradas') %></span>
+            </div>
+            <% if (administracionesHoy.length) { %>
+                <ul class="list-unstyled border-top mt-3 mb-0 pt-2">
+                    <% for (const dose of administracionesHoy) { %>
+                        <li class="d-flex gap-3 py-2 border-bottom">
+                            <time class="small text-secondary text-nowrap"><%= dose.hora_administracion %></time>
+                            <div><strong><%= dose.medicamento_nombre %></strong> · <%= dose.medicamento_dosis %> · vía <%= dose.medicamento_via %><br>
+                                <span class="badge text-bg-<%= dose.administrado ? 'success' : 'warning' %>"><%= dose.administrado ? 'Administrado' : 'No administrado' %></span><small class="text-secondary ms-2">Horario indicado: <%= dose.horario_programado %></small>
+                                <p class="small mb-1 mt-1"><%= dose.observacion %></p><small class="text-secondary"><%= dose.registrado_nombre || 'Personal' %><%= dose.registrado_apellido ? ` ${dose.registrado_apellido}` : '' %></small>
+                            </div>
+                        </li>
+                    <% } %>
+                </ul>
+            <% } else { %><p class="text-secondary small mt-3 mb-0">No hay dosis registradas para hoy.</p><% } %>
+        </section>
+        <% const materialesActivos = suministros.filter((item) => item.activo); %>
+        <% if (materialesActivos.length) { %>
+            <section class="content-card p-4 mb-4" aria-labelledby="materiales-control-heading">
+                <h2 class="h5 fw-bold mb-1" id="materiales-control-heading">Existencia de materiales</h2>
+                <p class="text-secondary small">El responsable actualiza la estimación. Hay avisos progresivos con tres, dos y un día restantes; la recepción se bloquea si se agotan.</p>
+                <%- include('_supply-status', { suministros }) %>
+            </section>
+        <% } %>
+        <section class="mb-4" aria-labelledby="pendientes-heading">
+            <div class="content-card p-4">
+                <h2 class="h5 form-step-title" id="pendientes-heading"><span class="form-step-title__number"><i class="bi bi-basket2-fill" aria-hidden="true"></i></span>Materiales y pendientes</h2>
+                <p class="text-secondary small">Un aviso permite anticipar faltantes. Un pendiente marcado como necesario impide la recepción hasta que se resuelva.</p>
+                <form class="row g-2 align-items-end mb-3" action="/guarderia/menores/<%= menor.id %>/pendientes" method="post">
+                    <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+                    <div class="col-md-7">
+                        <label class="form-label" for="descripcion">Artículo o requerimiento</label>
+                        <input class="form-control" id="descripcion" name="descripcion" maxlength="255" placeholder="Ej. pañales para hoy" required>
+                    </div>
+                    <div class="col-md-3">
+                        <div class="form-check mb-2">
+                            <input class="form-check-input" type="checkbox" id="bloqueante" name="bloqueante">
+                            <label class="form-check-label" for="bloqueante">Necesario hoy</label>
+                        </div>
+                    </div>
+                    <div class="col-md-2"><button class="btn btn-outline-primary w-100" type="submit">Agregar</button></div>
+                </form>
+                <% if (pendientes.length) { %>
+                    <ul class="list-group list-group-flush">
+                        <% for (const pendiente of pendientes) { %>
+                            <li class="list-group-item px-0 d-flex align-items-center justify-content-between gap-2">
+                                <span><span class="badge text-bg-<%= pendiente.bloqueante ? 'warning' : 'info' %> me-2"><%= pendiente.bloqueante ? 'Necesario hoy' : 'Aviso' %></span><%= pendiente.descripcion %></span>
+                                <form action="/guarderia/menores/<%= menor.id %>/pendientes/<%= pendiente.id %>/resolver" method="post">
+                                    <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+                                    <button class="btn btn-sm btn-outline-success" type="submit">Resolver</button>
+                                </form>
+                            </li>
+                        <% } %>
+                    </ul>
+                <% } else { %>
+                    <p class="text-secondary small mb-0">No hay pendientes activos.</p>
+                <% } %>
+            </div>
+        </section>
+    </div>
+</div>
+</div>
+<div class="tab-pane fade<%= pestanaInicial === 'salud' ? ' show active' : '' %>" id="tab-salud" role="tabpanel" aria-labelledby="tab-salud-btn" tabindex="0">
+<div class="row g-4">
+    <div class="col-xl-6">
+        <section class="content-card p-4 mb-4" aria-labelledby="dieta-heading">
+            <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-2">
+                <div><h2 class="h5 fw-bold mb-1" id="dieta-heading"><i class="bi bi-egg-fried me-2" aria-hidden="true"></i>Dieta especial</h2><p class="text-secondary small mb-0">Sólo una autorización vigente se muestra como instrucción para el personal de alimentación.</p></div>
+                <a class="btn btn-sm btn-outline-primary" href="/guarderia/dietas">Ver todas las dietas</a>
+            </div>
+            <% if (restricciones.length) { %><%- include('_restricciones', { restricciones }) %><% } else { %><p class="small text-secondary mb-0">Sin restricciones vigentes hoy.</p><% } %>
+            <% if (usuarioActual.rol === 'administrador') { const d = borradorDieta || {}; %>
+                <details class="mt-3 border-top pt-3" <%= borradorDieta ? 'open' : '' %>>
+                    <summary class="fw-semibold">Registrar dieta autorizada</summary>
+                    <p class="small text-secondary mt-2">Revisa la indicación médica que entrega la familia y adjúntala. Para condiciones permanentes, como gluten, lactosa o diabetes, deja vacía la fecha de fin. Si requiere fórmula especial, la familia la entrega.</p>
+                    <form action="/guarderia/menores/<%= menor.id %>/dietas" method="post" enctype="multipart/form-data" class="row g-3">
+                        <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+                        <div class="col-md-4"><label class="form-label" for="dieta_categoria">Tipo de restricción</label><select class="form-select" id="dieta_categoria" name="categoria" required><option value="">Selecciona</option><% for (const [clave, categoria] of Object.entries(categoriasDieta)) { %><option value="<%= clave %>" <%= d.categoria === clave ? 'selected' : '' %>><%= categoria.label %></option><% } %></select></div>
+                        <div class="col-md-8"><label class="form-label" for="dieta_restriccion">Alimento o condición</label><input class="form-control" id="dieta_restriccion" name="restriccion" maxlength="160" value="<%= d.restriccion || '' %>" required placeholder="Ejemplo: gluten, lactosa o diabetes"></div>
+                        <div class="col-12"><label class="form-label" for="dieta_indicacion">Indicación para el personal de alimentación</label><textarea class="form-control" id="dieta_indicacion" name="indicacion" rows="2" maxlength="2000" required placeholder="Ejemplo: sin pan ni pasta de trigo; la familia entrega la fórmula especial"><%= d.indicacion || '' %></textarea></div>
+                        <div class="col-md-6"><label class="form-label" for="dieta_medico">Médico que la indica</label><input class="form-control" id="dieta_medico" name="medico_nombre" maxlength="160" value="<%= d.medico_nombre || '' %>" required></div>
+                        <div class="col-md-6"><label class="form-label" for="dieta_cedula">Cédula profesional</label><input class="form-control" id="dieta_cedula" name="medico_cedula" maxlength="80" value="<%= d.medico_cedula || '' %>" required></div>
+                        <div class="col-md-4"><label class="form-label" for="dieta_inicio">Inicio</label><input class="form-control" id="dieta_inicio" name="fecha_inicio" type="date" value="<%= d.fecha_inicio || today %>" required></div>
+                        <div class="col-md-4"><label class="form-label" for="dieta_fin">Fin <span class="text-secondary">(vacío = permanente)</span></label><input class="form-control" id="dieta_fin" name="fecha_fin" type="date" min="<%= today %>" value="<%= d.fecha_fin || '' %>"></div>
+                        <div class="col-md-4"><label class="form-label" for="dieta_evidencia">Indicación médica (evidencia)</label><input class="form-control" id="dieta_evidencia" name="evidencia" type="file" accept="image/jpeg,image/png,image/webp,application/pdf" required><small class="text-secondary">Imagen o PDF, máximo 5 MB.</small></div>
+                        <div class="col-12"><button class="btn btn-primary" type="submit">Autorizar dieta</button></div>
+                    </form>
+                </details>
+            <% } %>
+            <% if (dietas.length) { %>
+                <details class="mt-3 border-top pt-3">
+                    <summary class="fw-semibold">Dietas registradas (<%= dietas.length %>)</summary>
+                    <ul class="list-unstyled mt-2 mb-0">
+                        <% for (const dieta of dietas) { const estado = estadosDieta[dieta.estado]; %>
+                            <li class="border-top py-2">
+                                <div class="d-flex flex-wrap gap-2 align-items-center"><strong><%= dieta.restriccion %></strong><span class="badge text-bg-<%= estado.color %>"><%= estado.label %></span><small class="text-secondary"><%= categoriasDieta[dieta.categoria].label %></small></div>
+                                <p class="small mb-1"><%= dieta.indicacion %></p>
+                                <small class="text-secondary d-block">Del <%= dieta.fecha_inicio %> <%= dieta.fecha_fin ? `al ${dieta.fecha_fin}` : 'sin fecha de fin (permanente)' %> · <%= dieta.medico_nombre %>, cédula <%= dieta.medico_cedula %> · autorizó <%= dieta.autorizada_nombre || 'administración' %><%= dieta.autorizada_apellido ? ` ${dieta.autorizada_apellido}` : '' %> el <%= dieta.autorizada_at %></small>
+                                <% if (dieta.revocada_at) { %><small class="d-block text-secondary">Revocada el <%= dieta.revocada_at %>: <%= dieta.motivo_revocacion %></small><% } %>
+                                <% if (dieta.tiene_evidencia) { %><a class="small" href="/guarderia/menores/<%= menor.id %>/dietas/<%= dieta.id %>/evidencia"><i class="bi bi-paperclip me-1" aria-hidden="true"></i>Descargar indicación médica</a><% } %>
+                                <% if (usuarioActual.rol === 'administrador' && (dieta.estado === 'vigente' || dieta.estado === 'programada')) { %>
+                                    <form action="/guarderia/menores/<%= menor.id %>/dietas/<%= dieta.id %>/revocar" method="post" class="row g-2 align-items-end mt-1">
+                                        <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+                                        <div class="col-md-8"><label class="form-label small" for="revocar_<%= dieta.id %>">Motivo para revocarla</label><input class="form-control form-control-sm" id="revocar_<%= dieta.id %>" name="motivo_revocacion" maxlength="255" required></div>
+                                        <div class="col-md-4"><button class="btn btn-sm btn-outline-danger w-100" type="submit">Revocar</button></div>
+                                    </form>
+                                <% } %>
+                            </li>
+                        <% } %>
+                    </ul>
+                </details>
+            <% } %>
+        </section>
+    </div>
+    <div class="col-xl-6">
+        <section class="content-card p-4 mb-4" aria-labelledby="enfermeria-heading">
+            <div class="d-flex flex-wrap justify-content-between align-items-start gap-2">
+                <div><h2 class="h5 fw-bold mb-1" id="enfermeria-heading"><i class="bi bi-bandaid me-2" aria-hidden="true"></i>Enfermería</h2><p class="text-secondary small mb-0">Atenciones recientes y control de peso y talla registrados por enfermería.</p></div>
+                <span class="badge text-bg-<%= estadosMedicion[estadoMensual].color %>"><%= estadosMedicion[estadoMensual].label %></span>
+            </div>
+            <% if (atenciones.length) { %>
+                <ul class="list-unstyled border-top mt-3 mb-0">
+                    <% for (const atencion of atenciones) { %>
+                        <li class="d-flex gap-3 py-2 border-bottom">
+                            <time class="small text-secondary text-nowrap"><%= atencion.fecha %><br><%= atencion.hora %></time>
+                            <div class="min-w-0"><%- include('_atencion', { atencion, detallado: true, evidenceUrl: `/guarderia/menores/${menor.id}/enfermeria/${atencion.id}/evidencia` }) %></div>
+                        </li>
+                    <% } %>
+                </ul>
+            <% } else { %><p class="text-secondary small mt-3 mb-0">Sin atenciones de enfermería.</p><% } %>
+            <h3 class="h6 fw-bold mt-4 mb-2">Peso y talla</h3>
+            <%- include('_evolucion', { evolucion, limite: 6 }) %>
+        </section>
+    </div>
+</div>
+</div>
+<div class="tab-pane fade<%= pestanaInicial === 'familia' ? ' show active' : '' %>" id="tab-familia" role="tabpanel" aria-labelledby="tab-familia-btn" tabindex="0">
 <div class="row g-4 mb-4">
-    <section class="col-lg-5" aria-labelledby="autorizados-heading">
+    <section class="col-xl-7" aria-labelledby="autorizados-heading">
         <div class="content-card h-100 p-4">
             <h2 class="h5 form-step-title" id="autorizados-heading"><span class="form-step-title__number"><i class="bi bi-people-fill" aria-hidden="true"></i></span>Autorizados para recogerlo</h2>
             <p class="text-secondary small">Hasta 2 tutores y 3 ayudantes. Un ayudante sólo recoge cuando un tutor avisa ese día que irá él.</p>
@@ -291,44 +380,26 @@
             <%- include('_restricciones-autorizados', { restricciones: restriccionesAutorizados, borrador: borradorRestriccion }) %>
         </div>
     </section>
-
-    <section class="col-lg-7" aria-labelledby="pendientes-heading">
-        <div class="content-card h-100 p-4">
-            <h2 class="h5 form-step-title" id="pendientes-heading"><span class="form-step-title__number"><i class="bi bi-basket2-fill" aria-hidden="true"></i></span>Materiales y pendientes</h2>
-            <p class="text-secondary small">Un aviso permite anticipar faltantes. Un pendiente marcado como necesario impide la recepción hasta que se resuelva.</p>
-            <form class="row g-2 align-items-end mb-3" action="/guarderia/menores/<%= menor.id %>/pendientes" method="post">
-                <input type="hidden" name="_csrf" value="<%= csrfToken %>">
-                <div class="col-md-7">
-                    <label class="form-label" for="descripcion">Artículo o requerimiento</label>
-                    <input class="form-control" id="descripcion" name="descripcion" maxlength="255" placeholder="Ej. pañales para hoy" required>
-                </div>
-                <div class="col-md-3">
-                    <div class="form-check mb-2">
-                        <input class="form-check-input" type="checkbox" id="bloqueante" name="bloqueante">
-                        <label class="form-check-label" for="bloqueante">Necesario hoy</label>
-                    </div>
-                </div>
-                <div class="col-md-2"><button class="btn btn-outline-primary w-100" type="submit">Agregar</button></div>
-            </form>
-            <% if (pendientes.length) { %>
-                <ul class="list-group list-group-flush">
-                    <% for (const pendiente of pendientes) { %>
-                        <li class="list-group-item px-0 d-flex align-items-center justify-content-between gap-2">
-                            <span><span class="badge text-bg-<%= pendiente.bloqueante ? 'warning' : 'info' %> me-2"><%= pendiente.bloqueante ? 'Necesario hoy' : 'Aviso' %></span><%= pendiente.descripcion %></span>
-                            <form action="/guarderia/menores/<%= menor.id %>/pendientes/<%= pendiente.id %>/resolver" method="post">
-                                <input type="hidden" name="_csrf" value="<%= csrfToken %>">
-                                <button class="btn btn-sm btn-outline-success" type="submit">Resolver</button>
-                            </form>
-                        </li>
-                    <% } %>
-                </ul>
+    <div class="col-xl-5">
+        <section class="content-card h-100 p-4" aria-labelledby="domicilio-heading">
+            <h2 class="h5 form-step-title" id="domicilio-heading"><span class="form-step-title__number"><i class="bi bi-geo-alt-fill" aria-hidden="true"></i></span>Domicilio del menor</h2>
+            <% if (menor.calle) { %>
+                <address class="mb-0 mt-3">
+                    <strong><%= menor.calle %> #<%= menor.numero_exterior %><% if (menor.numero_interior) { %>, INT. <%= menor.numero_interior %><% } %></strong><br>
+                    <%= menor.colonia %>, C.P. <%= menor.codigo_postal %><br>
+                    <%= menor.municipio %>, <%= menor.estado %>
+                </address>
             <% } else { %>
-                <p class="text-secondary small mb-0">No hay pendientes activos.</p>
+                <p class="text-secondary small mb-0">Domicilio aún no registrado. Puedes agregarlo al editar la ficha.</p>
             <% } %>
-        </div>
-    </section>
+        </section>
+    </div>
 </div>
-
+</div>
+<div class="tab-pane fade<%= pestanaInicial === 'continuidad' ? ' show active' : '' %>" id="tab-continuidad" role="tabpanel" aria-labelledby="tab-continuidad-btn" tabindex="0">
+<%- include('_continuidad') %>
+</div>
+<div class="tab-pane fade<%= pestanaInicial === 'historial' ? ' show active' : '' %>" id="tab-historial" role="tabpanel" aria-labelledby="tab-historial-btn" tabindex="0">
 <section class="content-card p-4" aria-labelledby="historial-heading">
     <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3"><h2 class="h5 fw-bold mb-0" id="historial-heading">Historial de recepción</h2><span class="text-secondary small"><%= historiaPaginacion.total %> <%= plural(historiaPaginacion.total, 'intento registrado', 'intentos registrados') %></span></div>
     <% if (historial.length) { %>
@@ -379,5 +450,8 @@
         <p class="text-secondary mb-0">Aún no hay intentos de recepción para este menor.</p>
     <% } %>
 </section>
+</div>
+</div>
 
+<script src="/js/ficha-pestanas.js" defer></script>
 <%- include('_bottom') %>

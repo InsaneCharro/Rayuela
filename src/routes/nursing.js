@@ -5,7 +5,7 @@ import { loadActiveRestrictions } from '../guarderia/diets.js';
 import { loadAuthorized } from '../guarderia/authorized-people.js';
 import { blockedPersonIds, loadRestrictions } from '../guarderia/delivery.js';
 import {
-    RECENT_MEASUREMENT_DAYS, attentionInput, growthEvolution, isRecentMeasurement,
+    PENDING_REPORTS_SQL, RECENT_MEASUREMENT_DAYS, attentionInput, growthEvolution, isRecentMeasurement,
     loadNursingSummary, measurementInput, monthRange, monthlyStatus, validateAttention, validateMeasurement
 } from '../guarderia/nursing.js';
 import {
@@ -61,22 +61,6 @@ async function lastMeasurement(db, childId) {
 }
 
 // Reportes de incidente o síntoma marcados "Se informó a enfermería" que aún no tienen atención.
-const PENDING_REPORTS_SQL = `
-    SELECT j.id, j.menor_id, j.tipo, j.descripcion, j.accion_tomada,
-           TIME_FORMAT(j.ocurrido_at, '%H:%i') AS hora,
-           EXISTS(SELECT 1 FROM jornada_evidencias e WHERE e.registro_id = j.id) AS tiene_evidencia,
-           m.nombre, m.apellidos, (m.foto_mime IS NOT NULL) AS tiene_foto,
-           g.nombre AS grupo_nombre, u.nombre AS responsable_nombre, u.apellido AS responsable_apellido
-    FROM jornada_registros j
-    JOIN menores m ON m.id = j.menor_id
-    JOIN grupos g ON g.id = j.grupo_id
-    LEFT JOIN usuarios u ON u.id = j.registrado_por
-    WHERE DATE(j.ocurrido_at) = ? AND j.enfermeria_informada = TRUE
-      AND j.tipo IN ('incidente', 'sintoma')
-      AND NOT EXISTS (SELECT 1 FROM enfermeria_atenciones a WHERE a.jornada_registro_id = j.id)
-      AND NOT EXISTS (SELECT 1 FROM entregas ent WHERE ent.menor_id = j.menor_id
-                      AND ent.fecha_operativa = DATE(j.ocurrido_at))
-`;
 
 export default function createNursingRouter(pool, requireCsrf, now = () => new Date()) {
     const router = Router();

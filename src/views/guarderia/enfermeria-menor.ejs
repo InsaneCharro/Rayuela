@@ -10,7 +10,7 @@
 
 <header class="d-flex flex-wrap align-items-start justify-content-between gap-3 mb-4">
     <div class="d-flex align-items-center gap-3">
-        <span class="child-avatar child-avatar-lg"><% if (Number(menor.tiene_foto)) { %><img src="/guarderia/enfermeria/menores/<%= menor.id %>/foto" alt="Foto de <%= menor.nombre %>"><% } else { %><i class="bi bi-person-heart" aria-hidden="true"></i><% } %></span>
+        <span class="child-avatar child-avatar-lg"><% if (Number(menor.tiene_foto)) { %><img src="/guarderia/enfermeria/menores/<%= menor.id %>/foto" alt="Foto de <%= menor.nombre %>"><% } else { %><span aria-hidden="true"><%= iniciales(menor.nombre, menor.apellidos) %></span><% } %></span>
         <div>
             <a class="small text-decoration-none" href="/guarderia/enfermeria"><i class="bi bi-arrow-left me-1" aria-hidden="true"></i>Panel de enfermería</a>
             <div class="page-eyebrow mt-2">Ficha de enfermería · #<%= menor.id %></div>

@@ -1,0 +1,170 @@
+<%# Inicio de recepción y administración: el día, quién falta, quién llegó, avisos y (administración) cupo y cuotas. %>
+<% if (!resumenHoy || !tablero) { %>
+    <div class="alert alert-warning" role="status">No fue posible cargar el resumen del día. <a href="/guarderia">Abrir la recepción</a></div>
+<% } else { const t = tablero; const esAdmin = usuario.rol === 'administrador'; %>
+<section class="mb-4" aria-labelledby="hoy-heading">
+    <div class="section-heading">
+        <div><span class="section-kicker">Resumen del día</span><h2 class="h4 text-capitalize-first" id="hoy-heading"><%= fechaLarga %></h2></div>
+        <div class="d-flex flex-wrap gap-2">
+            <a class="btn btn-primary" href="/guarderia"><i class="bi bi-clipboard-heart me-2" aria-hidden="true"></i>Ir a recepción</a>
+            <a class="btn btn-outline-primary" href="/guarderia/salida"><i class="bi bi-door-open me-2" aria-hidden="true"></i>Salida</a>
+            <a class="btn btn-outline-primary" href="/guarderia/menores/nuevo"><i class="bi bi-person-plus me-2" aria-hidden="true"></i>Registrar menor</a>
+        </div>
+    </div>
+    <%- include('../guarderia/_rayuela-dia', { resumenHoy }) %>
+</section>
+
+<%# Columnas equilibradas: el navegador reparte las tarjetas para que no quede espacio vacío. %>
+<div class="dash-columns mb-4">
+    <section class="content-card p-4" aria-labelledby="por-recibir-heading">
+        <div class="section-heading mb-3">
+            <div><span class="section-kicker">En la puerta</span><h2 class="h5" id="por-recibir-heading">Por recibir</h2></div>
+            <a class="small fw-semibold" href="/guarderia">Ver la lista del día</a>
+        </div>
+        <% if (t.pendientes.length) { %>
+            <ul class="dash-list">
+                <% for (const menor of t.pendientes) { const n = casilla(menor.banda_edad); %>
+                    <li class="dash-row">
+                        <span class="child-avatar"<%- n ? ` data-casilla="${n}"` : '' %>><% if (Number(menor.tiene_foto)) { %><img src="/guarderia/menores/<%= menor.id %>/foto" alt="" loading="lazy"><% } else { %><span aria-hidden="true"><%= iniciales(menor.nombre, menor.apellidos) %></span><% } %></span>
+                        <div class="dash-main">
+                            <a class="dash-name" href="/guarderia/menores/<%= menor.id %>"><%= menor.nombre %> <%= menor.apellidos %></a>
+                            <small class="dash-meta"><% if (n) { %><span class="casilla" data-casilla="<%= n %>" aria-hidden="true"><%= n %></span><% } %><%= menor.grupo_nombre %></small>
+                        </div>
+                        <% if (Number(menor.rechazos_hoy)) { %><span class="badge text-bg-danger">Rechazado hoy</span><% } %>
+                        <a class="btn btn-sm btn-primary" href="/guarderia/menores/<%= menor.id %>/recepciones/nueva"><%= Number(menor.rechazos_hoy) ? 'Reintentar' : 'Recibir' %></a>
+                    </li>
+                <% } %>
+            </ul>
+            <% if (resumenHoy.faltan > t.pendientes.length) { %><p class="small text-secondary mt-3 mb-0">Faltan <%= resumenHoy.faltan - t.pendientes.length %> más: búscalos en la <a href="/guarderia">lista del día</a>.</p><% } %>
+        <% } else { %>
+            <div class="empty-state"><i class="bi bi-check2-all" aria-hidden="true"></i><div><strong class="d-block mb-1"><%= resumenHoy.inscritos ? 'Ya llegaron todos los inscritos' : 'Todavía no hay menores inscritos' %></strong><p><%= resumenHoy.inscritos ? 'Nadie está pendiente de recibir hoy.' : 'Inscribe a un menor en un grupo para poder recibirlo.' %></p></div></div>
+        <% } %>
+    
+</section>
+    <section class="content-card p-4" aria-labelledby="llegadas-heading">
+        <div class="section-heading mb-3">
+            <div><span class="section-kicker">Actividad</span><h2 class="h5" id="llegadas-heading">Llegadas de hoy</h2></div>
+        </div>
+        <% if (t.llegadas.length) { %>
+            <ul class="dash-list">
+                <% for (const llegada of t.llegadas) { const n = casilla(llegada.banda_edad); %>
+                    <li class="dash-row">
+                        <time class="dash-time"><%= llegada.hora %></time>
+                        <span class="child-avatar child-avatar-sm"<%- n ? ` data-casilla="${n}"` : '' %>><% if (Number(llegada.tiene_foto)) { %><img src="/guarderia/menores/<%= llegada.menor_id %>/foto" alt="" loading="lazy"><% } else { %><span aria-hidden="true"><%= iniciales(llegada.nombre, llegada.apellidos) %></span><% } %></span>
+                        <div class="dash-main">
+                            <a class="dash-name" href="/guarderia/menores/<%= llegada.menor_id %>"><%= llegada.nombre %> <%= llegada.apellidos %></a>
+                            <small class="dash-meta">Lo trajo <%= llegada.portador_nombre %><%= llegada.portador_relacion ? ` (${llegada.portador_relacion})` : '' %></small>
+                        </div>
+                        <span class="status-pill <%= llegada.estado === 'aceptado' ? 'accepted' : 'rejected' %>"><%= llegada.estado === 'aceptado' ? 'Aceptada' : 'Rechazada' %></span>
+                    </li>
+                <% } %>
+            </ul>
+        <% } else { %>
+            <p class="text-secondary small mb-0">Nadie ha llegado todavía. Cada recepción de hoy aparecerá aquí con su hora.</p>
+        <% } %>
+    </section>
+    <section class="content-card p-4" aria-labelledby="avisos-heading">
+        <div class="section-heading mb-3">
+            <div><span class="section-kicker">Atención</span><h2 class="h5" id="avisos-heading">Avisos de hoy</h2></div>
+        </div>
+        <% const avisos = [
+            t.avisos.recoger && { icono: 'bandaid', tono: 'bad', texto: `Enfermería pidió que recojan a ${t.avisos.recoger} ${plural(t.avisos.recoger, 'menor', 'menores')}.`, enlace: '/guarderia/salida', accion: 'Ver salida' },
+            t.avisos.dietas && { icono: 'egg-fried', tono: 'pend', texto: `${t.avisos.dietas} ${plural(t.avisos.dietas, 'presente tiene', 'presentes tienen')} dieta especial hoy.`, enlace: '/guarderia/dietas', accion: 'Ver dietas' },
+            t.avisos.sinGrupo && { icono: 'person-exclamation', tono: 'off', texto: `${t.avisos.sinGrupo} ${plural(t.avisos.sinGrupo, 'ficha sin grupo no puede', 'fichas sin grupo no pueden')} recibirse.`, enlace: esAdmin ? '/guarderia/grupos' : '/guarderia', accion: esAdmin ? 'Salas y grupos' : 'Ver lista' }
+        ].filter(Boolean); %>
+        <% if (avisos.length) { %>
+            <ul class="dash-list">
+                <% for (const aviso of avisos) { %>
+                    <li class="dash-row">
+                        <span class="dash-icon" data-tono="<%= aviso.tono %>"><i class="bi bi-<%= aviso.icono %>" aria-hidden="true"></i></span>
+                        <p class="dash-main mb-0"><%= aviso.texto %></p>
+                        <a class="small fw-semibold text-nowrap" href="<%= aviso.enlace %>"><%= aviso.accion %></a>
+                    </li>
+                <% } %>
+            </ul>
+        <% } else { %>
+            <p class="text-secondary small mb-0">Sin avisos por ahora: nadie con dieta especial presente, ninguna recogida pedida por enfermería y todas las fichas tienen grupo.</p>
+        <% } %>
+    </section>
+    <section class="content-card p-4" aria-labelledby="presencia-heading">
+        <div class="section-heading mb-3">
+            <div><span class="section-kicker">Grupos</span><h2 class="h5" id="presencia-heading">Presentes por grupo</h2></div>
+        </div>
+        <% if (t.presencia.length) { %>
+            <ul class="dash-list">
+                <% for (const grupo of t.presencia) { const n = casilla(grupo.banda_edad); %>
+                    <li class="dash-row">
+                        <% if (n) { %><span class="casilla" data-casilla="<%= n %>" aria-hidden="true"><%= n %></span><% } %>
+                        <div class="dash-main">
+                            <span class="dash-name"><%= grupo.nombre %></span>
+                            <div class="occ-cells occ-cells-sm"<%- n ? ` data-casilla="${n}"` : '' %> role="img" aria-label="<%= grupo.presentes %> de <%= grupo.inscritos %> presentes"><% for (let i = 0; i < grupo.inscritos; i += 1) { %><i class="occ-cell" data-estado="<%= i < grupo.presentes ? 'inscrito' : 'libre' %>"></i><% } %></div>
+                        </div>
+                        <span class="occ-count"><strong><%= grupo.presentes %></strong> de <%= grupo.inscritos %></span>
+                    </li>
+                <% } %>
+            </ul>
+        <% } else { %><p class="text-secondary small mb-0">Todavía no hay grupos activos.</p><% } %>
+    </section>
+</div>
+
+<% if (esAdmin && t.admin) { const a = t.admin; const totalCupo = a.salas.reduce((suma, sala) => suma + sala.cupo, 0); const libres = a.salas.reduce((suma, sala) => suma + sala.libres, 0); %>
+<section class="mb-2" aria-labelledby="admin-heading">
+    <div class="section-heading">
+        <div><span class="section-kicker">Administración</span><h2 class="h4" id="admin-heading">Cupo, lista de espera y cuotas</h2></div>
+    </div>
+    <div class="row g-4">
+    <div class="col-xl-5">
+    <div class="row g-3">
+        <div class="col-sm-6"><a class="content-card nursery-summary h-100 text-decoration-none text-reset" href="/guarderia/grupos"><span class="stat-icon"><i class="bi bi-grid-3x3-gap-fill" aria-hidden="true"></i></span><div><strong><%= libres %></strong><small><%= plural(libres, 'lugar libre', 'lugares libres') %> de <%= totalCupo %> en <%= a.salas.length %> <%= plural(a.salas.length, 'sala', 'salas') %></small></div></a></div>
+        <div class="col-sm-6"><a class="content-card nursery-summary h-100 text-decoration-none text-reset" href="/guarderia/lista-espera"><span class="stat-icon blue"><i class="bi bi-hourglass-top" aria-hidden="true"></i></span><div><strong><%= a.espera.enEspera %></strong><small>en lista de espera · <%= a.espera.ofertas %> <%= plural(a.espera.ofertas, 'vacante ofrecida', 'vacantes ofrecidas') %></small></div></a></div>
+        <div class="col-sm-6"><a class="content-card nursery-summary h-100 text-decoration-none text-reset" href="/guarderia/cuotas?estado=adeudo"><span class="stat-icon coral"><i class="bi bi-cash-coin" aria-hidden="true"></i></span><div><strong><%= a.cuotas.adeudo %></strong><small><%= plural(a.cuotas.adeudo, 'familia con adeudo', 'familias con adeudo') %> · <%= moneda(a.cuotas.porCobrar) %> por cobrar</small></div></a></div>
+        <div class="col-sm-6"><a class="content-card nursery-summary h-100 text-decoration-none text-reset" href="/guarderia/bajas"><span class="stat-icon yellow"><i class="bi bi-mortarboard-fill" aria-hidden="true"></i></span><div><strong><%= a.egresos.cumple_en_ciclo + a.egresos.permanencia %></strong><small>cumplen 4 en el ciclo<%= a.egresos.egreso_pendiente ? ` · ${a.egresos.egreso_pendiente} con egreso pendiente` : '' %></small></div></a></div>
+    </div>
+    <section class="content-card p-4 mt-4" aria-labelledby="fila-heading">
+        <div class="section-heading mb-3">
+            <div><span class="section-kicker">Lista de espera</span><h3 class="h5 mb-0" id="fila-heading">Primeros en la fila</h3></div>
+            <a class="small fw-semibold" href="/guarderia/lista-espera">Ver la lista</a>
+        </div>
+        <% if (a.espera.primeros.length) { %>
+            <ul class="dash-list">
+                <% for (const solicitud of a.espera.primeros) { const n = casilla(solicitud.banda_edad); %>
+                    <li class="dash-row">
+                        <% if (n) { %><span class="casilla" data-casilla="<%= n %>" aria-hidden="true"><%= n %></span><% } %>
+                        <div class="dash-main"><span class="dash-name"><%= solicitud.menor_nombre ? `${solicitud.menor_nombre} ${solicitud.menor_apellido_paterno || ''}` : 'Bebé por nacer' %></span><small class="dash-meta"><%= solicitud.grupo_nombre %></small></div>
+                        <small class="text-secondary text-nowrap">desde <%= solicitud.solicitada %></small>
+                    </li>
+                <% } %>
+            </ul>
+        <% } else { %><p class="text-secondary small mb-0">Nadie espera lugar por ahora.</p><% } %>
+    </section>
+    </div>
+    <div class="col-xl-7">
+    <div class="content-card h-100 p-4" aria-labelledby="ocupacion-heading" role="region">
+        <div class="section-heading mb-3">
+            <div><span class="section-kicker">Salas</span><h3 class="h5 mb-0" id="ocupacion-heading">Ocupación de salas</h3></div>
+            <div class="occ-legend" aria-hidden="true"><span><i class="occ-cell" data-estado="inscrito"></i>Inscrito</span><span><i class="occ-cell" data-estado="apartado"></i>Apartado</span><span><i class="occ-cell" data-estado="libre"></i>Libre</span></div>
+        </div>
+        <% if (a.salas.length) { %>
+            <ul class="occ-list">
+                <% for (const sala of a.salas) { const n = casilla(sala.banda_edad); %>
+                    <li class="occ-row">
+                        <div class="occ-name">
+                            <% if (n) { %><span class="casilla" data-casilla="<%= n %>" aria-hidden="true"><%= n %></span><% } else { %><span class="casilla" aria-hidden="true">–</span><% } %>
+                            <div class="min-w-0"><strong class="d-block text-truncate"><%= sala.nombre %></strong><small class="d-block text-secondary text-truncate"><%= sala.grupo_nombre ? `${sala.grupo_nombre} · ${rangoEdad(sala.banda_edad)}` : 'Sin grupo activo' %></small></div>
+                        </div>
+                        <div class="occ-cells"<%- n ? ` data-casilla="${n}"` : '' %> role="img" aria-label="<%= sala.inscritos %> <%= plural(sala.inscritos, 'inscrito', 'inscritos') %>, <%= sala.apartados %> <%= plural(sala.apartados, 'apartado', 'apartados') %> y <%= sala.libres %> <%= plural(sala.libres, 'libre', 'libres') %> de <%= sala.cupo %>">
+                            <% for (const estado of sala.casillas) { %><i class="occ-cell" data-estado="<%= estado %>"></i><% } %>
+                        </div>
+                        <span class="occ-count"><strong><%= sala.inscritos + sala.apartados %></strong> de <%= sala.cupo %></span>
+                    </li>
+                <% } %>
+            </ul>
+        <% } else { %>
+            <p class="text-secondary small mb-0">Todavía no hay salas activas. <a href="/guarderia/grupos">Crea la primera sala</a>.</p>
+        <% } %>
+    </div>
+    </div>
+    </div>
+</section>
+<% } %>
+<% } %>

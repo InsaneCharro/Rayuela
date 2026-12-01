@@ -5,6 +5,8 @@ import { randomBytes } from 'node:crypto';
 import {createPool} from 'mysql2/promise';
 import createRouter from './routes/router.js';
 import { initializeGuarderiaTables } from './guarderia/schema.js';
+import { BRAND, initials, bandSquare } from './guarderia/ui.js';
+import { plural } from './guarderia/text.js';
 
 const app = express();
 const pool = createPool({
@@ -17,9 +19,14 @@ const pool = createPool({
 
 app.set('view engine', 'ejs');
 app.set('views', './src/views');
+// Nombre de la guardería y ayudantes de presentación disponibles en todas las vistas.
+Object.assign(app.locals, { marca: BRAND, iniciales: initials, casilla: bandSquare, plural });
 
 app.use(express.urlencoded({ extended: false }));
 app.use(express.static('src/public'));
+// Bootstrap y sus iconos se sirven desde node_modules: la aplicación funciona sin internet.
+app.use('/vendor/bootstrap', express.static('node_modules/bootstrap/dist', { maxAge: '7d' }));
+app.use('/vendor/bootstrap-icons', express.static('node_modules/bootstrap-icons/font', { maxAge: '7d' }));
 app.use(session({
     name: 'mysql_node_session',
     secret: process.env.SESSION_SECRET || randomBytes(32).toString('hex'),

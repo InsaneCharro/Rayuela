@@ -642,7 +642,7 @@ export default function createGuarderiaRouter(pool, requireCsrf, { now = () => n
                         registrado_por = VALUES(registrado_por), updated_at = CURRENT_TIMESTAMP
                 `, [person.id, req.file.buffer, req.session.usuario.id]);
                 req.session.flash = { type: 'success', message: 'Identificación oficial guardada.' };
-                return res.redirect(`/guarderia/menores/${id}`);
+                return res.redirect(`/guarderia/menores/${id}#autorizados-heading`);
             } catch (error) {
                 console.error('Error al guardar identificación:', error);
                 return res.status(500).send('No fue posible guardar la identificación.');
@@ -660,7 +660,7 @@ export default function createGuarderiaRouter(pool, requireCsrf, { now = () => n
                 WHERE a.menor_id = ? AND a.lugar = ? AND a.baja_at IS NULL
             `, [id, persona]);
             req.session.flash = { type: 'success', message: 'Identificación oficial eliminada.' };
-            return res.redirect(`/guarderia/menores/${id}`);
+            return res.redirect(`/guarderia/menores/${id}#autorizados-heading`);
         } catch (error) {
             console.error('Error al eliminar identificación:', error);
             return res.status(500).send('No fue posible eliminar la identificación.');
@@ -899,7 +899,7 @@ export default function createGuarderiaRouter(pool, requireCsrf, { now = () => n
                 VALUES (?, ?, ?)
             `, [id, descripcion, req.body.bloqueante === 'on']);
             req.session.flash = { type: 'success', message: 'Pendiente agregado al menor.' };
-            return res.redirect(`/guarderia/menores/${id}`);
+            return res.redirect(`/guarderia/menores/${id}#pendientes-heading`);
         } catch (error) {
             console.error('Error al guardar pendiente:', error);
             return res.status(500).send('No fue posible guardar el pendiente.');
@@ -918,7 +918,7 @@ export default function createGuarderiaRouter(pool, requireCsrf, { now = () => n
             req.session.flash = result.affectedRows
                 ? { type: 'success', message: 'Pendiente resuelto.' }
                 : { type: 'warning', message: 'El pendiente ya no estaba activo.' };
-            return res.redirect(`/guarderia/menores/${id}`);
+            return res.redirect(`/guarderia/menores/${id}#pendientes-heading`);
         } catch (error) {
             console.error('Error al resolver pendiente:', error);
             return res.status(500).send('No fue posible resolver el pendiente.');

@@ -20,7 +20,7 @@
         <div class="d-flex flex-wrap justify-content-between align-items-start gap-3">
             <div>
                 <span class="section-kicker"><%= grupo.sala_nombre %> · <%= etiquetaBanda(grupo.banda_edad) %></span>
-                <h2 class="h4 mb-1" id="fila-<%= grupo.id %>"><%= grupo.nombre %></h2>
+                <h2 class="h4 mb-1 grupo-casilla" id="fila-<%= grupo.id %>"><% if (casilla(grupo.banda_edad)) { %><span class="casilla" data-casilla="<%= casilla(grupo.banda_edad) %>" aria-hidden="true"><%= casilla(grupo.banda_edad) %></span><% } %><%= grupo.nombre %></h2>
                 <small class="text-secondary">Cupo <%= grupo.cupo %> · <%= grupo.inscritos %> <%= plural(grupo.inscritos, 'inscrito', 'inscritos') %> · <%= grupo.apartados %> <%= plural(grupo.apartados, 'vacante ofrecida', 'vacantes ofrecidas') %> · <strong data-libres="<%= grupo.libres %>"><%= grupo.libres %> <%= plural(grupo.libres, 'lugar libre', 'lugares libres') %></strong></small>
             </div>
             <div class="text-md-end ms-md-auto">
@@ -101,7 +101,7 @@
                 <thead><tr><th>Grupo</th><th>Rango de edad</th><th class="text-end">Cupo</th><th class="text-end">Inscritos</th><th class="text-end">Vacantes ofrecidas</th><th class="text-end">Libres</th></tr></thead>
                 <tbody>
                     <% for (const grupo of sinFila) { %>
-                        <tr data-fila-grupo="<%= grupo.id %>"><td><strong><%= grupo.nombre %></strong><br><small class="text-secondary"><%= grupo.sala_nombre %></small></td><td><%= etiquetaBanda(grupo.banda_edad) %></td><td class="text-end"><%= grupo.cupo %></td><td class="text-end"><%= grupo.inscritos %></td><td class="text-end"><%= grupo.apartados %></td><td class="text-end fw-semibold"><%= grupo.libres %></td></tr>
+                        <tr data-fila-grupo="<%= grupo.id %>"><td><strong class="grupo-casilla"><% if (casilla(grupo.banda_edad)) { %><span class="casilla" data-casilla="<%= casilla(grupo.banda_edad) %>" aria-hidden="true"><%= casilla(grupo.banda_edad) %></span><% } %><%= grupo.nombre %></strong><br><small class="text-secondary"><%= grupo.sala_nombre %></small></td><td><%= etiquetaBanda(grupo.banda_edad) %></td><td class="text-end"><%= grupo.cupo %></td><td class="text-end"><%= grupo.inscritos %></td><td class="text-end"><%= grupo.apartados %></td><td class="text-end fw-semibold"><%= grupo.libres %></td></tr>
                     <% } %>
                 </tbody>
             </table>

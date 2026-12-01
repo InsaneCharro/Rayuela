@@ -10,6 +10,18 @@ Aplicación web para registrar menores, organizarlos en grupos, documentar su re
 - bcryptjs para el cifrado de contraseñas
 - Docker Compose
 
+## Identidad visual
+
+La guardería se presenta como **Rayuela**: cada menor recorre el día como una rayuela pintada con gis (por recibir, en la guardería, entregado). La interfaz usa un fondo de cuadrícula de cuaderno, colores de gis con contornos de tinta y dos fuentes con licencia OFL: Unbounded para títulos y cifras e Instrument Sans para el texto.
+
+- Los colores de estado significan lo mismo en todas las pantallas: amarillo es por recibir, verde es recibido, azul es entregado y rojo es rechazado. Un aviso (adeudo, enfermería, egreso por edad) lleva contorno punteado para no confundirse con un estado.
+- Los cuatro rangos de edad son las casillas 1 a 4 de la rayuela; el número y el color acompañan al grupo y al avatar del menor, que muestra sus iniciales cuando no tiene foto.
+- **Inicio por rol:** recepción y administración ven la rayuela del día, quién falta por llegar (con botón para recibirlo), las llegadas de hoy, los avisos del día y los presentes por grupo; administración suma lugares libres, lista de espera, cuotas, egresos del ciclo y la ocupación de cada sala dibujada con una casilla por lugar. La persona responsable ve sus grupos con quién está presente y sus avisos; enfermería, los reportes por atender, las atenciones del día y quién falta de medir.
+- **Ficha por pestañas:** el encabezado reúne foto, grupo, estado de hoy y alertas (dieta, restricción de entrega, pendientes, adeudo, egreso); el contenido se divide en Resumen, Hoy, Salud, Familia, Continuidad e Historial. Los enlaces y redirecciones con ancla (`#dieta-heading`, `#autorizados-heading`…) abren la pestaña correcta.
+- **Salida y entrega:** la salida muestra en la guardería → entregados con la hora y la ventana de salida; en la entrega cada persona autorizada lleva una etiqueta visible: puede recogerlo, sin aviso hoy o no se le entrega.
+- Todo se sirve desde el proyecto, sin internet: Bootstrap y sus iconos desde `node_modules` (rutas `/vendor/...`) y las fuentes desde `src/public/fonts`.
+- Los estilos viven en `src/public/css/app.css`, con las variables al inicio. El nombre de la guardería se cambia en un solo lugar: `BRAND` en `src/guarderia/ui.js`.
+
 ## Funcionalidades
 
 - Inicio de sesión para cuentas creadas por el administrador; el registro público está cerrado.

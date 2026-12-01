@@ -3,7 +3,7 @@
 <header class="mb-4"><div class="page-eyebrow">Mi jornada</div><h1 class="page-title">Mis grupos</h1><p class="page-description">Consulta únicamente los grupos que la administración te asignó.</p></header>
 
 <% if (avisos.length) { %>
-    <section class="content-card p-4 mb-4 border-start border-4 border-warning" aria-labelledby="avisos-heading">
+    <section class="content-card p-4 mb-4" aria-labelledby="avisos-heading">
         <h2 class="h5 fw-bold mb-1" id="avisos-heading"><i class="bi bi-bell-fill me-2" aria-hidden="true"></i>Avisos de administración</h2>
         <p class="text-secondary small">Cambios en los menores de tus grupos. Márcalos como enterado al leerlos.</p>
         <ul class="list-unstyled mb-0">
@@ -20,13 +20,15 @@
     <section class="content-card p-4"><p class="mb-0 text-secondary">Todavía no tienes un grupo asignado. La administración puede asignártelo desde Salas y grupos.</p></section>
 <% } else { %>
     <div class="row g-4">
-        <% for (const group of groups) { %>
-            <article class="col-lg-6"><div class="content-card p-4 h-100">
-                <div class="page-eyebrow"><%= group.sala_nombre %></div>
-                <h2 class="h4 fw-bold"><%= group.nombre %></h2>
-                <p class="text-secondary"><%= bandLabels[group.banda_edad] %></p>
-                <p><strong><%= group.inscritos %></strong> <%= plural(group.inscritos, 'menor inscrito', 'menores inscritos') %> · cupo <%= group.cupo %></p>
-                <a class="btn btn-primary" href="/guarderia/mis-grupos/<%= group.id %>">Ver menores</a>
+        <% for (const group of groups) { const n = casilla(group.banda_edad); %>
+            <article class="col-lg-6"><div class="content-card group-tile h-100"<%- n ? ` data-casilla="${n}"` : '' %>>
+                <div class="group-tile__head">
+                    <% if (n) { %><span class="casilla casilla-lg" data-casilla="<%= n %>" aria-hidden="true"><%= n %></span><% } %>
+                    <div class="min-w-0"><span class="section-kicker mb-1"><%= group.sala_nombre %></span><h2 class="h4 mb-0"><%= group.nombre %></h2><small class="text-secondary"><%= bandLabels[group.banda_edad] %></small></div>
+                </div>
+                <p class="mb-0"><strong><%= group.inscritos %></strong> <%= plural(group.inscritos, 'menor inscrito', 'menores inscritos') %> · cupo <%= group.cupo %></p>
+                <div class="occ-cells" role="img" aria-label="<%= group.inscritos %> de <%= group.cupo %> lugares ocupados"><% for (let i = 0; i < Number(group.cupo); i += 1) { %><i class="occ-cell" data-estado="<%= i < Number(group.inscritos) ? 'inscrito' : 'libre' %>"></i><% } %></div>
+                <div><a class="btn btn-primary" href="/guarderia/mis-grupos/<%= group.id %>">Ver menores</a></div>
             </div></article>
         <% } %>
     </div>

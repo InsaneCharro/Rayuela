@@ -1,6 +1,6 @@
 <%- include('_top') %>
 
-<header class="mb-4"><a class="small text-decoration-none" href="/guarderia/mis-grupos"><i class="bi bi-arrow-left me-1" aria-hidden="true"></i>Mis grupos</a><div class="page-eyebrow mt-3"><%= group.sala_nombre %> · <%= bandLabel %></div><h1 class="page-title"><%= group.nombre %></h1><p class="page-description"><%= children.length %> <%= plural(children.length, 'menor inscrito', 'menores inscritos') %> · cupo <%= group.cupo %></p></header>
+<header class="mb-4"><a class="small text-decoration-none" href="/guarderia/mis-grupos"><i class="bi bi-arrow-left me-1" aria-hidden="true"></i>Mis grupos</a><div class="page-eyebrow mt-3"><%= group.sala_nombre %> · <%= bandLabel %></div><h1 class="page-title d-flex align-items-center gap-3"><% if (casilla(group.banda_edad)) { %><span class="casilla casilla-lg" data-casilla="<%= casilla(group.banda_edad) %>" aria-hidden="true"><%= casilla(group.banda_edad) %></span><% } %><span><%= group.nombre %></span></h1><p class="page-description"><%= children.length %> <%= plural(children.length, 'menor inscrito', 'menores inscritos') %> · cupo <%= group.cupo %></p></header>
 
 <% if (flash) { %><div class="alert alert-<%= flash.type %>" role="status"><%= flash.message %></div><% } %>
 

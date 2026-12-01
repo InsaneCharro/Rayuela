@@ -23,7 +23,7 @@
         <ul class="list-unstyled mb-0">
             <% for (const reporte of pendientes) { const tipo = tiposJornada[reporte.tipo]; %>
                 <li class="d-flex flex-wrap align-items-start gap-3 py-3 border-top">
-                    <span class="child-avatar"><% if (Number(reporte.tiene_foto)) { %><img src="/guarderia/enfermeria/menores/<%= reporte.menor_id %>/foto" alt="" loading="lazy"><% } else { %><i class="bi bi-person-heart" aria-hidden="true"></i><% } %></span>
+                    <span class="child-avatar"><% if (Number(reporte.tiene_foto)) { %><img src="/guarderia/enfermeria/menores/<%= reporte.menor_id %>/foto" alt="" loading="lazy"><% } else { %><span aria-hidden="true"><%= iniciales(reporte.nombre, reporte.apellidos) %></span><% } %></span>
                     <div class="flex-grow-1 min-w-0">
                         <div class="d-flex flex-wrap align-items-center gap-2"><strong><%= reporte.nombre %> <%= reporte.apellidos %></strong><span class="badge text-bg-<%= tipo.color %>"><%= tipo.label %></span><small class="text-secondary"><%= reporte.hora %> · <%= reporte.grupo_nombre %></small></div>
                         <p class="mb-1 mt-1"><%= reporte.descripcion %></p>
@@ -50,7 +50,7 @@
                 <tbody>
                     <% for (const child of presentes) { const estado = estadosMedicion[child.estadoMensual]; const dietas = restricciones.get(String(child.id)) || []; %>
                         <tr>
-                            <td><div class="d-flex align-items-center gap-3"><span class="child-avatar"><% if (Number(child.tiene_foto)) { %><img src="/guarderia/enfermeria/menores/<%= child.id %>/foto" alt="" loading="lazy"><% } else { %><i class="bi bi-person-heart" aria-hidden="true"></i><% } %></span><div><strong class="d-block"><%= child.nombre %> <%= child.apellidos %></strong><small class="text-secondary">Ficha #<%= child.id %><%= Number(child.atenciones_hoy) ? ` · ${child.atenciones_hoy} ${plural(child.atenciones_hoy, 'atención', 'atenciones')} hoy` : '' %></small></div></div></td>
+                            <td><div class="d-flex align-items-center gap-3"><span class="child-avatar"><% if (Number(child.tiene_foto)) { %><img src="/guarderia/enfermeria/menores/<%= child.id %>/foto" alt="" loading="lazy"><% } else { %><span aria-hidden="true"><%= iniciales(child.nombre, child.apellidos) %></span><% } %></span><div><strong class="d-block"><%= child.nombre %> <%= child.apellidos %></strong><small class="text-secondary">Ficha #<%= child.id %><%= Number(child.atenciones_hoy) ? ` · ${child.atenciones_hoy} ${plural(child.atenciones_hoy, 'atención', 'atenciones')} hoy` : '' %></small></div></div></td>
                             <td><%= child.grupo_nombre || '—' %></td>
                             <td><span class="badge text-bg-<%= estado.color %>"><%= estado.label %></span><small class="d-block text-secondary mt-1"><%= child.ultima_medicion ? `Última: ${child.ultima_medicion}` : 'Sin mediciones' %></small></td>
                             <td><% if (dietas.length) { %><%- include('_restricciones', { restricciones: dietas, compacto: true }) %><% } else { %><span class="text-secondary small">—</span><% } %></td>

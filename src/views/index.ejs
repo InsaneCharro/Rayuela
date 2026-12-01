@@ -3,10 +3,8 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title><%= title %> | Guardería</title>
-    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet" integrity="sha384-QWTKZyjpPEjISv5WaRU9OFeRpok6YctnYmDr5pNlyT2bRjXh0JMhjY6hW+ALEwIH" crossorigin="anonymous">
-    <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
-    <link href="/css/app.css" rel="stylesheet">
+    <title><%= title %> | <%= marca.nombre %></title>
+    <%- include('partials/head-assets') %>
 </head>
 <body class="app-body">
     <%- include('partials/sidebar', { usuarioActual: usuario, activePage: 'inicio' }) %>
@@ -18,39 +16,17 @@
                 <p class="page-description"><%= usuario?.rol === 'responsable' ? 'Consulta los grupos y menores a tu cargo.' : usuario?.rol === 'enfermeria' ? 'Atiende los reportes de los grupos y lleva el control de peso y talla.' : usuario ? 'Todo listo para acompañar una nueva jornada en recepción.' : 'Un espacio claro y amable para registrar la llegada de cada menor.' %></p>
             </header>
 
-            <% if (resumenHoy) { %>
-                <section class="mb-4" aria-labelledby="hoy-heading">
-                    <div class="section-heading">
-                        <div><span class="section-kicker">Resumen del día</span><h2 class="h4 text-capitalize-first" id="hoy-heading"><%= fechaLarga %></h2></div>
-                    </div>
-                    <div class="row g-3 mb-3">
-                        <div class="col-md-4"><a class="content-card nursery-summary h-100 text-decoration-none text-reset" href="/guarderia"><span class="stat-icon"><i class="bi bi-check-circle-fill" aria-hidden="true"></i></span><div><strong><%= resumenHoy.recibidos %></strong><small><%= resumenHoy.recibidos === 1 ? 'recibido hoy' : 'recibidos hoy' %></small></div></a></div>
-                        <div class="col-md-4"><a class="content-card nursery-summary h-100 text-decoration-none text-reset" href="/guarderia"><span class="stat-icon yellow"><i class="bi bi-hourglass-split" aria-hidden="true"></i></span><div><strong><%= resumenHoy.faltan %></strong><small>por recibir de <%= resumenHoy.inscritos %> <%= resumenHoy.inscritos === 1 ? 'inscrito' : 'inscritos' %></small></div></a></div>
-                        <div class="col-md-4"><a class="content-card nursery-summary h-100 text-decoration-none text-reset" href="/guarderia"><span class="stat-icon coral"><i class="bi bi-exclamation-circle-fill" aria-hidden="true"></i></span><div><strong><%= resumenHoy.rechazados %></strong><small><%= resumenHoy.rechazados === 1 ? 'rechazado hoy' : 'rechazados hoy' %></small></div></a></div>
-                    </div>
-                    <div class="d-flex flex-wrap gap-2">
-                        <a class="btn btn-primary px-4" href="/guarderia"><i class="bi bi-clipboard-heart me-2" aria-hidden="true"></i>Ir a recepción</a>
-                        <a class="btn btn-outline-primary px-4" href="/guarderia/menores/nuevo">Registrar menor</a>
-                        <% if (usuario.rol === 'administrador') { %><a class="btn btn-outline-primary px-4" href="/guarderia/grupos">Salas y grupos</a><% } %>
-                    </div>
-                </section>
-            <% } else if (resumenEnfermeria) { %>
-                <section class="mb-4" aria-labelledby="hoy-heading">
-                    <div class="section-heading">
-                        <div><span class="section-kicker">Enfermería hoy</span><h2 class="h4 text-capitalize-first" id="hoy-heading"><%= fechaLarga %></h2></div>
-                    </div>
-                    <div class="row g-3 mb-3">
-                        <div class="col-md-4"><a class="content-card nursery-summary h-100 text-decoration-none text-reset" href="/guarderia/enfermeria#pendientes-heading"><span class="stat-icon coral"><i class="bi bi-bell-fill" aria-hidden="true"></i></span><div><strong><%= resumenEnfermeria.pendientes %></strong><small><%= resumenEnfermeria.pendientes === 1 ? 'reporte por atender' : 'reportes por atender' %></small></div></a></div>
-                        <div class="col-md-4"><a class="content-card nursery-summary h-100 text-decoration-none text-reset" href="/guarderia/enfermeria#presentes-heading"><span class="stat-icon"><i class="bi bi-people-fill" aria-hidden="true"></i></span><div><strong><%= resumenEnfermeria.presentes %></strong><small><%= resumenEnfermeria.presentes === 1 ? 'menor presente' : 'menores presentes' %> · <%= resumenEnfermeria.atenciones %> <%= resumenEnfermeria.atenciones === 1 ? 'atención' : 'atenciones' %></small></div></a></div>
-                        <div class="col-md-4"><a class="content-card nursery-summary h-100 text-decoration-none text-reset" href="/guarderia/enfermeria#presentes-heading"><span class="stat-icon yellow"><i class="bi bi-rulers" aria-hidden="true"></i></span><div><strong><%= resumenEnfermeria.sin_medicion %></strong><small>sin peso y talla este mes de <%= resumenEnfermeria.inscritos %> <%= resumenEnfermeria.inscritos === 1 ? 'inscrito' : 'inscritos' %></small></div></a></div>
-                    </div>
-                    <a class="btn btn-primary px-4" href="/guarderia/enfermeria"><i class="bi bi-bandaid me-2" aria-hidden="true"></i>Ir a enfermería</a>
-                </section>
+            <% if (usuario && ['administrador', 'operador'].includes(usuario.rol)) { %>
+                <%- include('partials/inicio-recepcion') %>
+            <% } else if (usuario?.rol === 'responsable') { %>
+                <%- include('partials/inicio-responsable') %>
+            <% } else if (usuario?.rol === 'enfermeria') { %>
+                <%- include('partials/inicio-enfermeria') %>
             <% } else { %>
             <section class="dashboard-hero mb-4" aria-labelledby="hero-heading">
                 <div class="dashboard-hero__copy">
-                    <span class="soft-pill mb-3"><i class="bi bi-sun-fill" aria-hidden="true"></i> <%= usuario ? 'Una nueva jornada comienza' : 'Bienvenidos a nuestro espacio' %></span>
-                    <h2 id="hero-heading" class="mb-3"><%= usuario ? 'Cada pequeño merece una gran bienvenida.' : 'Una bienvenida cálida para cada pequeño.' %></h2>
+                    <span class="soft-pill mb-3"><i class="bi bi-sun-fill" aria-hidden="true"></i> Bienvenidos a nuestro espacio</span>
+                    <h2 id="hero-heading" class="mb-3">Una bienvenida cálida para cada pequeño.</h2>
                     <p class="mb-4"><%= usuario?.rol === 'responsable' ? 'Revisa la lista de menores inscritos en cada grupo que te fue asignado.' : usuario ? 'Consulta sus datos, revisa lo que necesita y registra su llegada en un solo lugar.' : 'Acompañamos la recepción con información ordenada, cuidado y atención a cada detalle.' %></p>
                     <div class="d-flex flex-wrap gap-2">
                         <% if (usuario?.rol === 'responsable') { %>
@@ -63,11 +39,11 @@
                         <% } %>
                     </div>
                 </div>
-                <img class="dashboard-hero__art" src="/img/guarderia-escena.svg" alt="" aria-hidden="true">
+                <%- include('partials/rayuela-h', { clase: 'dashboard-hero__art' }) %>
             </section>
             <% } %>
 
-            <% if (!resumenHoy && !resumenEnfermeria && !['responsable', 'enfermeria'].includes(usuario?.rol)) { %><section class="mb-3" aria-label="Actividades principales">
+            <% if (!usuario) { %><section class="mb-3" aria-label="Actividades principales">
                 <div class="section-heading">
                     <div><span class="section-kicker">Paso a paso</span><h2 class="h4">Una recepción con todo en orden</h2></div>
                 </div>
@@ -109,7 +85,7 @@
             </div>
         </div>
     <% } %>
-    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js" integrity="sha384-YvpcrYf0tY3lHB60NNkmXc5s9fDVZLESaAA55NDzOxhy9GkcIdslK1eN7N6jIeHz" crossorigin="anonymous"></script>
+    <script src="/vendor/bootstrap/js/bootstrap.bundle.min.js"></script>
     <script>
         const loginToast = document.getElementById('login-toast');
         if (loginToast && window.bootstrap) bootstrap.Toast.getOrCreateInstance(loginToast).show();

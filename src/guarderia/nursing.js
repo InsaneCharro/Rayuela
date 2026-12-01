@@ -138,6 +138,24 @@ export function formatDelta(value, unit, decimals) {
     return `${sign}${Math.abs(value).toFixed(decimals)} ${unit}`;
 }
 
+// Reportes de la jornada que esperan a enfermería (incidentes o síntomas informados, sin atender ni entregar).
+export const PENDING_REPORTS_SQL = `
+    SELECT j.id, j.menor_id, j.tipo, j.descripcion, j.accion_tomada,
+           TIME_FORMAT(j.ocurrido_at, '%H:%i') AS hora,
+           EXISTS(SELECT 1 FROM jornada_evidencias e WHERE e.registro_id = j.id) AS tiene_evidencia,
+           m.nombre, m.apellidos, (m.foto_mime IS NOT NULL) AS tiene_foto,
+           g.nombre AS grupo_nombre, u.nombre AS responsable_nombre, u.apellido AS responsable_apellido
+    FROM jornada_registros j
+    JOIN menores m ON m.id = j.menor_id
+    JOIN grupos g ON g.id = j.grupo_id
+    LEFT JOIN usuarios u ON u.id = j.registrado_por
+    WHERE DATE(j.ocurrido_at) = ? AND j.enfermeria_informada = TRUE
+      AND j.tipo IN ('incidente', 'sintoma')
+      AND NOT EXISTS (SELECT 1 FROM enfermeria_atenciones a WHERE a.jornada_registro_id = j.id)
+      AND NOT EXISTS (SELECT 1 FROM entregas ent WHERE ent.menor_id = j.menor_id
+                      AND ent.fecha_operativa = DATE(j.ocurrido_at))
+`;
+
 export async function loadNursingSummary(db, today) {
     const { start, end } = monthRange(today);
     const [[row]] = await db.execute(`

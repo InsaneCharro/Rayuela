@@ -118,7 +118,7 @@ export default function createDeliveryRouter(pool, requireCsrf, now = () => new 
             const date = operation.date;
             const [rows] = await pool.execute(`
                 SELECT m.id, m.nombre, m.apellidos, (m.foto_mime IS NOT NULL) AS tiene_foto,
-                       g.nombre AS grupo_nombre, rr.recepcion_id, rr.hora_recibido, rr.medicamento_entregado,
+                       g.nombre AS grupo_nombre, g.banda_edad, rr.recepcion_id, rr.hora_recibido, rr.medicamento_entregado,
                        e.id AS entrega_id, TIME_FORMAT(e.hora_entrega, '%H:%i') AS hora_entrega,
                        e.receptor_nombre, e.receptor_relacion, e.receptor_tipo, e.horario,
                        t.id AS tardia_id, t.oportunidad_numero, t.canalizar_dif,

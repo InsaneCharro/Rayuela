@@ -1,0 +1,49 @@
+<%# Inicio de la persona responsable: sus grupos con quién está presente hoy y los avisos sin leer. %>
+<section class="mb-4" aria-labelledby="hoy-heading">
+    <div class="section-heading">
+        <div><span class="section-kicker">Tu jornada</span><h2 class="h4 text-capitalize-first" id="hoy-heading"><%= fechaLarga %></h2></div>
+        <a class="btn btn-primary" href="/guarderia/mis-grupos"><i class="bi bi-people-fill me-2" aria-hidden="true"></i>Ver mis grupos</a>
+    </div>
+    <% if (!tablero) { %>
+        <div class="alert alert-warning" role="status">No fue posible cargar tus grupos. <a href="/guarderia/mis-grupos">Abrir Mis grupos</a></div>
+    <% } else { %>
+    <% if (tablero.avisos.length) { %>
+        <section class="content-card p-4 mb-4" aria-labelledby="avisos-heading">
+            <div class="section-heading mb-3">
+                <div><span class="section-kicker">Administración</span><h2 class="h5" id="avisos-heading">Avisos sin leer</h2></div>
+                <span class="badge text-bg-warning"><%= tablero.avisosTotal %></span>
+            </div>
+                    <ul class="dash-list">
+                        <% for (const aviso of tablero.avisos) { const tipo = tiposAviso[aviso.tipo] || { label: 'Aviso', icon: 'bell' }; %>
+                            <li class="dash-row align-items-start">
+                                <span class="dash-icon" data-tono="<%= aviso.tipo === 'reingreso' ? 'ok' : 'pend' %>"><i class="bi bi-<%= tipo.icon %>" aria-hidden="true"></i></span>
+                                <div class="dash-main"><strong class="d-block small"><%= tipo.label %></strong><p class="small mb-0"><%= aviso.mensaje %></p><small class="text-secondary"><%= aviso.creado %></small></div>
+                            </li>
+                        <% } %>
+                    </ul>
+                    <a class="d-inline-block small fw-semibold mt-3" href="/guarderia/mis-grupos">Marcarlos como leídos en Mis grupos</a>
+        </section>
+    <% } else { %>
+        <p class="small text-secondary mb-3"><i class="bi bi-bell me-1" aria-hidden="true"></i>Sin avisos nuevos de administración.</p>
+    <% } %>
+            <% if (tablero.grupos.length) { %>
+                <div class="row g-3">
+                    <% for (const grupo of tablero.grupos) { const n = casilla(grupo.banda_edad); %>
+                        <div class="col-md-6 col-xl-4">
+                            <a class="content-card group-tile h-100 text-decoration-none text-reset"<%- n ? ` data-casilla="${n}"` : '' %> href="/guarderia/mis-grupos/<%= grupo.id %>">
+                                <div class="group-tile__head">
+                                    <% if (n) { %><span class="casilla casilla-lg" data-casilla="<%= n %>" aria-hidden="true"><%= n %></span><% } %>
+                                    <div class="min-w-0"><h3 class="h5 mb-0"><%= grupo.nombre %></h3><small class="text-secondary"><%= grupo.sala_nombre %> · <%= rangoEdad(grupo.banda_edad) %></small></div>
+                                </div>
+                                <div class="group-tile__count"><span class="hop-num"><%= grupo.presentes %></span><span><%= plural(grupo.presentes, 'presente', 'presentes') %> hoy<small class="d-block text-secondary">de <%= grupo.inscritos %> <%= plural(grupo.inscritos, 'inscrito', 'inscritos') %> · cupo <%= grupo.cupo %></small></span></div>
+                                <div class="occ-cells" role="img" aria-label="<%= grupo.presentes %> de <%= grupo.inscritos %> presentes"><% for (let i = 0; i < grupo.inscritos; i += 1) { %><i class="occ-cell" data-estado="<%= i < grupo.presentes ? 'inscrito' : 'libre' %>"></i><% } %></div>
+                                <span class="dashboard-card__link">Ver menores <i class="bi bi-arrow-right" aria-hidden="true"></i></span>
+                            </a>
+                        </div>
+                    <% } %>
+                </div>
+            <% } else { %>
+                <div class="empty-state"><i class="bi bi-people" aria-hidden="true"></i><div><strong class="d-block mb-1">Todavía no tienes grupos asignados</strong><p>Administración te asigna un grupo desde Salas y grupos; aparecerá aquí con quién está presente cada día.</p></div></div>
+            <% } %>
+    <% } %>
+</section>
