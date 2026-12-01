@@ -1,12 +1,15 @@
 import 'dotenv/config';
 import express from 'express';
 import session from 'express-session';
+import compression from 'compression';
+import helmet from 'helmet';
 import { randomBytes } from 'node:crypto';
 import {createPool} from 'mysql2/promise';
 import createRouter from './routes/router.js';
 import { initializeGuarderiaTables } from './guarderia/schema.js';
 import { BRAND, initials, bandSquare } from './guarderia/ui.js';
 import { plural } from './guarderia/text.js';
+import { MySQLSessionStore } from './guarderia/session-store.js';
 
 const app = express();
 const pool = createPool({
@@ -19,16 +22,43 @@ const pool = createPool({
 
 app.set('view engine', 'ejs');
 app.set('views', './src/views');
+// Las plantillas se compilan una sola vez (VIEW_CACHE=false las recompila en cada visita, útil al desarrollar).
+app.set('view cache', process.env.VIEW_CACHE !== 'false');
 // Nombre de la guardería y ayudantes de presentación disponibles en todas las vistas.
 Object.assign(app.locals, { marca: BRAND, iniciales: initials, casilla: bandSquare, plural });
 
+// Encabezados de seguridad. La política de contenido sólo admite recursos del propio servidor; se permiten
+// scripts y estilos en línea porque las vistas los usan. No se fuerza HTTPS: la red local usa HTTP.
+app.use(helmet({
+    contentSecurityPolicy: {
+        useDefaults: true,
+        directives: {
+            scriptSrc: ["'self'", "'unsafe-inline'"],
+            styleSrc: ["'self'", "'unsafe-inline'"],
+            imgSrc: ["'self'", 'data:', 'blob:'],
+            fontSrc: ["'self'"],
+            connectSrc: ["'self'"],
+            upgradeInsecureRequests: null
+        }
+    },
+    strictTransportSecurity: process.env.NODE_ENV === 'production',
+    referrerPolicy: { policy: 'same-origin' }
+}));
+// Páginas, estilos y scripts viajan comprimidos (las fotos ya vienen comprimidas y se omiten solas).
+app.use(compression());
 app.use(express.urlencoded({ extended: false }));
+// Fuentes e imágenes casi no cambian: el navegador las guarda una semana.
+app.use('/fonts', express.static('src/public/fonts', { maxAge: '30d', immutable: true }));
+app.use('/img', express.static('src/public/img', { maxAge: '7d' }));
 app.use(express.static('src/public'));
 // Bootstrap y sus iconos se sirven desde node_modules: la aplicación funciona sin internet.
 app.use('/vendor/bootstrap', express.static('node_modules/bootstrap/dist', { maxAge: '7d' }));
 app.use('/vendor/bootstrap-icons', express.static('node_modules/bootstrap-icons/font', { maxAge: '7d' }));
+// Sesiones en MySQL: sobreviven a los reinicios de la aplicación.
+const sessionStore = new MySQLSessionStore(pool);
 app.use(session({
     name: 'mysql_node_session',
+    store: sessionStore,
     secret: process.env.SESSION_SECRET || randomBytes(32).toString('hex'),
     resave: false,
     saveUninitialized: false,

@@ -582,6 +582,37 @@ export async function initializeGuarderiaTables(pool) {
     await migrateAuthorizedPeople(pool);
     await initializeDeliveryTables(pool);
     await initializeContinuityTables(pool);
+    await initializeEfficiencyStructures(pool);
+}
+
+// Eficiencia: tabla de sesiones e índices para las consultas del día. Sólo agrega estructuras; no modifica datos.
+async function initializeEfficiencyStructures(pool) {
+    await pool.query(`
+        CREATE TABLE IF NOT EXISTS sesiones (
+            sid VARCHAR(128) NOT NULL,
+            expira BIGINT UNSIGNED NOT NULL,
+            datos MEDIUMTEXT NOT NULL,
+            PRIMARY KEY (sid),
+            KEY sesiones_expira_idx (expira)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin
+    `);
+
+    // Las consultas del día filtran por fecha sin menor (resumen, inicio, salida) o con DATE(columna) = ?.
+    // Los índices funcionales sobre DATE() permiten usar índice sin reescribir esas consultas.
+    const indexes = [
+        ['recepciones', 'recepciones_fecha_estado_idx', '(fecha_operativa, estado)'],
+        ['enfermeria_atenciones', 'enfermeria_dia_idx', '((DATE(atendido_at)))'],
+        ['jornada_registros', 'jornada_dia_idx', '((DATE(ocurrido_at)))'],
+        ['alimentacion_registros', 'alimentacion_dia_idx', '((DATE(ocurrido_at)))'],
+        ['administraciones_medicamento', 'medicamento_dia_idx', '((DATE(hora_administracion)))']
+    ];
+    for (const [table, name, definition] of indexes) {
+        const [rows] = await pool.execute(`
+            SELECT 1 FROM information_schema.STATISTICS
+            WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND INDEX_NAME = ? LIMIT 1
+        `, [table, name]);
+        if (!rows.length) await pool.query(`ALTER TABLE ${table} ADD INDEX ${name} ${definition}`);
+    }
 }
 
 // Migraciones de datos que deben correr una sola vez, aunque la aplicación se reinicie.

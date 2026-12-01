@@ -13,6 +13,7 @@ import { AGE_EXIT_STATUS } from '../guarderia/cycle.js';
 import { formatMoney } from '../guarderia/fees.js';
 import { NOTICE_TYPES } from '../guarderia/withdrawals.js';
 import { bandLabel } from '../guarderia/age-bands.js';
+import { createLoginLimiter, waitMessage } from '../guarderia/login-limiter.js';
 import sharp from 'sharp';
 import { photoMime, receiveFile, uploadPhoto } from '../guarderia/uploads.js';
 
@@ -108,6 +109,7 @@ function parseUserId(value) {
 
 export default function createRouter(pool) {
     const router = Router();
+    const loginLimiter = createLoginLimiter();
 
     async function requireAuth(req, res, next) {
         if (!req.session.usuario) return res.redirect('/login');
@@ -207,6 +209,19 @@ export default function createRouter(pool) {
             });
         }
 
+        // Tras varios intentos fallidos con el mismo correo hay que esperar; ni siquiera se compara la contraseña.
+        const espera = loginLimiter.retryAfter(email, req.ip);
+        if (espera) {
+            res.set('Retry-After', String(espera));
+            return res.status(429).render('login', {
+                title: 'Iniciar sesión',
+                registroCreado: false,
+                cuentaEliminada: false,
+                error: waitMessage(espera),
+                email
+            });
+        }
+
         try {
             const [usuarios] = await pool.execute(
                 `SELECT id, nombre, apellido, email, password_hash, rol
@@ -221,6 +236,7 @@ export default function createRouter(pool) {
                 : false;
 
             if (!credencialesValidas) {
+                loginLimiter.fail(email, req.ip);
                 return res.status(401).render('login', {
                     title: 'Iniciar sesión',
                     registroCreado: false,
@@ -230,6 +246,7 @@ export default function createRouter(pool) {
                 });
             }
 
+            loginLimiter.reset(email, req.ip);
             await new Promise((resolve, reject) => {
                 req.session.regenerate((error) => error ? reject(error) : resolve());
             });
@@ -510,7 +527,7 @@ export default function createRouter(pool) {
                 return res.status(404).send('Foto no encontrada.');
             }
             res.set('Content-Type', 'image/webp');
-            res.set('Cache-Control', 'private, no-store');
+            res.set('Cache-Control', 'private, max-age=120, must-revalidate');
             return res.send(user.foto_contenido);
         } catch (error) {
             console.error('Error al consultar foto del personal:', error);

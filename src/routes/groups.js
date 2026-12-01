@@ -686,7 +686,7 @@ export default function createGroupsRouter(pool, requireCsrf, now = () => new Da
             `, [childId, groupId, req.session.usuario.id]);
             if (!photo?.foto_contenido) return res.status(404).send('Foto no encontrada.');
             res.set('X-Content-Type-Options', 'nosniff');
-            res.set('Cache-Control', 'private, no-store');
+            res.set('Cache-Control', 'private, max-age=120, must-revalidate');
             return res.type(photo.foto_mime).send(photo.foto_contenido);
         } catch (error) {
             console.error('Error al cargar foto del menor para su responsable:', error);

@@ -360,7 +360,7 @@ export default function createNursingRouter(pool, requireCsrf, now = () => new D
                 'SELECT foto_contenido, foto_mime FROM menores WHERE id = ? LIMIT 1', [childId]);
             if (!photo?.foto_contenido) return res.status(404).send('Foto no encontrada.');
             res.set('X-Content-Type-Options', 'nosniff');
-            res.set('Cache-Control', 'private, no-store');
+            res.set('Cache-Control', 'private, max-age=120, must-revalidate');
             return res.type(photo.foto_mime).send(photo.foto_contenido);
         } catch (error) {
             console.error('Error al cargar foto para enfermería:', error);

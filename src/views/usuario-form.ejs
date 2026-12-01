@@ -88,7 +88,7 @@
                     <hr class="my-4">
                     <h2 class="h6 fw-bold">Foto de identificación</h2>
                     <p class="text-secondary small">La foto se muestra junto al responsable en la administración de grupos.</p>
-                    <% if (datos.tiene_foto) { %><img src="/usuarios/<%= datos.id %>/foto" alt="Foto de <%= datos.nombre %> <%= datos.apellido %>" class="rounded-3 mb-3" width="96" height="96" style="object-fit:cover"><% } %>
+                    <% if (datos.tiene_foto) { %><img src="/usuarios/<%= datos.id %>/foto?v=<%= Date.now() %>" alt="Foto de <%= datos.nombre %> <%= datos.apellido %>" class="rounded-3 mb-3" width="96" height="96" style="object-fit:cover"><% } %>
                     <form action="/usuarios/<%= datos.id %>/foto" method="post" enctype="multipart/form-data" class="d-flex flex-wrap gap-2 align-items-end">
                         <input type="hidden" name="_csrf" value="<%= csrfToken %>">
                         <div><label class="form-label" for="foto_responsable">JPG, PNG o WebP · máximo 3 MB</label><input class="form-control" id="foto_responsable" name="foto" type="file" accept="image/jpeg,image/png,image/webp" required></div>

@@ -175,4 +175,30 @@ npm run smoke:guarderia
 - Las credenciales y secretos se cargan desde variables de entorno.
 - El archivo `.env` está excluido del repositorio.
 - Las cuentas nuevas sólo se crean desde una sesión administradora. Las rutas de usuarios y `/base` también verifican ese rol en el servidor.
-- Para producción se debe usar un almacén persistente de sesiones y HTTPS.
+- Las sesiones se guardan en MySQL (tabla `sesiones`): sobreviven a un reinicio de la aplicación y las vencidas se borran cada 15 minutos.
+- Tras 5 intentos fallidos de inicio de sesión con el mismo correo en 15 minutos hay que esperar a que termine la ventana (respuesta 429).
+- Encabezados de seguridad con `helmet`: la política de contenido sólo admite recursos del propio servidor, impide incrustar la aplicación en otros sitios y no envía la dirección de origen a otros dominios.
+- Las fotos se guardan en el navegador sólo 2 minutos y de forma privada; identificaciones, recetas y evidencias nunca se guardan en caché.
+- Para producción se recomienda HTTPS: con `NODE_ENV=production` la cookie de sesión sólo viaja cifrada y se activa HSTS.
+
+## Rendimiento
+
+- Las páginas, estilos y scripts viajan comprimidos con gzip; fuentes e imágenes se guardan en el navegador.
+- Las plantillas se compilan una sola vez (`VIEW_CACHE=false` las recompila en cada visita, útil al desarrollar sin reconstruir).
+- Las consultas del día usan índices: `recepciones (fecha_operativa, estado)` e índices sobre `DATE()` de las fechas de enfermería, jornada, alimentación y medicamentos.
+
+## Respaldo
+
+```powershell
+npm run respaldo
+```
+
+Crea `respaldos/guarderia-AAAA-MM-DD-HHMM.sql` con `mysqldump` dentro del contenedor `mysql_9`; la contraseña se toma de `.env` y no aparece en pantalla. La carpeta `respaldos/` está excluida del repositorio porque contiene datos personales. Para restaurar un respaldo (reemplaza los datos actuales), se copia al contenedor y se carga ahí, para que los acentos no se alteren en el camino:
+
+```powershell
+docker cp respaldos\guarderia-AAAA-MM-DD-HHMM.sql mysql_9:/tmp/respaldo.sql
+```
+
+```powershell
+docker exec -e MYSQL_PWD=<contraseña> mysql_9 sh -c "mysql -uroot ug < /tmp/respaldo.sql"
+```

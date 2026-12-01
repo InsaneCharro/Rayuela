@@ -10,7 +10,7 @@
 <header class="content-card ficha-head mb-4">
     <div class="ficha-head__photo">
         <div class="child-profile-photo"<%- nCasilla ? ` data-casilla="${nCasilla}"` : '' %>>
-            <% if (menor.tiene_foto) { %><img src="/guarderia/menores/<%= menor.id %>/foto" alt="Foto de <%= menor.nombre %> <%= menor.apellidos %>"><% } else { %><span aria-hidden="true"><%= iniciales(menor.nombre, menor.apellidos) %></span><span class="visually-hidden">Sin foto</span><% } %>
+            <% if (menor.tiene_foto) { %><img src="/guarderia/menores/<%= menor.id %>/foto?v=<%= Date.now() %>" alt="Foto de <%= menor.nombre %> <%= menor.apellidos %>"><% } else { %><span aria-hidden="true"><%= iniciales(menor.nombre, menor.apellidos) %></span><span class="visually-hidden">Sin foto</span><% } %>
         </div>
         <% if (usuarioActual.rol === 'administrador') { %>
             <details class="ficha-photo-edit">

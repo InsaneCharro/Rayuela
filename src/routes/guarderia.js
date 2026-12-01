@@ -550,7 +550,7 @@ export default function createGuarderiaRouter(pool, requireCsrf, { now = () => n
             );
             if (!rows[0]?.foto_contenido) return res.status(404).send('Foto no encontrada.');
             res.set('X-Content-Type-Options', 'nosniff');
-            res.set('Cache-Control', 'private, no-store');
+            res.set('Cache-Control', 'private, max-age=120, must-revalidate');
             return res.type(rows[0].foto_mime).send(rows[0].foto_contenido);
         } catch (error) {
             console.error('Error al cargar foto:', error);
