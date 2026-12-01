@@ -21,7 +21,8 @@ import {
     readAuthorizedPeople, validateAuthorizedPeople
 } from '../guarderia/authorized-people.js';
 import createDeliveryRouter from './delivery.js';
-import { loadDeliveryToday, loadRestrictions } from '../guarderia/delivery.js';
+import createCredentialsRouter from './credentials.js';
+import { loadDeliveryHistory, loadDeliveryToday, loadRestrictions } from '../guarderia/delivery.js';
 import { ADDRESS_COLUMNS, addressValues, emptyAddress, readAddress, validateAddress } from '../guarderia/address.js';
 import { plural, upperText } from '../guarderia/text.js';
 import { createStreetCatalog } from '../guarderia/streets.js';
@@ -298,6 +299,7 @@ export default function createGuarderiaRouter(pool, requireCsrf, { now = () => n
     router.use(createWithdrawalsRouter(pool, requireCsrf, now));
     router.use(createWaitlistRouter(pool, requireCsrf, now));
     router.use(createFeesRouter(pool, requireCsrf, now));
+    router.use(createCredentialsRouter(pool, now));
 
     router.get('/', async (req, res) => {
         try {
@@ -756,7 +758,7 @@ export default function createGuarderiaRouter(pool, requireCsrf, { now = () => n
             const [pendientes, history, autorizados, restriccionesAutorizados, salidaHoy, inscripcion, gruposDisponibles,
                 [historialGrupos], [jornadaHoy], suministros, [administracionesHoy],
                 [dietas], restricciones, [alimentacionHoy], [atenciones], [mediciones],
-                baja, historialBajas, cuotas] = await Promise.all([
+                baja, historialBajas, cuotas, historialEntregas] = await Promise.all([
                 loadPending(pool, id),
                 loadHistory(pool, id, parseId(req.query.pagina) || 1),
                 loadAuthorized(pool, id),
@@ -851,7 +853,8 @@ export default function createGuarderiaRouter(pool, requireCsrf, { now = () => n
                 `, [id]),
                 loadActiveWithdrawal(pool, id),
                 loadWithdrawalHistory(pool, id),
-                loadFeeSummaries(pool, [id], today)
+                loadFeeSummaries(pool, [id], today),
+                loadDeliveryHistory(pool, id, parseId(req.query.pagina_entregas) || 1)
             ]);
             const evolucion = growthEvolution(mediciones);
             const borradorBaja = req.session.formBaja?.menorId === id ? req.session.formBaja : null;
@@ -877,6 +880,7 @@ export default function createGuarderiaRouter(pool, requireCsrf, { now = () => n
                 baja, historialBajas, borradorBaja, borradorReingreso,
                 cuota: cuotas.get(String(id)) || null, egresoEdad: ageExit(menor.fecha_nacimiento, today),
                 historial: history.items, historiaPaginacion: history, flash,
+                entregas: historialEntregas.items, entregasPaginacion: historialEntregas,
                 edadDias: ageInDays(menor.fecha_nacimiento, today),
                 edadTexto: ageLabel(menor.fecha_nacimiento, today)
             });

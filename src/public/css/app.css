@@ -1635,6 +1635,87 @@ a.dash-name:hover { text-decoration: underline; text-decoration-color: var(--cha
 .password-toggle { position: absolute; top: 50%; right: .75rem; z-index: 5; transform: translateY(-50%); }
 
 /* --------------------------------------------------------------------------
+   Credencial del menor (8.6 × 5.4 cm) y reporte de entrega
+   -------------------------------------------------------------------------- */
+.credencial-hoja { display: flex; justify-content: center; padding: 1rem 0; }
+
+.credencial {
+    width: 86mm;
+    height: 54mm;
+    display: grid;
+    grid-template-rows: auto 1fr;
+    gap: 2mm;
+    padding: 3mm 3.5mm;
+    overflow: hidden;
+    border: 0.5mm solid var(--ink);
+    border-radius: 3mm;
+    background-color: var(--surface);
+    background-image:
+        linear-gradient(var(--grid-line) 1px, transparent 1px),
+        linear-gradient(90deg, var(--grid-line) 1px, transparent 1px);
+    background-size: 3mm 3mm;
+    box-shadow: var(--shadow);
+    color: var(--ink);
+    font-size: 8pt;
+    line-height: 1.25;
+}
+
+.credencial__marca {
+    display: flex;
+    align-items: center;
+    gap: 1.5mm;
+    padding-bottom: 1.5mm;
+    border-bottom: 0.4mm solid var(--ink);
+    font-size: 6.5pt;
+}
+
+.credencial__marca strong { font-family: var(--font-display); font-weight: 650; }
+.credencial__marca img { width: 5mm; height: 5mm; }
+.credencial__cuerpo { display: grid; grid-template-columns: 19mm minmax(0, 1fr) 22mm; gap: 2.5mm; align-items: center; min-height: 0; }
+
+.credencial__foto {
+    width: 19mm;
+    height: 23mm;
+    display: grid;
+    place-items: center;
+    overflow: hidden;
+    border: 0.4mm solid var(--ink);
+    border-radius: 1.5mm;
+    background: var(--casilla, var(--soft-yellow));
+    font-family: var(--font-display);
+    font-size: 13pt;
+    font-weight: 700;
+}
+
+.credencial__foto img { width: 100%; height: 100%; object-fit: cover; }
+.credencial__datos { display: grid; gap: .8mm; min-width: 0; }
+.credencial__nombre { font-family: var(--font-display); font-size: 10.5pt; font-weight: 700; line-height: 1.05; overflow-wrap: anywhere; }
+.credencial__apellidos { font-weight: 600; overflow-wrap: anywhere; }
+.credencial__grupo { display: flex; align-items: center; gap: 1.2mm; font-size: 7pt; }
+.credencial__grupo .casilla { width: 4mm; height: 4mm; font-size: 6pt; border-width: 0.3mm; }
+.credencial__ficha { color: var(--muted); font-size: 6.5pt; }
+.credencial__codigo { display: grid; justify-items: center; gap: 1mm; }
+.credencial__qr { width: 21mm; height: 21mm; padding: 1mm; border: 0.3mm solid var(--ink); border-radius: 1mm; background: #fff; }
+.credencial__qr svg { display: block; width: 100%; height: 100%; }
+.credencial__codigo code { color: var(--ink); font-size: 6.5pt; font-weight: 700; letter-spacing: .03em; }
+
+.report-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: .5rem 1rem; margin: 0; }
+.report-facts dt { color: var(--muted); font-size: .82rem; font-weight: 600; }
+.report-facts dd { margin: 0; }
+
+@media print {
+    @page { margin: 12mm; }
+    body.app-body, body.auth-body { background: #fff !important; }
+    .app-sidebar, .mobile-header, .mobile-sidebar, .no-print, .toast-container { display: none !important; }
+    .app-main { margin-left: 0 !important; }
+    .app-content { max-width: none; padding: 0 !important; }
+    .content-card { box-shadow: none !important; }
+    .credencial { box-shadow: none; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    .credencial-hoja { justify-content: flex-start; padding: 0; }
+    .badge, .casilla, .child-avatar, .credencial__foto { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+}
+
+/* --------------------------------------------------------------------------
    Pantallas medianas y pequeñas
    -------------------------------------------------------------------------- */
 @media (max-width: 1199.98px) {

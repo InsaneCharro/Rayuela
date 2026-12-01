@@ -1240,8 +1240,27 @@ try {
     assert.match(exitAfter.html, /PEDRO GIL/);
     assert.doesNotMatch(exitAfter.html, new RegExp(`data-salida="${childId}"`));
     assert.match((await request('/guarderia')).html, new RegExp(`data-estado="entregado" data-search="[^"]* ${childId}"`));
-    assert.match((await request(`/guarderia/menores/${childId}`)).html, /Lo recogió <strong>PEDRO GIL<\/strong>/);
+    const profileAfterExit = await request(`/guarderia/menores/${childId}`);
+    assert.match(profileAfterExit.html, /Lo recogió <strong>PEDRO GIL<\/strong>/);
+    // Historial de entregas (segundo audio): queda en la ficha y su reporte muestra quién recogió.
+    assert.match(profileAfterExit.html, /data-entrega-historial/);
+    assert.match(profileAfterExit.html, new RegExp(`data-entrega="${today}"`));
+    const deliveryReport = await request(`/guarderia/menores/${childId}/entregas/${today}`);
+    assert.equal(deliveryReport.response.status, 200);
+    assert.match(deliveryReport.html, /data-entrega-receptor><strong>PEDRO GIL<\/strong>/);
+    assert.equal((await request(`/guarderia/menores/${childId}/entregas/2000-01-01`)).response.status, 404);
+    // Credencial con QR (primer audio): ya entregado hoy, la credencial abre su ficha; un código ajeno vuelve a la lista.
+    const code = `GDR-${String(childId).padStart(6, '0')}`;
+    const credentialPage = await request(`/guarderia/menores/${childId}/credencial`);
+    assert.equal(credentialPage.response.status, 200);
+    assert.match(credentialPage.html, new RegExp(`data-credencial="${code}"`));
+    assert.match(credentialPage.html, /<svg[^>]*viewBox/);
+    const scanned = await request(`/guarderia/credencial?codigo=${code}`);
+    assert.equal(scanned.response.status, 302);
+    assert.equal(scanned.response.headers.get('location'), `/guarderia/menores/${childId}`);
+    assert.equal((await request('/guarderia/credencial?codigo=XYZ-1')).response.headers.get('location'), '/guarderia');
     cookie = secondStaffCookie;
+    assert.equal((await request(`/guarderia/menores/${childId}/credencial`)).response.status, 403, 'El responsable no imprime credenciales');
     const groupAfterExit = await request(`/guarderia/mis-grupos/${secondGroupId}`);
     assert.match(groupAfterExit.html, /Entregado · \d{2}:\d{2}/);
     const journalBeforeExit = await countRows('jornada_registros');

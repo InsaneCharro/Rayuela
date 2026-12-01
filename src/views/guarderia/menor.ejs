@@ -51,6 +51,7 @@
         <% if (salidaHoy.reception && !salidaHoy.delivery) { %><a class="btn btn-primary" href="/guarderia/menores/<%= menor.id %>/entrega"><i class="bi bi-door-open me-2" aria-hidden="true"></i>Entregar</a><% } %>
         <% if (!problemaGrupo) { %><a class="btn btn-<%= salidaHoy.reception ? 'outline-primary' : 'primary' %>" href="/guarderia/menores/<%= menor.id %>/recepciones/nueva"><i class="bi bi-clipboard-check me-2" aria-hidden="true"></i>Evaluar recepción</a><% } %>
         <a class="btn btn-outline-primary" href="/guarderia/menores/<%= menor.id %>/editar"><i class="bi bi-pencil me-2" aria-hidden="true"></i>Editar ficha</a>
+        <a class="btn btn-outline-secondary" href="/guarderia/menores/<%= menor.id %>/credencial"><i class="bi bi-qr-code me-2" aria-hidden="true"></i>Credencial <%= codigoCredencial(menor.id) %></a>
         <a class="btn btn-outline-secondary" href="/guarderia/menores/<%= menor.id %>/simular"><i class="bi bi-play-circle me-2" aria-hidden="true"></i>Simular reglas</a>
     </div>
 </header>
@@ -70,7 +71,7 @@
     <button class="nav-link ficha-tab<%= pestanaInicial === 'salud' ? ' active' : '' %>" id="tab-salud-btn" type="button" role="tab" data-bs-toggle="tab" data-bs-target="#tab-salud" aria-controls="tab-salud" aria-selected="<%= pestanaInicial === 'salud' %>"><i class="bi bi-heart-pulse" aria-hidden="true"></i><span>Salud</span><% if (restricciones.length) { %><span class="ficha-tab__dot" title="Dieta especial vigente"></span><% } %></button>
     <button class="nav-link ficha-tab<%= pestanaInicial === 'familia' ? ' active' : '' %>" id="tab-familia-btn" type="button" role="tab" data-bs-toggle="tab" data-bs-target="#tab-familia" aria-controls="tab-familia" aria-selected="<%= pestanaInicial === 'familia' %>"><i class="bi bi-people" aria-hidden="true"></i><span>Familia</span><span class="ficha-tab__count"><%= autorizados.length %></span><% if (vigentesEntrega) { %><span class="ficha-tab__dot" title="Restricción de entrega vigente"></span><% } %></button>
     <button class="nav-link ficha-tab<%= pestanaInicial === 'continuidad' ? ' active' : '' %>" id="tab-continuidad-btn" type="button" role="tab" data-bs-toggle="tab" data-bs-target="#tab-continuidad" aria-controls="tab-continuidad" aria-selected="<%= pestanaInicial === 'continuidad' %>"><i class="bi bi-arrow-repeat" aria-hidden="true"></i><span>Continuidad</span><% if (baja || (cuota && cuota.estado === 'adeudo' && usuarioActual.rol === 'administrador')) { %><span class="ficha-tab__dot"></span><% } %></button>
-    <button class="nav-link ficha-tab<%= pestanaInicial === 'historial' ? ' active' : '' %>" id="tab-historial-btn" type="button" role="tab" data-bs-toggle="tab" data-bs-target="#tab-historial" aria-controls="tab-historial" aria-selected="<%= pestanaInicial === 'historial' %>"><i class="bi bi-clock-history" aria-hidden="true"></i><span>Historial</span><span class="ficha-tab__count"><%= historiaPaginacion.total %></span></button>
+    <button class="nav-link ficha-tab<%= pestanaInicial === 'historial' ? ' active' : '' %>" id="tab-historial-btn" type="button" role="tab" data-bs-toggle="tab" data-bs-target="#tab-historial" aria-controls="tab-historial" aria-selected="<%= pestanaInicial === 'historial' %>"><i class="bi bi-clock-history" aria-hidden="true"></i><span>Historial</span><span class="ficha-tab__count"><%= historiaPaginacion.total + entregasPaginacion.total %></span></button>
 </nav>
 
 <div class="tab-content ficha-panes">
@@ -400,6 +401,37 @@
 <%- include('_continuidad') %>
 </div>
 <div class="tab-pane fade<%= pestanaInicial === 'historial' ? ' show active' : '' %>" id="tab-historial" role="tabpanel" aria-labelledby="tab-historial-btn" tabindex="0">
+<section class="content-card p-4 mb-4" aria-labelledby="entregas-heading" data-entrega-historial>
+    <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-1"><h2 class="h5 fw-bold mb-0" id="entregas-heading">Historial de entregas</h2><span class="text-secondary small"><%= entregasPaginacion.total %> <%= plural(entregasPaginacion.total, 'entrega registrada', 'entregas registradas') %></span></div>
+    <p class="text-secondary small">Quién recogió al menor cada día y qué se le comunicó. El reporte de cada día muestra el detalle.</p>
+    <% if (entregas.length) { %>
+        <div class="table-responsive">
+            <table class="table table-modern align-middle mb-0">
+                <thead><tr><th>Fecha</th><th>Lo recogió</th><th>Salida</th><th>Se le comunicó</th><th class="text-end"></th></tr></thead>
+                <tbody>
+                    <% for (const registro of entregas) { const ventanaRegistro = ventanasSalida[registro.horario]; %>
+                        <tr data-entrega="<%= registro.fecha %>">
+                            <td class="text-nowrap"><%= registro.fecha %><small class="d-block text-secondary"><%= registro.hora %> h</small></td>
+                            <td><strong><%= registro.receptor_nombre %></strong><small class="d-block text-secondary"><%= registro.receptor_relacion %><%= registro.dif_folio ? ` · folio ${registro.dif_folio}` : '' %><%= Number(registro.identidad_verificada) ? ' · identificación revisada' : '' %></small></td>
+                            <td><span class="badge text-bg-<%= ventanaRegistro.color %>"><%= ventanaRegistro.label %></span><% if (registro.oportunidad_numero || Number(registro.canalizar_dif)) { %><small class="d-block text-danger-emphasis mt-1">Recogida tardía<%= registro.oportunidad_numero ? ` · oportunidad ${registro.oportunidad_numero}` : '' %><%= Number(registro.canalizar_dif) ? ' · DIF' : '' %></small><% } %></td>
+                            <td><%= registro.avisos.length ? registro.avisos.map((aviso) => aviso.titulo).join(', ') : 'Sin avisos del día' %><% if (Number(registro.medicamento_devuelto)) { %><small class="d-block text-secondary">Medicamento devuelto</small><% } %><% if (!Number(registro.acuse_recibido)) { %><small class="d-block text-danger-emphasis">Sin acuse</small><% } %></td>
+                            <td class="text-end"><a class="btn btn-sm btn-outline-primary" href="/guarderia/menores/<%= menor.id %>/entregas/<%= registro.fecha %>">Ver reporte</a></td>
+                        </tr>
+                    <% } %>
+                </tbody>
+            </table>
+        </div>
+        <% if (entregasPaginacion.totalPages > 1) { %>
+            <nav class="d-flex align-items-center justify-content-between gap-2 mt-3" aria-label="Páginas del historial de entregas">
+                <% if (entregasPaginacion.page > 1) { %><a class="btn btn-sm btn-outline-primary" href="?pagina_entregas=<%= entregasPaginacion.page - 1 %>#entregas-heading">Anterior</a><% } else { %><span></span><% } %>
+                <span class="text-secondary small">Página <%= entregasPaginacion.page %> de <%= entregasPaginacion.totalPages %></span>
+                <% if (entregasPaginacion.page < entregasPaginacion.totalPages) { %><a class="btn btn-sm btn-outline-primary" href="?pagina_entregas=<%= entregasPaginacion.page + 1 %>#entregas-heading">Siguiente</a><% } else { %><span></span><% } %>
+            </nav>
+        <% } %>
+    <% } else { %>
+        <p class="text-secondary small mb-0">Todavía no hay entregas registradas para este menor.</p>
+    <% } %>
+</section>
 <section class="content-card p-4" aria-labelledby="historial-heading">
     <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3"><h2 class="h5 fw-bold mb-0" id="historial-heading">Historial de recepción</h2><span class="text-secondary small"><%= historiaPaginacion.total %> <%= plural(historiaPaginacion.total, 'intento registrado', 'intentos registrados') %></span></div>
     <% if (historial.length) { %>

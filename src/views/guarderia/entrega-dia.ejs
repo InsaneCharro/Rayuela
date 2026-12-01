@@ -1,0 +1,65 @@
+<%- include('_top') %>
+
+<% const entrega = salida.delivery; const ventana = ventanasSalida[entrega.horario]; %>
+<a class="ficha-crumb no-print" href="/guarderia/menores/<%= menor.id %>#entregas-heading"><i class="bi bi-arrow-left" aria-hidden="true"></i>Historial de entregas</a>
+<header class="d-flex flex-wrap align-items-start justify-content-between gap-3 mb-4">
+    <div class="d-flex align-items-center gap-3">
+        <span class="child-avatar child-avatar-lg"><% if (Number(menor.tiene_foto)) { %><img src="/guarderia/menores/<%= menor.id %>/foto" alt="Foto de <%= menor.nombre %>"><% } else { %><span aria-hidden="true"><%= iniciales(menor.nombre, menor.apellidos) %></span><% } %></span>
+        <div>
+            <div class="page-eyebrow">Reporte de entrega · ficha #<%= menor.id %></div>
+            <h1 class="page-title"><%= menor.nombre %> <%= menor.apellidos %></h1>
+            <p class="page-description text-capitalize-first mb-0"><%= fechaLarga %></p>
+        </div>
+    </div>
+    <button class="btn btn-outline-primary no-print" type="button" data-imprimir><i class="bi bi-printer me-2" aria-hidden="true"></i>Imprimir</button>
+</header>
+
+<div class="row g-4">
+    <section class="col-xl-5" aria-labelledby="entrega-heading">
+        <div class="content-card h-100 p-4">
+            <div class="section-heading mb-3"><div><span class="section-kicker">Salida</span><h2 class="h5" id="entrega-heading">Quién lo recogió</h2></div><span class="badge text-bg-<%= ventana.color %>"><%= ventana.label %></span></div>
+            <dl class="report-facts">
+                <dt>Hora de entrega</dt><dd><%= entrega.hora_entrega %></dd>
+                <dt>Lo recogió</dt><dd data-entrega-receptor><strong><%= entrega.receptor_nombre %></strong> (<%= entrega.receptor_relacion %>)<%= entrega.dif_folio ? ` · folio DIF ${entrega.dif_folio}` : '' %></dd>
+                <dt>Identificación</dt><dd><%= entrega.identidad_verificada ? 'Revisada y coincide con la persona registrada' : 'No se revisó' %></dd>
+                <dt>Acuse de recibido</dt><dd><%= entrega.acuse_recibido ? 'Confirmó que recibió al menor, sus avisos y lo devuelto' : 'Sin acuse' %></dd>
+                <% if (entrega.medicamento_devuelto !== null || entrega.dosificador_devuelto !== null) { %><dt>Medicamento</dt><dd><%= entrega.medicamento_devuelto ? 'Medicamento devuelto' : (entrega.medicamento_devuelto === null ? '' : 'Medicamento no devuelto') %><%= entrega.dosificador_devuelto ? ' · dosificador devuelto' : (entrega.dosificador_devuelto === null ? '' : ' · dosificador no devuelto') %><%= entrega.devolucion_observacion ? `. ${entrega.devolucion_observacion}` : '' %></dd><% } %>
+                <% if (entrega.motivo_anticipada) { %><dt>Salida anticipada</dt><dd><%= entrega.motivo_anticipada %></dd><% } %>
+                <dt>Entregó</dt><dd><%= entrega.entregado_nombre || 'Personal' %> <%= entrega.entregado_apellido || '' %></dd>
+                <% if (salida.reception) { %><dt>Llegada</dt><dd>Recibido a las <%= salida.reception.hora_recepcion %>; lo trajo <%= salida.reception.portador_nombre %></dd><% } %>
+            </dl>
+            <% if (salida.late) { %>
+                <div class="alert alert-danger small mt-3 mb-0"><strong>Recogida tardía.</strong> <%= salida.late.aviso_familia ? `${salida.late.aviso_por} avisó a las ${salida.late.aviso_hora}.` : 'La familia no avisó del retraso.' %> <%= salida.late.oportunidad_numero ? `Oportunidad ${salida.late.oportunidad_numero} de ${oportunidadesPorAnio}.` : 'Con reporte.' %><%= salida.late.canalizar_dif ? ' Canalizado al DIF.' : '' %></div>
+            <% } %>
+        </div>
+    </section>
+
+    <section class="col-xl-7" aria-labelledby="comunicado-heading">
+        <div class="content-card h-100 p-4">
+            <div class="section-heading mb-2"><div><span class="section-kicker">Informe a quien recogió</span><h2 class="h5" id="comunicado-heading">Lo que se comunicó</h2></div></div>
+            <p class="small text-secondary">El detalle se arma con los registros de ese día. Las categorías marcadas como comunicadas son las que se confirmaron al entregar.</p>
+            <% if (resumen.length) { %>
+                <div class="d-grid gap-3">
+                    <% for (const categoria of resumen) { const dicho = comunicados.has(categoria.key); %>
+                        <div class="day-notice <%= categoria.important ? 'day-notice--important' : '' %>" data-reporte-aviso="<%= categoria.key %>">
+                            <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+                                <h3 class="h6 fw-bold mb-0"><i class="bi bi-<%= categoria.icon %> me-2" aria-hidden="true"></i><%= categoria.title %></h3>
+                                <span class="badge text-bg-<%= dicho ? 'success' : 'light border' %>"><%= dicho ? 'Comunicado' : 'Sin confirmar' %></span>
+                            </div>
+                            <ul class="list-unstyled small mb-0">
+                                <% for (const item of categoria.items) { %><li class="py-1 border-bottom"><% if (item.time) { %><span class="text-secondary me-2"><%= item.time %></span><% } %><%= item.text %></li><% } %>
+                            </ul>
+                        </div>
+                    <% } %>
+                </div>
+            <% } else { %>
+                <p class="small text-secondary mb-0">Ese día no hubo alimentación, actividades, incidentes, atenciones de enfermería ni dosis registradas para este menor.</p>
+            <% } %>
+        </div>
+    </section>
+</div>
+
+<script>
+    document.querySelector('[data-imprimir]')?.addEventListener('click', () => window.print());
+</script>
+<%- include('_bottom') %>

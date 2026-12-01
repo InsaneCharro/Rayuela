@@ -7,7 +7,7 @@ import { randomBytes } from 'node:crypto';
 import {createPool} from 'mysql2/promise';
 import createRouter from './routes/router.js';
 import { initializeGuarderiaTables } from './guarderia/schema.js';
-import { BRAND, initials, bandSquare } from './guarderia/ui.js';
+import { BRAND, initials, bandSquare, credentialCode } from './guarderia/ui.js';
 import { plural } from './guarderia/text.js';
 import { MySQLSessionStore } from './guarderia/session-store.js';
 
@@ -25,7 +25,7 @@ app.set('views', './src/views');
 // Las plantillas se compilan una sola vez (VIEW_CACHE=false las recompila en cada visita, útil al desarrollar).
 app.set('view cache', process.env.VIEW_CACHE !== 'false');
 // Nombre de la guardería y ayudantes de presentación disponibles en todas las vistas.
-Object.assign(app.locals, { marca: BRAND, iniciales: initials, casilla: bandSquare, plural });
+Object.assign(app.locals, { marca: BRAND, iniciales: initials, casilla: bandSquare, codigoCredencial: credentialCode, plural });
 
 // Encabezados de seguridad. La política de contenido sólo admite recursos del propio servidor; se permiten
 // scripts y estilos en línea porque las vistas los usan. No se fuerza HTTPS: la red local usa HTTP.

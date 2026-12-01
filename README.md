@@ -133,6 +133,14 @@ Las fichas creadas antes de separar los apellidos conservan el texto original. D
 2. En **Salida**, el operador abre **Entregar**. Si recoge un ayudante, primero registra el aviso del tutor que indicó que hoy va él.
 3. Elige a la persona que recoge, confirma que revisó su identificación, comunica y marca cada aviso del día, registra la devolución del medicamento y del dosificador, y marca el acuse de recibido.
 4. Después de las 16:00 documenta primero la recogida tardía; si el caso se canaliza al DIF, la entrega se registra a nombre de quien recibe por el DIF, con su folio.
+5. Cada entrega queda en la pestaña **Historial** de la ficha: quién recogió al menor, a qué hora y qué se le comunicó. **Ver reporte** abre el detalle de ese día (alimentación, incidentes, enfermería y dosis) y se puede imprimir.
+
+### Credencial y lector
+
+Cada menor tiene una credencial imprimible de 8.6 × 5.4 cm con un código QR (**Credencial GDR-000017** en la ficha). El código sólo contiene el número de ficha, así que sin una sesión del personal no revela ningún dato. Un lector USB escribe el código y Enter:
+
+- En la lista del día, el buscador queda listo al abrir la página en escritorio; un número o una credencial buscan la ficha exacta y Enter abre al menor.
+- En cualquier otra pantalla del operador o del administrador, pasar la credencial abre lo que toca: su recepción si aún no llega, su entrega si está en la guardería o su ficha en otro caso.
 
 Los menores registrados antes del Sprint 3 conservan sus fichas, pero requieren una inscripción de grupo antes de aceptar otra recepción.
 

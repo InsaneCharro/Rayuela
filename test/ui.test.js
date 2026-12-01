@@ -22,3 +22,25 @@ test('la marca se define en un solo lugar', () => {
     assert.equal(BRAND.nombre, 'Rayuela');
     assert.ok(Object.isFrozen(BRAND));
 });
+
+test('la credencial lleva GDR y el número de ficha, y se lee con o sin guion', async () => {
+    const { credentialCode, parseCredentialCode } = await import('../src/guarderia/ui.js');
+    assert.equal(credentialCode(17), 'GDR-000017');
+    assert.equal(credentialCode(1234567), 'GDR-1234567');
+    assert.equal(parseCredentialCode('GDR-000017'), 17);
+    assert.equal(parseCredentialCode(' gdr000017 '), 17);
+    assert.equal(parseCredentialCode('GDR-17'), 17);
+    for (const invalid of ['17', 'GDR-', 'GDR-000000', 'ABC-000017', 'GDR-00001A', '', null]) {
+        assert.equal(parseCredentialCode(invalid), null, String(invalid));
+    }
+});
+
+test('la credencial abre lo que toca hacer con el menor en ese momento', async () => {
+    const { credentialDestination } = await import('../src/routes/credentials.js');
+    const base = { recibido: false, entregado: false, inscrito: true, dadoDeBaja: false };
+    assert.equal(credentialDestination(5, base), '/guarderia/menores/5/recepciones/nueva');
+    assert.equal(credentialDestination(5, { ...base, recibido: true }), '/guarderia/menores/5/entrega');
+    assert.equal(credentialDestination(5, { ...base, recibido: true, entregado: true }), '/guarderia/menores/5');
+    assert.equal(credentialDestination(5, { ...base, inscrito: false }), '/guarderia/menores/5');
+    assert.equal(credentialDestination(5, { ...base, dadoDeBaja: true }), '/guarderia/menores/5');
+});

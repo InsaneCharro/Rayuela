@@ -1,6 +1,7 @@
         </main>
     </div>
     <script src="/js/uppercase-fields.js" defer></script>
+    <% if (locals.usuarioActual && ['administrador', 'operador'].includes(usuarioActual.rol)) { %><script src="/js/lector-credencial.js" defer></script><% } %>
     <script src="/vendor/bootstrap/js/bootstrap.bundle.min.js"></script>
 </body>
 </html>

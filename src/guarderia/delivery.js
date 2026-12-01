@@ -336,6 +336,31 @@ export async function loadDeliveryToday(db, childId, date) {
     return { reception, delivery: delivery ? { ...delivery, avisos: parseNotices(delivery.avisos_json) } : null, late: late || null };
 }
 
+// Historial de entregas de un menor, de la más reciente a la más antigua: quién lo recogió cada día y qué
+// avisos se le comunicaron (segundo audio, min 23:50–24:30: "tal día vino el tío y le dijimos que no comió bien").
+export async function loadDeliveryHistory(db, childId, requestedPage = 1, pageSize = 10) {
+    const [[{ total }]] = await db.execute('SELECT COUNT(*) AS total FROM entregas WHERE menor_id = ?', [childId]);
+    const totalPages = Math.max(1, Math.ceil(Number(total) / pageSize));
+    const page = Math.min(Math.max(1, Number(requestedPage) || 1), totalPages);
+    const [rows] = await db.query(`
+        SELECT e.id, DATE_FORMAT(e.fecha_operativa, '%Y-%m-%d') AS fecha, TIME_FORMAT(e.hora_entrega, '%H:%i') AS hora,
+               e.horario, e.motivo_anticipada, e.receptor_tipo, e.receptor_nombre, e.receptor_relacion,
+               e.identidad_verificada, e.dif_folio, e.avisos_json, e.medicamento_devuelto, e.dosificador_devuelto,
+               e.acuse_recibido, u.nombre AS entregado_nombre, u.apellido AS entregado_apellido,
+               t.oportunidad_numero, t.canalizar_dif
+        FROM entregas e
+        LEFT JOIN usuarios u ON u.id = e.entregado_por
+        LEFT JOIN recogidas_tardias t ON t.id = e.recogida_tardia_id
+        WHERE e.menor_id = ?
+        ORDER BY e.fecha_operativa DESC, e.id DESC
+        LIMIT ? OFFSET ?
+    `, [childId, pageSize, (page - 1) * pageSize]);
+    return {
+        items: rows.map((row) => ({ ...row, avisos: parseNotices(row.avisos_json) })),
+        page, totalPages, total: Number(total)
+    };
+}
+
 function parseNotices(value) {
     if (Array.isArray(value)) return value;
     try {

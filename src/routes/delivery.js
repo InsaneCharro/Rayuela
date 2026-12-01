@@ -181,6 +181,34 @@ export default function createDeliveryRouter(pool, requireCsrf, now = () => new 
         });
     }
 
+    // Reporte de un día ya entregado: quién recogió al menor y lo que se le comunicó. El detalle se arma con los
+    // registros de ese día; las categorías marcadas son las que se confirmaron al entregar.
+    router.get('/menores/:id/entregas/:fecha', async (req, res) => {
+        const childId = positiveId(req.params.id);
+        const fecha = /^\d{4}-\d{2}-\d{2}$/.test(req.params.fecha) ? req.params.fecha : null;
+        if (!childId || !fecha) return res.status(404).send('Reporte no encontrado.');
+        try {
+            const child = await loadChildBasics(pool, childId);
+            if (!child) return res.status(404).send('Menor no encontrado.');
+            const [salida, datosDia] = await Promise.all([
+                loadDeliveryToday(pool, childId, fecha),
+                loadDaySummaryData(pool, childId, fecha)
+            ]);
+            if (!salida.delivery) return res.status(404).send('Ese día no hay una entrega registrada para este menor.');
+            // Materiales y pendientes reflejan el estado actual, no el de ese día: no se incluyen en el reporte.
+            const resumen = buildDaySummary(datosDia).filter((categoria) => categoria.key !== 'materiales');
+            return res.render('guarderia/entrega-dia', {
+                title: `Entrega del ${fecha} · ${child.nombre} ${child.apellidos}`, activePage: 'guarderia',
+                usuarioActual: req.session.usuario, menor: child, fecha, fechaLarga: formatLongDate(fecha),
+                salida, resumen, comunicados: new Set(salida.delivery.avisos.map((aviso) => aviso.clave)),
+                oportunidadesPorAnio: LATE_OPPORTUNITIES_PER_YEAR
+            });
+        } catch (error) {
+            console.error('Error al cargar el reporte de entrega:', error);
+            return res.status(500).send('No fue posible cargar el reporte de entrega.');
+        }
+    });
+
     router.get('/menores/:id/entrega', async (req, res) => {
         const childId = positiveId(req.params.id);
         if (!childId) return res.status(404).send('Menor no encontrado.');

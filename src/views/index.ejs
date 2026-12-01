@@ -85,6 +85,7 @@
             </div>
         </div>
     <% } %>
+    <% if (usuario && ['administrador', 'operador'].includes(usuario.rol)) { %><script src="/js/lector-credencial.js" defer></script><% } %>
     <script src="/vendor/bootstrap/js/bootstrap.bundle.min.js"></script>
     <script>
         const loginToast = document.getElementById('login-toast');

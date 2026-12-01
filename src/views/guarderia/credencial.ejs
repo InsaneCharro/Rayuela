@@ -1,0 +1,50 @@
+<%- include('_top') %>
+
+<% const nCasilla = inscripcion ? casilla(inscripcion.banda_edad) : null; %>
+<a class="ficha-crumb no-print" href="/guarderia/menores/<%= menor.id %>"><i class="bi bi-arrow-left" aria-hidden="true"></i>Ficha del menor</a>
+<header class="d-flex flex-wrap align-items-end justify-content-between gap-3 mb-4 no-print">
+    <div>
+        <div class="page-eyebrow">Credencial · ficha #<%= menor.id %></div>
+        <h1 class="page-title"><%= menor.nombre %> <%= menor.apellidos %></h1>
+        <p class="page-description">Imprímela y entrégala a la familia. Al pasarla por el lector se abre lo que toca: su recepción por la mañana, su entrega por la tarde o su ficha.</p>
+    </div>
+    <button class="btn btn-primary" type="button" data-imprimir><i class="bi bi-printer me-2" aria-hidden="true"></i>Imprimir credencial</button>
+</header>
+
+<div class="credencial-hoja">
+    <article class="credencial"<%- nCasilla ? ` data-casilla="${nCasilla}"` : '' %> aria-label="Credencial de <%= menor.nombre %> <%= menor.apellidos %>" data-credencial="<%= codigo %>">
+        <div class="credencial__marca">
+            <img src="/img/rayuela.svg" alt="" width="22" height="22">
+            <span><strong><%= marca.nombre %></strong> · <%= marca.lema %></span>
+        </div>
+        <div class="credencial__cuerpo">
+            <div class="credencial__foto">
+                <% if (Number(menor.tiene_foto)) { %><img src="/guarderia/menores/<%= menor.id %>/foto" alt="Foto de <%= menor.nombre %>"><% } else { %><span aria-hidden="true"><%= iniciales(menor.nombre, menor.apellidos) %></span><% } %>
+            </div>
+            <div class="credencial__datos">
+                <strong class="credencial__nombre"><%= menor.nombre %></strong>
+                <span class="credencial__apellidos"><%= menor.apellidos %></span>
+                <span class="credencial__grupo"><% if (nCasilla) { %><span class="casilla" data-casilla="<%= nCasilla %>" aria-hidden="true"><%= nCasilla %></span><% } %><%= inscripcion ? inscripcion.grupo_nombre : 'Sin grupo asignado' %></span>
+                <span class="credencial__ficha">Ficha #<%= menor.id %></span>
+            </div>
+            <div class="credencial__codigo">
+                <div class="credencial__qr" role="img" aria-label="Código QR <%= codigo %>"><%- qr %></div>
+                <code><%= codigo %></code>
+            </div>
+        </div>
+    </article>
+</div>
+
+<section class="content-card p-4 mt-4 no-print" aria-labelledby="lector-heading">
+    <h2 class="h5" id="lector-heading">Cómo usarla</h2>
+    <ul class="small mb-0">
+        <li>Un lector de códigos USB o el teclado escriben <code><%= codigo %></code> y Enter. En la lista del día basta con escribirlo en el buscador; en cualquier otra pantalla, con pasar la credencial por el lector.</li>
+        <li>El código sólo contiene el número de ficha: sin una sesión del personal no muestra ningún dato del menor.</li>
+        <li>Se imprime en tamaño de credencial (8.6 × 5.4 cm). Si la familia la pierde, se vuelve a imprimir con el mismo código.</li>
+    </ul>
+</section>
+
+<script>
+    document.querySelector('[data-imprimir]')?.addEventListener('click', () => window.print());
+</script>
+<%- include('_bottom') %>
