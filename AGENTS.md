@@ -17,9 +17,12 @@ Aplicación web de una guardería, proyecto escolar con entrega final del 30 de 
 3. **Antes de una migración que toque datos existentes, saca un respaldo** con `npm run respaldo` (queda en `respaldos/`, fuera de git).
 4. **No subas** `.env`, `.claude/`, `respaldos/`, `tmp/` ni `scripts/demo-guarderia.mjs` (archivo del usuario, sin seguimiento).
 5. **No cambies textos ni atributos `data-*` que comprueba el smoke** sin actualizar `scripts/smoke-guarderia.mjs` en el mismo cambio.
-6. **Los cambios de esquema son idempotentes** y viven en `src/guarderia/schema.js`: `CREATE TABLE IF NOT EXISTS`, columnas e índices agregados sólo si faltan, y migraciones de datos con su marca en `schema_migraciones` dentro de la misma transacción.
+6. **Sólo el agente integrador usa Docker y la base** (ver «Trabajo en paralelo»).
+7. **Los cambios de esquema son idempotentes** y viven en `src/guarderia/schema.js`: `CREATE TABLE IF NOT EXISTS`, columnas e índices agregados sólo si faltan, y migraciones de datos con su marca en `schema_migraciones` dentro de la misma transacción.
 
 ## Cómo correrlo
+
+Docker, el smoke y el respaldo los ejecuta sólo el agente integrador; `npm test` lo corre cualquiera.
 
 | Qué | Comando |
 | --- | --- |
@@ -34,12 +37,44 @@ Aplicación web de una guardería, proyecto escolar con entrega final del 30 de 
 - **El smoke** crea sus propios datos QA, los borra al terminar y comprueba textos y atributos `data-*`. Si falla a la mitad, revisa que no queden filas QA.
 - Al terminar, compara los conteos de los datos del usuario (4 menores, 12 autorizados, 9 recepciones, 3 inscripciones y 6 usuarios fuera de la demostración): no deben cambiar.
 
-## Trabajo en paralelo (Orca, varios agentes)
+## Trabajo en paralelo (Orca, tres agentes)
 
-- **Una rama por agente** a partir de `main`, con nombres descriptivos (por ejemplo `feat/documentos-inscripcion`). Se integra a `main` con un cambio pequeño y probado. Nunca hagas `push --force` sobre `main`.
-- **Docker y la base son compartidos:** sólo un agente a la vez reconstruye la app, corre el smoke o migra el esquema. Todos usan el mismo puerto 3000 y la misma base. Avisa antes y termina rápido.
-- **Evita editar los mismos archivos a la vez.** Los más disputados son `src/routes/guarderia.js` (ficha y recepción), `src/views/guarderia/menor.ejs` (ficha por pestañas), `src/public/css/app.css` y `scripts/smoke-guarderia.mjs`. Si dos tareas los necesitan, termínalas una después de otra.
-- Antes de integrar: `npm test` y el smoke en verde, la revisión en el navegador de lo que se vea y el `README.md` actualizado si cambió algo visible.
+La app de Docker y la base son una sola para todos: los contenedores tienen nombre fijo (`nodejs_app`, `mysql_9`), usan el puerto 3000 y el proyecto de Compose está ligado a la carpeta `C:\MySQL - Node`, donde también vive `.env`. Por eso **sólo un agente, el integrador, usa Docker y la base**; los otros dos programan y prueban con `npm test`, que no necesita ni la app ni la base.
+
+| Agente | Tarea | Archivos principales | Docker y base |
+| --- | --- | --- | --- |
+| 1 · Programador | Documentos de inscripción del menor y peso y talla en el resumen de la entrega (pendientes 1 y 2) | un módulo, una ruta y una vista nuevos para los documentos; la pestaña Familia de `menor.ejs`; `src/guarderia/delivery.js`, `src/routes/delivery.js`, `entrega.ejs` y `entrega-dia.ejs` | No |
+| 2 · Programador | Bajas programadas y asistente de cambio de ciclo (pendientes 3 y 4) | `src/guarderia/withdrawals.js`, `src/routes/withdrawals.js`, `_continuidad.ejs`, `bajas.ejs`, `src/guarderia/groups.js`, `src/routes/groups.js` y `grupos.ejs` | No |
+| 3 · Integrador | Juntar las ramas, probar todo y documentar (pendientes 5 y 6) | `scripts/smoke-guarderia.mjs`, `README.md`, `PLAN_GUARDERIA_2026-10-26.md`, el calendario en docx y esta guía | Sí, el único |
+
+### Agentes 1 y 2 · programadores
+
+- Trabajan en su propia rama a partir de `main`: `feat/documentos-y-medidas` y `feat/bajas-y-ciclo`.
+- Sólo corren `npm test` y escriben pruebas en `test/` para cada regla nueva.
+- **Nunca** ejecutan `docker`, `npm run smoke:guarderia`, `npm run respaldo` ni scripts que se conecten a la base. Tampoco copian ni crean `.env`: no lo necesitan.
+- Si su cambio agrega tablas, columnas o índices, lo escriben en `src/guarderia/schema.js` (idempotente) y avisan al integrador; no lo aplican ellos.
+- No editan `scripts/smoke-guarderia.mjs`, `README.md` ni `AGENTS.md`. Los estilos nuevos van al final de `src/public/css/app.css`, en un bloque con un comentario que diga para qué son.
+- Al terminar una pieza: commit en su rama y aviso al integrador con lo que debe probar (pantallas, permisos y textos o atributos `data-*` nuevos para el smoke).
+- Después de cada integración actualizan su rama con `main` (`git merge main`) antes de seguir.
+
+### Agente 3 · integrador
+
+- Trabaja en `C:\MySQL - Node`, sobre `main`: ahí están el proyecto de Docker y `.env`.
+- Integra **una rama a la vez**:
+  1. `git merge` de la rama en `main`;
+  2. `npm test`;
+  3. `npm run respaldo` si la rama cambia el esquema;
+  4. `docker compose up -d --build --no-deps app`;
+  5. `npm run smoke:guarderia`;
+  6. revisión en el navegador con datos ficticios, borrándolos al terminar;
+  7. conteos de los datos del usuario sin cambios.
+- Agrega al smoke las revisiones de cada pieza nueva y actualiza el `README.md`.
+- Si algo falla, devuelve la rama a su agente con el error exacto en lugar de corregirlo él, salvo conflictos de integración pequeños.
+- Al terminar, sube `main` (`git push origin main`; nunca `--force`) y avisa a los otros dos para que actualicen su rama.
+
+### Archivos que pueden tocar dos agentes
+
+`src/guarderia/schema.js`, `src/views/guarderia/menor.ejs`, `src/routes/guarderia.js` y `src/public/css/app.css`. Cada agente agrega su parte en una zona distinta (una función o un bloque nuevo, no en medio del código de otro) y el integrador resuelve el conflicto si aparece.
 
 ## Convenciones de código
 
@@ -74,12 +109,12 @@ Aplicación web de una guardería, proyecto escolar con entrega final del 30 de 
 
 Por prioridad. Los minutos remiten al segundo audio salvo que se indique otra cosa.
 
-1. **Documentos de inscripción del menor** (35:04–35:24). El profesor pidió que ustedes definan la lista; por ejemplo acta de nacimiento, cartilla de vacunación y CURP, cada uno con su archivo y su estado de entregado o pendiente.
-2. **Peso y talla en el resumen de la entrega** cuando se midió ese día (13:56–14:01).
-3. **Bajas programadas** para la expulsión con 15 días de aviso (28:02–28:39). Hoy la baja tiene efecto el mismo día.
-4. **Asistente de cambio de ciclo en agosto** (03:45–04:17 y 28:46–29:10): promover a los menores al grupo de su nueva edad. El egreso por edad ya existe.
-5. **Confirmar con el profesor antes de programar:** el aviso de inasistencia de la familia (12:21–12:31) y las pertenencias semanales que se llevan el lunes y se devuelven el viernes (27:40–27:55, transcripción dudosa).
-6. **Documentos de la entrega:** `PLAN_GUARDERIA_2026-10-26.md` y el calendario en docx todavía no incluyen los sprints 3 a 7.
+1. **Documentos de inscripción del menor** (35:04–35:24) · agente 1. El profesor pidió que ustedes definan la lista; por ejemplo acta de nacimiento, cartilla de vacunación y CURP, cada uno con su archivo y su estado de entregado o pendiente.
+2. **Peso y talla en el resumen de la entrega** cuando se midió ese día (13:56–14:01) · agente 1.
+3. **Bajas programadas** para la expulsión con 15 días de aviso (28:02–28:39) · agente 2. Hoy la baja tiene efecto el mismo día.
+4. **Asistente de cambio de ciclo en agosto** (03:45–04:17 y 28:46–29:10) · agente 2: promover a los menores al grupo de su nueva edad. El egreso por edad ya existe.
+5. **Confirmar con el profesor antes de programar** (integrador): el aviso de inasistencia de la familia (12:21–12:31) y las pertenencias semanales que se llevan el lunes y se devuelven el viernes (27:40–27:55, transcripción dudosa).
+6. **Documentos de la entrega** (integrador): `PLAN_GUARDERIA_2026-10-26.md` y el calendario en docx todavía no incluyen los sprints 3 a 7.
 7. **Recepción y entrega precargadas:** proponer a quien suele traer al menor y los materiales de siempre; abrir la entrega con el tutor elegido.
 8. **Después de la entrega:**
    - un `docker-compose.dev.yml` que monte `src/` para no reconstruir en cada cambio;
