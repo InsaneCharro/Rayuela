@@ -23,6 +23,9 @@ import {
 import createDeliveryRouter from './delivery.js';
 import createCredentialsRouter from './credentials.js';
 import createOperationsRouter from './operations.js';
+import createDocumentsRouter from './documents.js';
+import createCycleRouter from './cycle.js';
+import { loadChildDocuments } from '../guarderia/documents.js';
 import { loadDeliveryHistory, loadDeliveryToday, loadRestrictions } from '../guarderia/delivery.js';
 import { ADDRESS_COLUMNS, addressValues, emptyAddress, readAddress, validateAddress } from '../guarderia/address.js';
 import { plural, upperText } from '../guarderia/text.js';
@@ -48,7 +51,9 @@ import {
 import createWithdrawalsRouter from './withdrawals.js';
 import createWaitlistRouter from './waitlist.js';
 import createFeesRouter from './fees.js';
-import { loadActiveWithdrawal, loadWithdrawalHistory } from '../guarderia/withdrawals.js';
+import {
+    loadActiveSchedule, loadActiveWithdrawal, loadBlockingWithdrawal, loadWithdrawalHistory, scheduleStatus
+} from '../guarderia/withdrawals.js';
 import { FEE_STATUS, formatMoney, loadFeeSummaries } from '../guarderia/fees.js';
 import { ageExit, formatDate } from '../guarderia/cycle.js';
 import { GroupAssignmentError } from '../guarderia/groups.js';
@@ -223,7 +228,7 @@ async function loadReceptionContext(db, id, date) {
     const [pendientes, ultimaLesion, recetaPrevia, inscripcion, suministros, autorizados, baja, cuotas, [[nacimiento]]] = await Promise.all([
         loadPending(db, id), loadLastInjury(db, id), loadRecentPrescription(db, id, date),
         loadActiveEnrollment(db, id), loadSupplies(db, id), loadAuthorized(db, id),
-        loadActiveWithdrawal(db, id), loadFeeSummaries(db, [id], date),
+        loadBlockingWithdrawal(db, id, date), loadFeeSummaries(db, [id], date),
         db.execute("SELECT DATE_FORMAT(fecha_nacimiento, '%Y-%m-%d') AS fecha FROM menores WHERE id = ?", [id])
     ]);
     return {
@@ -304,6 +309,8 @@ export default function createGuarderiaRouter(pool, requireCsrf, { now = () => n
     router.use(createFeesRouter(pool, requireCsrf, now));
     router.use(createCredentialsRouter(pool, now));
     router.use(createOperationsRouter(pool, now));
+    router.use(createDocumentsRouter(pool, requireCsrf, now));
+    router.use(createCycleRouter(pool, requireCsrf, now));
 
     router.get('/', async (req, res) => {
         try {
@@ -320,7 +327,9 @@ export default function createGuarderiaRouter(pool, requireCsrf, { now = () => n
                        EXISTS(SELECT 1 FROM enfermeria_atenciones a WHERE a.menor_id = m.id
                               AND DATE(a.atendido_at) = ? AND a.decision = 'familia_recoge') AS enfermeria_recoger,
                        (SELECT TIME_FORMAT(e.hora_entrega, '%H:%i') FROM entregas e
-                        WHERE e.menor_id = m.id AND e.fecha_operativa = ? LIMIT 1) AS hora_entregado
+                        WHERE e.menor_id = m.id AND e.fecha_operativa = ? LIMIT 1) AS hora_entregado,
+                       (SELECT DATE_FORMAT(bp.fecha_efectiva, '%Y-%m-%d') FROM bajas_programadas bp
+                        WHERE bp.menor_id = m.id AND bp.cancelada_at IS NULL AND bp.baja_id IS NULL LIMIT 1) AS baja_programada
                 FROM menores m
                 LEFT JOIN inscripciones_grupo i ON i.menor_id = m.id AND i.fin_at IS NULL
                 LEFT JOIN grupos g ON g.id = i.grupo_id
@@ -762,7 +771,7 @@ export default function createGuarderiaRouter(pool, requireCsrf, { now = () => n
             const [pendientes, history, autorizados, restriccionesAutorizados, salidaHoy, inscripcion, gruposDisponibles,
                 [historialGrupos], [jornadaHoy], suministros, [administracionesHoy],
                 [dietas], restricciones, [alimentacionHoy], [atenciones], [mediciones],
-                baja, historialBajas, cuotas, historialEntregas] = await Promise.all([
+                baja, historialBajas, cuotas, historialEntregas, documentos, bajaProgramada] = await Promise.all([
                 loadPending(pool, id),
                 loadHistory(pool, id, parseId(req.query.pagina) || 1),
                 loadAuthorized(pool, id),
@@ -858,8 +867,12 @@ export default function createGuarderiaRouter(pool, requireCsrf, { now = () => n
                 loadActiveWithdrawal(pool, id),
                 loadWithdrawalHistory(pool, id),
                 loadFeeSummaries(pool, [id], today),
-                loadDeliveryHistory(pool, id, parseId(req.query.pagina_entregas) || 1)
+                loadDeliveryHistory(pool, id, parseId(req.query.pagina_entregas) || 1),
+                loadChildDocuments(pool, id),
+                loadActiveSchedule(pool, id)
             ]);
+            const borradorBajaProgramada = req.session.formBajaProgramada?.menorId === id ? req.session.formBajaProgramada.data : null;
+            delete req.session.formBajaProgramada;
             const evolucion = growthEvolution(mediciones);
             const borradorBaja = req.session.formBaja?.menorId === id ? req.session.formBaja : null;
             delete req.session.formBaja;
@@ -884,7 +897,8 @@ export default function createGuarderiaRouter(pool, requireCsrf, { now = () => n
                 baja, historialBajas, borradorBaja, borradorReingreso,
                 cuota: cuotas.get(String(id)) || null, egresoEdad: ageExit(menor.fecha_nacimiento, today),
                 historial: history.items, historiaPaginacion: history, flash,
-                entregas: historialEntregas.items, entregasPaginacion: historialEntregas,
+                entregas: historialEntregas.items, entregasPaginacion: historialEntregas, documentos,
+                bajaProgramada, estadoBajaProgramada: scheduleStatus(bajaProgramada, today), borradorBajaProgramada,
                 edadDias: ageInDays(menor.fecha_nacimiento, today),
                 edadTexto: ageLabel(menor.fecha_nacimiento, today)
             });
@@ -1092,7 +1106,7 @@ export default function createGuarderiaRouter(pool, requireCsrf, { now = () => n
                 LIMIT 1
             `, [id, operacion.date]);
             // HU 29: un menor dado de baja (o egresado) no se recibe; el intento queda rechazado con el motivo.
-            const withdrawal = await loadActiveWithdrawal(connection, id);
+            const withdrawal = await loadBlockingWithdrawal(connection, id, operacion.date);
             const decision = evaluateReception({
                 birthDate: menor.fecha_nacimiento,
                 operationDate: operacion.date,

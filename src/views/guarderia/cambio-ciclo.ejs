@@ -1,0 +1,111 @@
+<%- include('_top') %>
+
+<% const p = propuesta; const sinLugar = p.moves.filter((m) => !m.destino).length; %>
+<header class="d-flex flex-wrap align-items-end justify-content-between gap-3 mb-4">
+    <div>
+        <div class="page-eyebrow">Administración · ciclo <%= cicloActual %></div>
+        <h1 class="page-title">Cambio de ciclo</h1>
+        <p class="page-description">Cada menor debe estar en el grupo de su edad: si no, la recepción no lo admite. En agosto, al empezar el ciclo, aquí se pasa a todos los menores al grupo de su nuevo rango de una sola vez. Quien cumplió cuatro años en el ciclo anterior egresa.</p>
+    </div>
+    <nav class="btn-group" aria-label="Fecha de referencia" data-ciclo-referencias>
+        <a class="btn btn-sm <%= referencia.key === 'hoy' ? 'btn-primary' : 'btn-outline-primary' %>" href="/guarderia/cambio-ciclo" <%- referencia.key === 'hoy' ? 'aria-current="page"' : '' %>>Hoy</a>
+        <a class="btn btn-sm <%= referencia.key === 'proximo' ? 'btn-primary' : 'btn-outline-primary' %>" href="/guarderia/cambio-ciclo?referencia=proximo" <%- referencia.key === 'proximo' ? 'aria-current="page"' : '' %>>Ciclo <%= cicloProximo %> · vista previa</a>
+    </nav>
+</header>
+
+<% if (flash) { %><div class="alert alert-<%= flash.type %>" role="status"><%= flash.message %></div><% } %>
+
+<% if (referencia.preview) { %>
+    <div class="alert alert-info d-flex gap-2" role="note" data-ciclo-vista-previa>
+        <i class="bi bi-eye" aria-hidden="true"></i>
+        <span>Vista previa con la edad que tendrán el <strong><%= fechaLegible(referencia.date) %></strong>, inicio del ciclo <%= referencia.cycle %>. Sirve para planear grupos y cupos, y cuenta como libres los lugares de quienes egresan; los cambios se aplican a partir de esa fecha desde «Hoy», porque antes el menor todavía corresponde a su grupo actual.</span>
+    </div>
+<% } %>
+
+<section class="row g-3 mb-4" aria-label="Resumen del cambio de ciclo">
+    <div class="col-md-4"><div class="content-card nursery-summary h-100" data-ciclo-resumen="cambian"><span class="stat-icon blue"><i class="bi bi-arrow-up-right-square-fill" aria-hidden="true"></i></span><div><strong><%= p.moves.length %></strong><small><%= plural(p.moves.length, 'menor cambia', 'menores cambian') %> de grupo</small></div></div></div>
+    <div class="col-md-4"><div class="content-card nursery-summary h-100" data-ciclo-resumen="egresan"><span class="stat-icon"><i class="bi bi-mortarboard-fill" aria-hidden="true"></i></span><div><strong><%= p.exits.length %></strong><small><%= plural(p.exits.length, 'egresa', 'egresan') %> por edad</small></div></div></div>
+    <div class="col-md-4"><div class="content-card nursery-summary h-100" data-ciclo-resumen="sin-lugar"><span class="stat-icon <%= sinLugar ? 'coral' : 'yellow' %>"><i class="bi bi-door-closed-fill" aria-hidden="true"></i></span><div><strong><%= sinLugar %></strong><small>sin lugar en un grupo de su edad</small></div></div></div>
+</section>
+
+<% if (p.bands.length) { %>
+    <section class="content-card p-4 mb-4" aria-labelledby="ciclo-rangos-heading">
+        <div class="section-heading mb-3"><h2 class="h5 mb-0" id="ciclo-rangos-heading">Lugares por rango de edad</h2></div>
+        <ul class="dash-list">
+            <% for (const banda of p.bands) { %>
+                <li class="dash-row" data-ciclo-rango="<%= banda.key %>" data-estado="<%= banda.sinLugar ? 'falta' : 'ok' %>">
+                    <% if (casilla(banda.key)) { %><span class="casilla" data-casilla="<%= casilla(banda.key) %>" aria-hidden="true"><%= casilla(banda.key) %></span><% } %>
+                    <div class="dash-main">
+                        <span class="dash-name"><%= banda.label %></span>
+                        <small class="d-block text-secondary"><%= banda.llegan %> <%= plural(banda.llegan, 'menor llega', 'menores llegan') %><%= banda.sinLugar ? ` · ${banda.sinLugar} sin lugar` : ' · todos tienen lugar' %></small>
+                    </div>
+                    <% if (banda.sinLugar) { %><a class="btn btn-sm btn-outline-primary" href="/guarderia/grupos"><%= banda.sinGrupo ? 'Abrir un grupo' : 'Abrir otro grupo' %></a><% } %>
+                </li>
+            <% } %>
+        </ul>
+        <% if (sinLugar) { %><p class="small text-secondary mt-2 mb-0">Abre un grupo nuevo del rango en Salas y grupos (con su sala y su responsable)<%= referencia.preview || !p.exits.length ? '.' : ' o libera lugares registrando primero los egresos.' %></p><% } %>
+    </section>
+<% } %>
+
+<section class="content-card p-4 mb-4" aria-labelledby="ciclo-cambios-heading" data-ciclo-cambios>
+    <div class="section-heading mb-3"><h2 class="h5 mb-0" id="ciclo-cambios-heading">Cambios de grupo</h2></div>
+    <% if (p.moves.length) { %>
+        <% const editable = !referencia.preview; %>
+        <% if (editable) { %><form method="post" action="/guarderia/cambio-ciclo" data-form-cambio-ciclo><input type="hidden" name="_csrf" value="<%= csrfToken %>"><% } %>
+        <div class="table-responsive">
+            <table class="table table-modern align-middle mb-0">
+                <thead><tr><% if (editable) { %><th scope="col"><span class="visually-hidden">Aplicar</span></th><% } %><th scope="col">Menor</th><th scope="col">Grupo actual</th><th scope="col">Nuevo rango</th><th scope="col">Grupo nuevo</th></tr></thead>
+                <tbody>
+                    <% for (const m of p.moves) { %>
+                        <tr data-ciclo-menor="<%= m.id %>" data-estado="<%= m.destino ? 'con-lugar' : 'sin-lugar' %>">
+                            <% if (editable) { %><td><input class="form-check-input" type="checkbox" name="aplicar" value="<%= m.id %>" id="aplicar_<%= m.id %>" <%= m.destino ? 'checked' : 'disabled' %> aria-label="Cambiar de grupo a <%= m.nombre %> <%= m.apellidos %>"></td><% } %>
+                            <td><a class="fw-semibold" href="/guarderia/menores/<%= m.id %>"><%= m.nombre %> <%= m.apellidos %></a><small class="d-block text-secondary">Nació el <%= fechaLegible(m.fecha_nacimiento) %></small></td>
+                            <td><span class="grupo-casilla"><% if (casilla(m.banda_edad)) { %><span class="casilla" data-casilla="<%= casilla(m.banda_edad) %>" aria-hidden="true"><%= casilla(m.banda_edad) %></span><% } %><%= m.grupo_nombre %></span></td>
+                            <td><span class="grupo-casilla"><% if (casilla(m.banda_nueva)) { %><span class="casilla" data-casilla="<%= casilla(m.banda_nueva) %>" aria-hidden="true"><%= casilla(m.banda_nueva) %></span><% } %><small><%= p.bands.find((b) => b.key === m.banda_nueva)?.label %></small></span></td>
+                            <td>
+                                <% if (!m.opciones.length) { %>
+                                    <span class="badge aviso text-bg-danger">No hay grupo activo de este rango</span>
+                                <% } else if (editable) { %>
+                                    <label class="visually-hidden" for="destino_<%= m.id %>">Grupo nuevo de <%= m.nombre %></label>
+                                    <select class="form-select form-select-sm" id="destino_<%= m.id %>" name="destino_<%= m.id %>">
+                                        <% for (const g of m.opciones) { %><option value="<%= g.id %>" <%= m.destino && Number(m.destino.id) === Number(g.id) ? 'selected' : '' %>><%= g.nombre %> · <%= g.sala_nombre %> (<%= g.responsable_nombre %>)</option><% } %>
+                                    </select>
+                                    <% if (!m.destino) { %><small class="d-block text-danger mt-1">Sin lugar: la sala ya está llena.</small><% } %>
+                                <% } else { %>
+                                    <%= m.destino ? `${m.destino.nombre} · ${m.destino.sala_nombre}` : '' %>
+                                    <% if (!m.destino) { %><span class="badge aviso text-bg-danger">Sin lugar</span><% } %>
+                                <% } %>
+                            </td>
+                        </tr>
+                    <% } %>
+                </tbody>
+            </table>
+        </div>
+        <% if (editable) { %>
+            <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mt-3">
+                <small class="text-secondary">Se registra como traslado con el motivo «Cambio de ciclo <%= cicloActual %>» y queda en el historial de grupos del menor.</small>
+                <button class="btn btn-primary" type="submit"><i class="bi bi-arrow-up-right-square me-2" aria-hidden="true"></i>Cambiar de grupo a los marcados</button>
+            </div>
+            </form>
+        <% } %>
+    <% } else { %>
+        <p class="text-secondary small mb-0" data-ciclo-sin-cambios>Todos los menores inscritos están en el grupo de su edad<%= referencia.preview ? ` al ${fechaLegible(referencia.date)}` : '' %>.</p>
+    <% } %>
+</section>
+
+<section class="content-card p-4 mb-4" aria-labelledby="ciclo-egresos-heading" data-ciclo-egresos>
+    <div class="section-heading mb-3"><h2 class="h5 mb-0" id="ciclo-egresos-heading">Egresan por edad</h2></div>
+    <% if (p.exits.length) { %>
+        <p class="small text-secondary">Cumplieron cuatro años en el ciclo que <%= referencia.preview ? 'termina' : 'terminó' %>. El egreso se registra desde su ficha, con el acuse de la familia, y libera su lugar.</p>
+        <ul class="dash-list">
+            <% for (const m of p.exits) { %>
+                <li class="dash-row" data-ciclo-egreso="<%= m.id %>">
+                    <div class="dash-main"><span class="dash-name"><%= m.nombre %> <%= m.apellidos %></span><small class="d-block text-secondary"><%= m.grupo_nombre %> · nació el <%= fechaLegible(m.fecha_nacimiento) %></small></div>
+                    <a class="btn btn-sm btn-outline-primary" href="/guarderia/menores/<%= m.id %>#continuidad-heading"><%= referencia.preview ? 'Ver ficha' : 'Registrar egreso' %></a>
+                </li>
+            <% } %>
+        </ul>
+    <% } else { %><p class="text-secondary small mb-0">Nadie egresa por edad<%= referencia.preview ? ` al ${fechaLegible(referencia.date)}` : '' %>.</p><% } %>
+</section>
+
+<%- include('_bottom') %>

@@ -109,6 +109,16 @@ test('HU 25: el resumen reúne enfermería, incidentes, actividades, alimentaci�
     assert.deepEqual(buildDaySummary({}), []);
 });
 
+test('el resumen de la entrega incluye el peso y la talla medidos ese día', () => {
+    const [first, second] = buildDaySummary({ measurements: [{ hora: '10:15', peso_kg: '12.40', talla_cm: '88.0', peso_anterior: null, talla_anterior: null }] })
+        .concat(buildDaySummary({ measurements: [{ hora: '11:00', peso_kg: '12.70', talla_cm: '89.5', peso_anterior: '12.40', talla_anterior: '88.0' }] }));
+    assert.equal(first.key, 'medicion');
+    assert.equal(first.items[0].text, 'Pesó 12.40 kg y midió 88.0 cm (primera medición registrada).');
+    assert.equal(second.items[0].text, 'Pesó 12.70 kg y midió 89.5 cm (+0.30 kg y +1.5 cm desde la medición anterior).');
+    assert.deepEqual(buildDaySummary({ attentions: [{ hora: '09:00', motivo: 'FIEBRE', atencion: 'REVISIÓN', decision: 'regresa_grupo' }],
+        measurements: [{ hora: '09:05', peso_kg: 12, talla_cm: 88, peso_anterior: null }] }).map((category) => category.key), ['enfermeria', 'medicion']);
+});
+
 test('HU 25: cada aviso del día debe marcarse como comunicado', () => {
     assert.match(decide({ data: complete({ avisos_comunicados: ['alimentacion'] }) }).join(' '), /comunicado/);
     assert.deepEqual(decide({ data: complete({ avisos_comunicados: 'alimentacion' }), summaryKeys: ['alimentacion'] }), []);

@@ -1,9 +1,10 @@
 import { Router } from 'express';
 import { localOperationTime } from '../guarderia/rules.js';
-import { AGE_EXIT_STATUS, ageExit, cycleEndFor, cycleLabel, formatDate } from '../guarderia/cycle.js';
+import { AGE_EXIT_STATUS, addDays, ageExit, cycleEndFor, cycleLabel, formatDate } from '../guarderia/cycle.js';
 import {
-    NOTICE_TYPES, WITHDRAWAL_REASONS, WITHDRAWAL_TYPES, isFlowError, reasonLabel, reenterChild,
-    reentryInput, registerWithdrawal, withdrawalInput
+    NOTICE_TYPES, SCHEDULE_DEFAULT_DAYS, SCHEDULE_MAX_DAYS, WITHDRAWAL_REASONS, WITHDRAWAL_TYPES, cancelScheduledWithdrawal, isFlowError, loadActiveSchedules,
+    reasonLabel, reenterChild, reentryInput, registerWithdrawal, scheduleInput, scheduleStatus, scheduleWithdrawal,
+    withdrawalInput
 } from '../guarderia/withdrawals.js';
 import { eligibleWaiting } from '../guarderia/waitlist.js';
 
@@ -38,6 +39,11 @@ export default function createWithdrawalsRouter(pool, requireCsrf, now = () => n
         res.locals.estadosEgreso = AGE_EXIT_STATUS;
         res.locals.fechaLegible = formatDate;
         res.locals.motivoBaja = reasonLabel;
+        // Fechas del formulario de baja programada: desde mañana y hasta 90 días; se sugiere el aviso de 15 días.
+        const today = localOperationTime(now()).date;
+        res.locals.fechaMinimaBaja = addDays(today, 1);
+        res.locals.fechaMaximaBaja = addDays(today, SCHEDULE_MAX_DAYS);
+        res.locals.fechaSugeridaBaja = addDays(today, SCHEDULE_DEFAULT_DAYS);
         next();
     });
 
@@ -76,6 +82,7 @@ export default function createWithdrawalsRouter(pool, requireCsrf, now = () => n
                     .filter((child) => child.egreso),
                 abiertas: withdrawals.filter((row) => !row.reingreso_at),
                 cerradas: withdrawals.filter((row) => row.reingreso_at),
+                programadas: (await loadActiveSchedules(pool)).map((row) => ({ ...row, estado: scheduleStatus(row, today) })),
                 ciclo: cycleLabel(today), cierreCiclo: cycleEndFor(today), today, flash: message
             });
         } catch (error) {
@@ -115,6 +122,45 @@ export default function createWithdrawalsRouter(pool, requireCsrf, now = () => n
 
     router.post('/menores/:id/baja', adminOnly, requireCsrf, (req, res) => withdraw(req, res, 'baja'));
     router.post('/menores/:id/egreso', adminOnly, requireCsrf, (req, res) => withdraw(req, res, 'egreso_edad'));
+
+    // Baja programada con aviso previo: el menor sigue asistiendo hasta la fecha y su responsable recibe el aviso.
+    router.post('/menores/:id/baja-programada', adminOnly, requireCsrf, async (req, res) => {
+        const childId = positiveId(req.params.id);
+        if (!childId) return res.status(404).send('Menor no encontrado.');
+        const data = scheduleInput(req.body);
+        try {
+            const { child, fecha } = await scheduleWithdrawal(pool, {
+                childId, data, actorId: req.session.usuario.id, date: localOperationTime(now()).date
+            });
+            flash(req, 'success', `Baja programada: ${child.nombre} ${child.apellidos} asistirá hasta el día anterior al ${fecha}. Se avisó a su responsable.`);
+        } catch (error) {
+            if (!isFlowError(error)) {
+                console.error('Error al programar la baja:', error);
+                return res.status(500).send('No fue posible programar la baja.');
+            }
+            req.session.formBajaProgramada = { menorId: childId, data };
+            flash(req, 'danger', error.message);
+        }
+        return res.redirect(`/guarderia/menores/${childId}#continuidad-heading`);
+    });
+
+    router.post('/menores/:id/baja-programada/cancelar', adminOnly, requireCsrf, async (req, res) => {
+        const childId = positiveId(req.params.id);
+        if (!childId) return res.status(404).send('Menor no encontrado.');
+        try {
+            const { child, fecha } = await cancelScheduledWithdrawal(pool, {
+                childId, reason: req.body.motivo_cancelacion, actorId: req.session.usuario.id
+            });
+            flash(req, 'success', `Se canceló la baja programada del ${fecha}: ${child.nombre} ${child.apellidos} sigue asistiendo. Se avisó a su responsable.`);
+        } catch (error) {
+            if (!isFlowError(error)) {
+                console.error('Error al cancelar la baja programada:', error);
+                return res.status(500).send('No fue posible cancelar la baja programada.');
+            }
+            flash(req, 'danger', error.message);
+        }
+        return res.redirect(`/guarderia/menores/${childId}#continuidad-heading`);
+    });
 
     router.post('/menores/:id/reingreso', adminOnly, requireCsrf, async (req, res) => {
         const childId = positiveId(req.params.id);

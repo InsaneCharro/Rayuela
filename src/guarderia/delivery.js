@@ -3,7 +3,7 @@ import { upperText } from './text.js';
 import { SLOT_KEYS } from './authorized-people.js';
 import { CONSUMPTION, FEEDING_TYPES } from './feeding.js';
 import { JOURNAL_TYPES } from './journal.js';
-import { ATTENTION_DECISIONS } from './nursing.js';
+import { ATTENTION_DECISIONS, formatDelta } from './nursing.js';
 import { supplyAlert } from './supplies.js';
 
 // Sprint 6 · entrega del menor (HU 23 a HU 28).
@@ -147,7 +147,7 @@ export function validateLatePickup(data, usedOpportunities) {
 }
 
 // HU 25 · avisos del día para quien recoge. Sólo datos de este menor; cada categoría se marca comunicada.
-export function buildDaySummary({ attentions = [], journal = [], feeding = [], doses = [], supplies = [], pending = [] } = {}) {
+export function buildDaySummary({ attentions = [], journal = [], feeding = [], doses = [], supplies = [], pending = [], measurements = [] } = {}) {
     const categories = [];
     if (attentions.length) {
         categories.push({
@@ -159,6 +159,22 @@ export function buildDaySummary({ attentions = [], journal = [], feeding = [], d
                 text: `${item.motivo}. Atención: ${item.atencion}${item.medicamento_nombre
                     ? `. Medicamento: ${item.medicamento_nombre} (${item.medicamento_via}, ${item.medicamento_dosis})` : ''}. ${ATTENTION_DECISIONS[item.decision]?.label || ''}.`
             }))
+        });
+    }
+    // Peso y talla medidos ese día, para el informe a quien recoge (segundo audio, min 13:56–14:01).
+    if (measurements.length) {
+        categories.push({
+            key: 'medicion', title: 'Peso y talla', icon: 'rulers', important: false,
+            hint: 'Enfermería lo midió hoy: compártelo con quien recoge.',
+            items: measurements.map((item) => {
+                const weight = Number(item.peso_kg);
+                const height = Number(item.talla_cm);
+                const hasPrevious = item.peso_anterior !== null && item.peso_anterior !== undefined;
+                const change = hasPrevious
+                    ? ` (${formatDelta(weight - Number(item.peso_anterior), 'kg', 2)} y ${formatDelta(height - Number(item.talla_anterior), 'cm', 1)} desde la medición anterior)`
+                    : ' (primera medición registrada)';
+                return { time: item.hora, text: `Pesó ${weight.toFixed(2)} kg y midió ${height.toFixed(1)} cm${change}.` };
+            })
         });
     }
     const incidents = journal.filter((item) => item.tipo === 'incidente' || item.tipo === 'sintoma');

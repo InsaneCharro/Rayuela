@@ -41,6 +41,12 @@ export const uploadRestrictionDocument = multer({
     limits: { fileSize: MAX_PDF_BYTES, files: 1, fields: 20 }
 }).single('documento_archivo');
 
+// Documento de inscripción del menor (acta, CURP, cartilla…): imagen o PDF de hasta 5 MB.
+export const uploadEnrollmentDocument = multer({
+    storage: multer.memoryStorage(),
+    limits: { fileSize: MAX_PDF_BYTES, files: 1, fields: 10 }
+}).single('documento');
+
 export class EvidenceError extends Error {}
 
 // Acepta un PDF tal cual o convierte una imagen JPG, PNG o WebP a WebP de tamaño acotado.

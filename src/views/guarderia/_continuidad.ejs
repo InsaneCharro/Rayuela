@@ -32,6 +32,38 @@
         </div>
     <% } %>
 
+    <% if (bajaProgramada && !baja) { const ep = estadoBajaProgramada; %>
+        <div class="alert alert-<%= ep.vencida ? 'danger' : 'warning' %> small mt-3 mb-0" data-baja-programada="<%= ep.vencida ? 'vencida' : 'vigente' %>">
+            <strong><i class="bi bi-calendar-x me-1" aria-hidden="true"></i><%= ep.vencida ? `La baja programada tuvo efecto el ${fechaLegible(bajaProgramada.fecha_efectiva)}.` : `Baja programada para el ${fechaLegible(bajaProgramada.fecha_efectiva)}: ${ep.diasRestantes === 1 ? 'mañana' : `faltan ${ep.diasRestantes} días`}.` %></strong>
+            <%= ep.vencida ? 'Ya no puede recibirse: registra la baja con el acuse en «Dar de baja».' : 'Sigue asistiendo hasta el día anterior; su responsable ya recibió el aviso.' %>
+            <span class="d-block text-secondary mt-1">Motivo: <%= motivosBaja[bajaProgramada.motivo] || bajaProgramada.motivo %><%= bajaProgramada.detalle ? ` · ${bajaProgramada.detalle}` : '' %> · programó <%= bajaProgramada.registrada_nombre || 'administración' %> <%= bajaProgramada.registrada_apellido || '' %> el <%= bajaProgramada.registrada_el %></span>
+            <% if (esAdmin) { %>
+                <details class="mt-2">
+                    <summary class="fw-semibold">Cancelar la baja programada</summary>
+                    <form action="/guarderia/menores/<%= menor.id %>/baja-programada/cancelar" method="post" class="row g-2 align-items-end mt-1" data-form-cancelar-baja>
+                        <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+                        <div class="col-md-8"><label class="form-label small" for="motivo_cancelacion">Motivo de la cancelación</label><input class="form-control form-control-sm" id="motivo_cancelacion" name="motivo_cancelacion" maxlength="255" required></div>
+                        <div class="col-md-4"><button class="btn btn-sm btn-outline-primary w-100" type="submit">Cancelar baja</button></div>
+                    </form>
+                </details>
+            <% } %>
+        </div>
+    <% } %>
+
+    <% if (esAdmin && !baja && !bajaProgramada) { const bp = borradorBajaProgramada || {}; %>
+        <details class="mt-3 border-top pt-3" <%= borradorBajaProgramada ? 'open' : '' %>>
+            <summary class="fw-semibold">Programar baja con aviso previo</summary>
+            <p class="small text-secondary mt-2">Para una baja con plazo, por ejemplo una expulsión con 15 días de aviso. El menor sigue asistiendo hasta el día anterior a la fecha, su responsable recibe el aviso hoy y, desde esa fecha, ya no se recibe: entonces se registra la baja con el acuse.</p>
+            <form action="/guarderia/menores/<%= menor.id %>/baja-programada" method="post" class="row g-3" data-form-baja-programada>
+                <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+                <div class="col-md-4"><label class="form-label" for="fecha_efectiva">Fecha de la baja</label><input class="form-control" id="fecha_efectiva" name="fecha_efectiva" type="date" min="<%= fechaMinimaBaja %>" max="<%= fechaMaximaBaja %>" value="<%= bp.fecha_efectiva || fechaSugeridaBaja %>" required></div>
+                <div class="col-md-8"><label class="form-label" for="motivo_baja_programada">Motivo</label><select class="form-select" id="motivo_baja_programada" name="motivo_baja" required><option value="">Selecciona</option><% for (const [clave, etiqueta] of Object.entries(motivosBaja)) { %><option value="<%= clave %>" <%= (bp.motivo || '') === clave ? 'selected' : '' %>><%= etiqueta %></option><% } %></select></div>
+                <div class="col-12"><label class="form-label" for="detalle_baja_programada">Detalle <span class="text-secondary">(obligatorio si es otro motivo; no se comparte con el responsable)</span></label><input class="form-control" id="detalle_baja_programada" name="detalle_baja" maxlength="1000" value="<%= bp.detalle || '' %>"></div>
+                <div class="col-12"><button class="btn btn-outline-danger" type="submit">Programar baja</button></div>
+            </form>
+        </details>
+    <% } %>
+
     <% if (esAdmin && !baja) { %>
         <% if (presenteHoy) { %>
             <p class="text-warning-emphasis small mt-3 mb-0"><i class="bi bi-door-open me-1" aria-hidden="true"></i>El menor está en la guardería: para darlo de baja, primero <a href="/guarderia/menores/<%= menor.id %>/entrega">registra su entrega de hoy</a>.</p>

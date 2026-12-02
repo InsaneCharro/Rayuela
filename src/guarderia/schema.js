@@ -583,6 +583,52 @@ export async function initializeGuarderiaTables(pool) {
     await initializeDeliveryTables(pool);
     await initializeContinuityTables(pool);
     await initializeEfficiencyStructures(pool);
+    await initializeEnrollmentDocuments(pool);
+    await initializeScheduledWithdrawals(pool);
+}
+
+// Bajas programadas con aviso previo (expulsión con 15 días). Tabla nueva; no modifica datos existentes.
+async function initializeScheduledWithdrawals(pool) {
+    await pool.query(`
+        CREATE TABLE IF NOT EXISTS bajas_programadas (
+            id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+            menor_id BIGINT UNSIGNED NOT NULL,
+            fecha_efectiva DATE NOT NULL,
+            motivo VARCHAR(20) NOT NULL,
+            detalle VARCHAR(1000) NULL,
+            grupo_id BIGINT UNSIGNED NULL,
+            registrada_por INT UNSIGNED NULL,
+            registrada_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            cancelada_at DATETIME NULL,
+            cancelada_por INT UNSIGNED NULL,
+            motivo_cancelacion VARCHAR(255) NULL,
+            baja_id BIGINT UNSIGNED NULL,
+            PRIMARY KEY (id),
+            KEY bajas_programadas_menor_idx (menor_id, cancelada_at, baja_id),
+            KEY bajas_programadas_fecha_idx (fecha_efectiva),
+            CONSTRAINT bajas_programadas_menor_fk FOREIGN KEY (menor_id) REFERENCES menores(id) ON DELETE CASCADE
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    `);
+}
+
+// Documentos de inscripción del menor: un archivo vigente por tipo. Tabla nueva; no modifica datos existentes.
+async function initializeEnrollmentDocuments(pool) {
+    await pool.query(`
+        CREATE TABLE IF NOT EXISTS documentos_menor (
+            id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+            menor_id BIGINT UNSIGNED NOT NULL,
+            tipo VARCHAR(40) NOT NULL,
+            contenido MEDIUMBLOB NOT NULL,
+            mime VARCHAR(40) NOT NULL,
+            entregado_el DATE NOT NULL,
+            registrado_por INT UNSIGNED NULL,
+            updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            PRIMARY KEY (id),
+            UNIQUE KEY documentos_menor_tipo_unico (menor_id, tipo),
+            CONSTRAINT documentos_menor_fk FOREIGN KEY (menor_id) REFERENCES menores(id) ON DELETE CASCADE,
+            CONSTRAINT documentos_usuario_fk FOREIGN KEY (registrado_por) REFERENCES usuarios(id) ON DELETE SET NULL
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    `);
 }
 
 // Eficiencia: tabla de sesiones e índices para las consultas del día. Sólo agrega estructuras; no modifica datos.

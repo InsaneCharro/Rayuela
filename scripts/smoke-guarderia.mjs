@@ -29,6 +29,8 @@ let waitlistChildId = null;
 let ageChildId = null;
 let ageRoomId = null;
 let ageGroupId = null;
+let cycleRoomId = null;
+let cycleGroupId = null;
 
 async function request(path, { method = 'GET', fields, files } = {}) {
     const headers = cookie ? { Cookie: cookie } : {};
@@ -1168,9 +1170,11 @@ try {
     assert.match(deliveryPage.html, /PARACETAMOL QA/);
     assert.doesNotMatch(deliveryPage.html, /BEBÉ QA|OTRO QA/, 'El resumen de salida no revela a otros menores');
     const noticeKeys = [...deliveryPage.html.matchAll(/data-aviso="([a-z]+)"/g)].map((match) => match[1]);
-    for (const key of ['enfermeria', 'incidentes', 'actividades', 'alimentacion', 'medicamento']) {
+    for (const key of ['enfermeria', 'medicion', 'incidentes', 'actividades', 'alimentacion', 'medicamento']) {
         assert.ok(noticeKeys.includes(key), `El resumen de salida incluye ${key}`);
     }
+    // Peso y talla medidos hoy, con la diferencia respecto a la medición anterior (segundo audio, min 13:56–14:01).
+    assert.match(deliveryPage.html, /Pesó 12\.60 kg y midió 88\.9 cm \(\+0\.20 kg y \+0\.4 cm desde la medición anterior\)/);
 
     // HU 28: después de las 16:00 se documenta primero el retraso; avisado y justificado usa 1 de 3 oportunidades.
     if (afterHours) {
@@ -1374,12 +1378,50 @@ try {
     const paymentsTotal = async () => Number((await database.execute(
         'SELECT COALESCE(SUM(importe), 0) AS total FROM pagos_cuota WHERE menor_id = ? AND anulado_at IS NULL', [childId]))[0][0].total);
 
+    // Documentos de inscripción (segundo audio, min 35:04–35:24): administración los sube y el operador sólo ve si faltan.
+    const documentCount = async () => Number((await database.execute(
+        'SELECT COUNT(*) AS n FROM documentos_menor WHERE menor_id = ?', [childId]))[0][0].n);
+    assert.match(profile7.html, /data-documentos/);
+    assert.match(profile7.html, /data-documento="acta_nacimiento" data-estado="pendiente"/);
+    assert.match(profile7.html, /data-expediente="incompleto"/);
+    assert.match(profile7.html, /Expediente incompleto: 5 documentos/);
+    const documentUrl = `${profileUrl}/documentos/acta_nacimiento`;
+    await request(documentUrl, { method: 'POST', fields: { _csrf: csrf(profile7.html) },
+        files: { documento: new Blob([Buffer.from('no es un documento')], { type: 'text/plain' }) } });
+    assert.equal(await documentCount(), 0, 'Sólo se aceptan imágenes o PDF');
+    await request(documentUrl, { method: 'POST', fields: { _csrf: csrf(profile7.html) }, files: { documento: pdfBlob } });
+    await request(`${profileUrl}/documentos/curp`, { method: 'POST', fields: { _csrf: csrf(profile7.html) },
+        files: { documento: new Blob([validPhoto], { type: 'image/png' }) } });
+    const [[documentRow]] = await database.execute(`
+        SELECT mime, DATE_FORMAT(entregado_el, '%Y-%m-%d') AS entregado_el, registrado_por
+        FROM documentos_menor WHERE menor_id = ? AND tipo = 'acta_nacimiento'
+    `, [childId]);
+    assert.deepEqual([documentRow.mime, documentRow.entregado_el], ['application/pdf', today]);
+    assert.equal(await documentCount(), 2);
+    profile7 = await request(profileUrl);
+    assert.match(profile7.html, /data-documento="acta_nacimiento" data-estado="entregado"/);
+    assert.match(profile7.html, /data-documento="curp" data-estado="entregado"/);
+    assert.match(profile7.html, /Expediente incompleto: 3 documentos/);
+    const documentFile = await request(documentUrl);
+    assert.equal(documentFile.response.status, 200);
+    assert.match(documentFile.response.headers.get('content-type'), /application\/pdf/);
+    assert.equal(documentFile.response.headers.get('cache-control'), 'private, no-store');
+    assert.equal((await request(`${profileUrl}/documentos/pasaporte`)).response.status, 404, 'Sólo los documentos del catálogo');
+    await request(`${profileUrl}/documentos/curp/eliminar`, { method: 'POST', fields: { _csrf: csrf(profile7.html) } });
+    assert.equal(await documentCount(), 1);
+    profile7 = await request(profileUrl);
+    assert.match(profile7.html, /data-documento="curp" data-estado="pendiente"/);
+
     // HU 32: el operador ve sólo el aviso, sin montos, y no entra al control de cuotas.
     await database.execute("UPDATE usuarios SET rol = 'operador' WHERE email = ?", [email]);
     const operatorProfile = await request(profileUrl);
     assert.match(operatorProfile.html, /Adeudo de cuotas: pasar a administración/);
     assert.doesNotMatch(operatorProfile.html, /Pagos y prórrogas/);
-    for (const url of ['/guarderia/cuotas', feesUrl, '/guarderia/bajas', '/guarderia/lista-espera']) {
+    assert.match(operatorProfile.html, /data-documento="acta_nacimiento" data-estado="entregado"/, 'El operador ve qué documentos faltan');
+    assert.doesNotMatch(operatorProfile.html, /\/documentos\/acta_nacimiento"/, 'El operador no abre ni sube documentos');
+    assert.equal((await request(documentUrl)).response.status, 403, 'Los documentos son sólo de administración');
+    assert.doesNotMatch(operatorProfile.html, /data-form-baja-programada/);
+    for (const url of ['/guarderia/cuotas', feesUrl, '/guarderia/bajas', '/guarderia/lista-espera', '/guarderia/cambio-ciclo']) {
         assert.equal((await request(url)).response.status, 403, `${url} es sólo del administrador`);
     }
     assert.equal((await request(`${profileUrl}/baja`, { method: 'POST', fields: { _csrf: csrf(operatorProfile.html) } })).response.status, 403);
@@ -1418,6 +1460,53 @@ try {
     assert.match(feesPage.html, /data-cuota-estado="prorroga"/, 'Con la prórroga vigente no aparece como adeudo');
     assert.match((await request('/guarderia/cuotas')).html, new RegExp(`data-cuota-menor="${childId}" data-cuota-estado="prorroga"`));
 
+    // Baja programada con aviso previo (segundo audio, min 28:02–28:39: expulsión con 15 días): sigue asistiendo hasta la fecha.
+    const scheduleUrl = `${profileUrl}/baja-programada`;
+    const activeSchedules = async () => Number((await database.execute(
+        'SELECT COUNT(*) AS n FROM bajas_programadas WHERE menor_id = ? AND cancelada_at IS NULL AND baja_id IS NULL', [childId]))[0][0].n);
+    const [[noticeMark]] = await database.execute('SELECT COALESCE(MAX(id), 0) AS id FROM avisos_responsable');
+    profile7 = await request(profileUrl);
+    assert.match(profile7.html, /data-form-baja-programada/);
+    const scheduleToken = csrf(profile7.html);
+    await request(scheduleUrl, { method: 'POST', fields: { _csrf: scheduleToken, fecha_efectiva: today, motivo_baja: 'expulsion' } });
+    assert.equal(await activeSchedules(), 0, 'La baja programada exige una fecha futura');
+    await request(scheduleUrl, { method: 'POST', fields: {
+        _csrf: scheduleToken, fecha_efectiva: addDays(today, 15), motivo_baja: 'expulsion', detalle_baja: 'Conducta QA'
+    } });
+    assert.equal(await activeSchedules(), 1);
+    await request(scheduleUrl, { method: 'POST', fields: { _csrf: scheduleToken, fecha_efectiva: addDays(today, 20), motivo_baja: 'voluntaria' } });
+    assert.equal(await activeSchedules(), 1, 'No hay dos bajas programadas vigentes');
+    profile7 = await request(profileUrl);
+    assert.match(profile7.html, /data-baja-programada="vigente"/);
+    assert.match(profile7.html, /data-chip-baja-programada/);
+    assert.doesNotMatch(profile7.html, /data-baja-activa/, 'Hasta la fecha sigue inscrito');
+    assert.match((await request('/guarderia/bajas')).html, new RegExp(`data-baja-programada-menor="${childId}"`));
+    assert.match((await request('/guarderia')).html, /data-lista-baja-programada/);
+    const [[scheduleNoticeRow]] = await database.execute(
+        "SELECT responsable_id, mensaje FROM avisos_responsable WHERE menor_id = ? AND tipo = 'baja' AND id > ? ORDER BY id DESC LIMIT 1", [childId, noticeMark.id]);
+    assert.equal(Number(scheduleNoticeRow.responsable_id), Number(secondStaff.id));
+    assert.match(scheduleNoticeRow.mensaje, /dejará de asistir .* baja programada/);
+    assert.doesNotMatch(scheduleNoticeRow.mensaje, /EXPULS|CONDUCTA/, 'El aviso al responsable no lleva el motivo');
+    await request(`${scheduleUrl}/cancelar`, { method: 'POST', fields: { _csrf: scheduleToken } });
+    assert.equal(await activeSchedules(), 1, 'Cancelar exige el motivo');
+    await request(`${scheduleUrl}/cancelar`, { method: 'POST', fields: { _csrf: scheduleToken, motivo_cancelacion: 'La familia habló con dirección QA' } });
+    assert.equal(await activeSchedules(), 0);
+    assert.doesNotMatch((await request(profileUrl)).html, /data-baja-programada="vigente"/);
+    // Al llegar la fecha, la recepción la rechaza hasta registrar la baja con el acuse, que cierra la programada.
+    await request(scheduleUrl, { method: 'POST', fields: {
+        _csrf: scheduleToken, fecha_efectiva: addDays(today, 15), motivo_baja: 'expulsion', detalle_baja: 'Conducta QA'
+    } });
+    await database.execute('UPDATE bajas_programadas SET fecha_efectiva = ? WHERE menor_id = ? AND cancelada_at IS NULL AND baja_id IS NULL', [today, childId]);
+    profile7 = await request(profileUrl);
+    assert.match(profile7.html, /data-baja-programada="vencida"/);
+    const dueSimulation = await request(`${profileUrl}/simular`, { method: 'POST', fields: {
+        _csrf: csrf(profile7.html), fecha_simulada: today, hora_simulada: '08:30', portador_opcion: 'tutor1'
+    } });
+    assert.match(dueSimulation.html, /se rechazaría la recepción/);
+    assert.match(dueSimulation.html, /baja programada que tuvo efecto el/);
+    // Los avisos de la baja programada ya se revisaron: se quitan para que HU 29 y HU 30 cuenten sólo los suyos.
+    await database.execute('DELETE FROM avisos_responsable WHERE menor_id = ? AND id > ?', [childId, noticeMark.id]);
+
     // HU 29: baja con motivo y acuse; termina la inscripción, avisa al responsable sin el motivo y bloquea la recepción.
     profile7 = await request(profileUrl);
     const withdrawUrl = `${profileUrl}/baja`;
@@ -1431,6 +1520,8 @@ try {
         _csrf: csrf(profile7.html), motivo_baja: 'preescolar', detalle_baja: 'Entra al kínder QA', acuse_persona: 'tutor1', acuse_baja: 'on'
     } });
     assert.equal(withdrawn.response.status, 302);
+    assert.equal(await activeSchedules(), 0, 'La baja con acuse cierra la baja programada');
+    assert.ok((await database.execute('SELECT baja_id FROM bajas_programadas WHERE menor_id = ? AND cancelada_at IS NULL', [childId]))[0][0].baja_id);
     const [[withdrawalRow]] = await database.execute(`
         SELECT tipo, motivo, detalle, DATE_FORMAT(fecha_baja, '%Y-%m-%d') AS fecha_baja, acuse_aceptado, acuse_nombre,
                grupo_id, registrada_por, reingreso_at
@@ -1636,7 +1727,39 @@ try {
         null, 'Un egresado por edad no se reinscribe');
     assert.match((await request(ageUrl)).html, /data-baja-activa="egreso_edad"/);
 
-    console.log(`Smoke OK: recepción, fotos, 5 autorizados, grupos, cupo, traslado, permisos del responsable, jornada, materiales, dosis, receta, historial, dietas, alimentación, enfermería, peso y talla, y entrega del menor (${afterHours ? 'después de las 16:00' : earlyPickup ? 'salida anticipada' : 'en horario'}, restricción, aviso del tutor, devolución de medicamento y DIF), y Sprint 7 (cuotas con prórroga, baja con acuse y aviso, lista de espera, reingreso que respeta la fila y egreso por edad).`);
+    // Cambio de ciclo (segundo audio, min 03:45–04:17 y 28:46–29:10): cada menor pasa al grupo de su nueva edad.
+    const [cycleRoom] = await database.execute('INSERT INTO salas (nombre, cupo) VALUES (?, 2)', [`SALA QA ${randomBytes(4).toString('hex')}`.toUpperCase()]);
+    cycleRoomId = cycleRoom.insertId;
+    const [cycleGroup] = await database.execute(`
+        INSERT INTO grupos (nombre, banda_edad, sala_id, responsable_id) VALUES (?, 'UNO_DOS', ?, ?)
+    `, [`GRUPO QA ${randomBytes(4).toString('hex')}`.toUpperCase(), cycleRoomId, staff.id]);
+    cycleGroupId = cycleGroup.insertId;
+    // El bebé QA ya cumplió un año: su grupo de cunero dejó de corresponder a su edad.
+    await database.execute('UPDATE menores SET fecha_nacimiento = ? WHERE id = ?', [addMonths(today, -14), babyChildId]);
+    let cyclePage = await request('/guarderia/cambio-ciclo');
+    assert.equal(cyclePage.response.status, 200);
+    assert.match(cyclePage.html, /data-form-cambio-ciclo/);
+    assert.match(cyclePage.html, new RegExp(`data-ciclo-menor="${babyChildId}"`));
+    assert.match(cyclePage.html, new RegExp(`name="destino_${babyChildId}"[\\s\\S]*?value="${cycleGroupId}"`));
+    assert.doesNotMatch(cyclePage.html, new RegExp(`data-ciclo-menor="${ageChildId}"`), 'Un egresado ya no cambia de grupo');
+    const cyclePreview = await request('/guarderia/cambio-ciclo?referencia=proximo');
+    assert.match(cyclePreview.html, /data-ciclo-vista-previa/);
+    assert.doesNotMatch(cyclePreview.html, /data-form-cambio-ciclo/, 'La vista previa no aplica cambios');
+    await request('/guarderia/cambio-ciclo', { method: 'POST', fields: { _csrf: csrf(cyclePage.html) } });
+    assert.equal(Number((await database.execute('SELECT grupo_id FROM inscripciones_grupo WHERE menor_id = ? AND fin_at IS NULL', [babyChildId]))[0][0].grupo_id),
+        Number(babyGroupId), 'Sin marcar a nadie no cambia nada');
+    await request('/guarderia/cambio-ciclo', { method: 'POST', fields: {
+        _csrf: csrf(cyclePage.html), aplicar: String(babyChildId), [`destino_${babyChildId}`]: String(cycleGroupId)
+    } });
+    assert.equal(Number((await database.execute('SELECT grupo_id FROM inscripciones_grupo WHERE menor_id = ? AND fin_at IS NULL', [babyChildId]))[0][0].grupo_id),
+        Number(cycleGroupId));
+    assert.equal((await database.execute('SELECT motivo_fin FROM inscripciones_grupo WHERE menor_id = ? AND grupo_id = ?', [babyChildId, babyGroupId]))[0][0].motivo_fin,
+        `CAMBIO DE CICLO ${cycleLabel(today)}`);
+    cyclePage = await request('/guarderia/cambio-ciclo');
+    assert.match(cyclePage.html, /Cambió de grupo 1 menor/);
+    assert.doesNotMatch(cyclePage.html, new RegExp(`data-ciclo-menor="${babyChildId}"`));
+
+    console.log(`Smoke OK: recepción, fotos, 5 autorizados, grupos, cupo, traslado, permisos del responsable, jornada, materiales, dosis, receta, historial, dietas, alimentación, enfermería, peso y talla, y entrega del menor (${afterHours ? 'después de las 16:00' : earlyPickup ? 'salida anticipada' : 'en horario'}, restricción, aviso del tutor, devolución de medicamento y DIF), y Sprint 7 (cuotas con prórroga, baja con acuse y aviso, lista de espera, reingreso que respeta la fila y egreso por edad), documentos de inscripción, peso y talla en la entrega, baja programada y cambio de ciclo.`);
 } finally {
     // Sprint 7: lista de espera, bajas, avisos y cuotas de los menores y grupos QA (sin borrado en cascada).
     const qaGroups = [groupId, secondGroupId, babyGroupId, ageGroupId].filter(Boolean);
@@ -1647,7 +1770,7 @@ try {
         await database.execute(`DELETE FROM solicitudes_espera WHERE grupo_id IN (${marks})`, qaGroups);
     }
     for (const id of [childId, secondChildId, babyChildId, waitlistChildId, ageChildId].filter(Boolean)) {
-        for (const table of ['avisos_responsable', 'pagos_cuota', 'prorrogas_cuota', 'bajas_menor']) {
+        for (const table of ['avisos_responsable', 'pagos_cuota', 'prorrogas_cuota', 'bajas_programadas', 'documentos_menor', 'bajas_menor']) {
             await database.execute(`DELETE FROM ${table} WHERE menor_id = ?`, [id]);
         }
     }
@@ -1670,6 +1793,8 @@ try {
     if (babyChildId) await database.execute('DELETE FROM menores WHERE id = ?', [babyChildId]);
     if (babyGroupId) await database.execute('DELETE FROM grupos WHERE id = ?', [babyGroupId]);
     if (babyRoomId) await database.execute('DELETE FROM salas WHERE id = ?', [babyRoomId]);
+    if (cycleGroupId) await database.execute('DELETE FROM grupos WHERE id = ?', [cycleGroupId]);
+    if (cycleRoomId) await database.execute('DELETE FROM salas WHERE id = ?', [cycleRoomId]);
     if (childId) await database.execute('DELETE FROM administraciones_medicamento WHERE menor_id = ?', [childId]);
     if (childId) await database.execute('DELETE FROM jornada_registros WHERE menor_id = ?', [childId]);
     if (childId) await database.execute('DELETE FROM inscripciones_grupo WHERE menor_id = ?', [childId]);

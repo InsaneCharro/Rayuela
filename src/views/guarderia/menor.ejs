@@ -44,6 +44,8 @@
             <% if (!autorizados.length) { %><a class="badge aviso text-bg-danger text-decoration-none" href="#autorizados-heading">Sin personas autorizadas</a><% } %>
             <% if (necesarios) { %><a class="badge aviso text-bg-warning text-decoration-none" href="#pendientes-heading"><i class="bi bi-basket2 me-1" aria-hidden="true"></i><%= necesarios %> <%= plural(necesarios, 'pendiente necesario', 'pendientes necesarios') %></a><% } %>
             <% if (egresoEdad && !baja) { %><a class="badge aviso text-bg-<%= egresoEdad.status === 'egreso_pendiente' ? 'danger' : 'info' %> text-decoration-none" href="#continuidad-heading"><i class="bi bi-mortarboard me-1" aria-hidden="true"></i><%= egresoEdad.status === 'permanencia' ? 'Permanencia por edad' : egresoEdad.status === 'egreso_pendiente' ? 'Egreso por edad pendiente' : 'Cumple 4 en este ciclo' %></a><% } %>
+            <% if (bajaProgramada && !baja) { %><a class="badge aviso text-bg-danger text-decoration-none" href="#continuidad-heading" data-chip-baja-programada><i class="bi bi-calendar-x me-1" aria-hidden="true"></i><%= estadoBajaProgramada.vencida ? 'Baja programada vencida' : `Baja programada: ${bajaProgramada.fecha_efectiva}` %></a><% } %>
+            <% const faltanDocsHead = documentos.filter((doc) => !doc.entregado).length; if (faltanDocsHead && !baja) { %><a class="badge aviso text-bg-warning text-decoration-none" href="#documentos-heading"><i class="bi bi-folder2-open me-1" aria-hidden="true"></i>Expediente incompleto: <%= faltanDocsHead %> <%= plural(faltanDocsHead, 'documento', 'documentos') %></a><% } %>
             <% if (cuota && cuota.estado === 'adeudo' && usuarioActual.rol === 'administrador') { %><a class="badge aviso text-bg-warning text-decoration-none" href="#continuidad-heading"><i class="bi bi-cash-coin me-1" aria-hidden="true"></i>Adeudo de cuotas</a><% } %>
         </div>
     </div>
@@ -70,7 +72,7 @@
     <button class="nav-link ficha-tab<%= pestanaInicial === 'hoy' ? ' active' : '' %>" id="tab-hoy-btn" type="button" role="tab" data-bs-toggle="tab" data-bs-target="#tab-hoy" aria-controls="tab-hoy" aria-selected="<%= pestanaInicial === 'hoy' %>"><i class="bi bi-sun" aria-hidden="true"></i><span>Hoy</span><% if (registrosHoy) { %><span class="ficha-tab__count"><%= registrosHoy %></span><% } %></button>
     <button class="nav-link ficha-tab<%= pestanaInicial === 'salud' ? ' active' : '' %>" id="tab-salud-btn" type="button" role="tab" data-bs-toggle="tab" data-bs-target="#tab-salud" aria-controls="tab-salud" aria-selected="<%= pestanaInicial === 'salud' %>"><i class="bi bi-heart-pulse" aria-hidden="true"></i><span>Salud</span><% if (restricciones.length) { %><span class="ficha-tab__dot" title="Dieta especial vigente"></span><% } %></button>
     <button class="nav-link ficha-tab<%= pestanaInicial === 'familia' ? ' active' : '' %>" id="tab-familia-btn" type="button" role="tab" data-bs-toggle="tab" data-bs-target="#tab-familia" aria-controls="tab-familia" aria-selected="<%= pestanaInicial === 'familia' %>"><i class="bi bi-people" aria-hidden="true"></i><span>Familia</span><span class="ficha-tab__count"><%= autorizados.length %></span><% if (vigentesEntrega) { %><span class="ficha-tab__dot" title="Restricción de entrega vigente"></span><% } %></button>
-    <button class="nav-link ficha-tab<%= pestanaInicial === 'continuidad' ? ' active' : '' %>" id="tab-continuidad-btn" type="button" role="tab" data-bs-toggle="tab" data-bs-target="#tab-continuidad" aria-controls="tab-continuidad" aria-selected="<%= pestanaInicial === 'continuidad' %>"><i class="bi bi-arrow-repeat" aria-hidden="true"></i><span>Continuidad</span><% if (baja || (cuota && cuota.estado === 'adeudo' && usuarioActual.rol === 'administrador')) { %><span class="ficha-tab__dot"></span><% } %></button>
+    <button class="nav-link ficha-tab<%= pestanaInicial === 'continuidad' ? ' active' : '' %>" id="tab-continuidad-btn" type="button" role="tab" data-bs-toggle="tab" data-bs-target="#tab-continuidad" aria-controls="tab-continuidad" aria-selected="<%= pestanaInicial === 'continuidad' %>"><i class="bi bi-arrow-repeat" aria-hidden="true"></i><span>Continuidad</span><% if (baja || bajaProgramada || (cuota && cuota.estado === 'adeudo' && usuarioActual.rol === 'administrador')) { %><span class="ficha-tab__dot"></span><% } %></button>
     <button class="nav-link ficha-tab<%= pestanaInicial === 'historial' ? ' active' : '' %>" id="tab-historial-btn" type="button" role="tab" data-bs-toggle="tab" data-bs-target="#tab-historial" aria-controls="tab-historial" aria-selected="<%= pestanaInicial === 'historial' %>"><i class="bi bi-clock-history" aria-hidden="true"></i><span>Historial</span><span class="ficha-tab__count"><%= historiaPaginacion.total + entregasPaginacion.total %></span></button>
 </nav>
 
@@ -396,6 +398,35 @@
         </section>
     </div>
 </div>
+<% const faltantesDocs = documentos.filter((doc) => !doc.entregado); const adminDocs = usuarioActual.rol === 'administrador'; %>
+<section class="content-card p-4 mb-4" aria-labelledby="documentos-heading" data-documentos>
+    <div class="d-flex flex-wrap justify-content-between align-items-start gap-2">
+        <div><h2 class="h5 form-step-title" id="documentos-heading"><span class="form-step-title__number"><i class="bi bi-folder2-open" aria-hidden="true"></i></span>Documentos de inscripción</h2><p class="text-secondary small mb-0">Expediente del menor: imagen o PDF de hasta 5 MB por documento. Sólo administración puede consultarlos.</p></div>
+        <span class="badge <%= faltantesDocs.length ? 'aviso text-bg-warning' : 'text-bg-success' %>" data-expediente="<%= faltantesDocs.length ? 'incompleto' : 'completo' %>"><%= faltantesDocs.length ? `Faltan ${faltantesDocs.length} de ${documentos.length}` : 'Expediente completo' %></span>
+    </div>
+    <ul class="dash-list mt-3">
+        <% for (const doc of documentos) { %>
+            <li class="dash-row flex-wrap doc-row" data-documento="<%= doc.tipo %>" data-estado="<%= doc.entregado ? 'entregado' : 'pendiente' %>">
+                <span class="dash-icon" data-tono="<%= doc.entregado ? 'ok' : 'pend' %>"><i class="bi bi-<%= doc.entregado ? 'file-earmark-check' : 'file-earmark' %>" aria-hidden="true"></i></span>
+                <div class="dash-main"><strong class="d-block"><%= doc.label %></strong><small class="text-secondary"><%= doc.entregado ? `Entregado el ${doc.entregado_el} · registró ${doc.registrado}` : doc.hint %></small></div>
+                <% if (adminDocs) { %>
+                    <div class="d-flex flex-wrap align-items-center gap-2">
+                        <% if (doc.entregado) { %><a class="btn btn-sm btn-outline-primary" href="/guarderia/menores/<%= menor.id %>/documentos/<%= doc.tipo %>">Ver</a><% } %>
+                        <form class="d-flex flex-wrap align-items-center gap-2" action="/guarderia/menores/<%= menor.id %>/documentos/<%= doc.tipo %>" method="post" enctype="multipart/form-data">
+                            <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+                            <label class="visually-hidden" for="doc_<%= doc.tipo %>">Archivo de <%= doc.label %></label>
+                            <input class="form-control form-control-sm doc-file" id="doc_<%= doc.tipo %>" name="documento" type="file" accept="image/jpeg,image/png,image/webp,application/pdf" required>
+                            <button class="btn btn-sm btn-<%= doc.entregado ? 'outline-secondary' : 'primary' %>" type="submit"><%= doc.entregado ? 'Reemplazar' : 'Subir' %></button>
+                        </form>
+                        <% if (doc.entregado) { %><form action="/guarderia/menores/<%= menor.id %>/documentos/<%= doc.tipo %>/eliminar" method="post"><input type="hidden" name="_csrf" value="<%= csrfToken %>"><button class="btn btn-sm btn-link text-danger p-0" type="submit">Quitar</button></form><% } %>
+                    </div>
+                <% } else { %>
+                    <span class="badge <%= doc.entregado ? 'text-bg-success' : 'aviso text-bg-warning' %>"><%= doc.entregado ? 'Entregado' : 'Pendiente' %></span>
+                <% } %>
+            </li>
+        <% } %>
+    </ul>
+</section>
 </div>
 <div class="tab-pane fade<%= pestanaInicial === 'continuidad' ? ' show active' : '' %>" id="tab-continuidad" role="tabpanel" aria-labelledby="tab-continuidad-btn" tabindex="0">
 <%- include('_continuidad') %>

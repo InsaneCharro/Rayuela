@@ -1829,3 +1829,8 @@ a.dash-name:hover { text-decoration: underline; text-decoration-color: var(--cha
     *, *::before, *::after { transition: none !important; }
     .btn:hover, .btn:active, .dashboard-card:hover, a.content-card:hover { transform: none !important; }
 }
+
+/* Documentos de inscripción del menor (pestaña Familia de la ficha). */
+.doc-file { max-width: 15rem; }
+/* El nombre del documento ocupa al menos 14rem: en pantallas angostas todos los controles bajan a su propio renglón. */
+.doc-row > .dash-main { flex: 1 1 14rem; }

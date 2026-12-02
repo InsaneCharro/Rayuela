@@ -4,7 +4,7 @@ Léela completa antes de cambiar algo. El `README.md` describe las funciones par
 
 ## El proyecto en breve
 
-Aplicación web de una guardería, proyecto escolar con entrega final del 30 de noviembre al 7 de diciembre de 2026. Cubre la recepción del menor, sus grupos, la jornada, la alimentación, la enfermería, la entrega a personas autorizadas, las bajas y reingresos, la lista de espera, las cuotas y el egreso por edad. Los requisitos salen de dos audios del profesor: `REQUISITOS_RECEPCION_GUARDERIA.md` (primer audio) y `TRANSCRIPCION_GUARDERIA_2DAPARTE.md` (segundo audio, transcripción automática con errores).
+Aplicación web de una guardería, proyecto escolar con entrega final del 30 de noviembre al 7 de diciembre de 2026. Cubre la recepción del menor, sus grupos, la jornada, la alimentación, la enfermería, la entrega a personas autorizadas, las bajas (inmediatas o programadas) y reingresos, la lista de espera, las cuotas, el egreso por edad, el cambio de ciclo, los documentos de inscripción, la lista de emergencia y el cierre del día. Los requisitos salen de dos audios del profesor: `REQUISITOS_RECEPCION_GUARDERIA.md` (primer audio) y `TRANSCRIPCION_GUARDERIA_2DAPARTE.md` (segundo audio, transcripción automática con errores).
 
 - **Pila:** Node.js 24, Express 5, MySQL 9, plantillas EJS, Bootstrap 5 servido desde `node_modules` y Docker Compose. Módulos ES (`import`).
 - **Roles:** `administrador`, `operador`, `responsable` y `enfermeria`. Los permisos se validan en el servidor.
@@ -43,13 +43,15 @@ La app de Docker y la base son una sola para todos: los contenedores tienen nomb
 
 | Agente | Tarea | Archivos principales | Docker y base |
 | --- | --- | --- | --- |
-| 1 · Programador | Documentos de inscripción del menor y peso y talla en el resumen de la entrega (pendientes 1 y 2) | un módulo, una ruta y una vista nuevos para los documentos; la pestaña Familia de `menor.ejs`; `src/guarderia/delivery.js`, `src/routes/delivery.js`, `entrega.ejs` y `entrega-dia.ejs` | No |
-| 2 · Programador | Bajas programadas y asistente de cambio de ciclo (pendientes 3 y 4) | `src/guarderia/withdrawals.js`, `src/routes/withdrawals.js`, `_continuidad.ejs`, `bajas.ejs`, `src/guarderia/groups.js`, `src/routes/groups.js` y `grupos.ejs` | No |
-| 3 · Integrador | Juntar las ramas, probar todo y documentar (pendientes 5 y 6) | `scripts/smoke-guarderia.mjs`, `README.md`, `PLAN_GUARDERIA_2026-10-26.md`, el calendario en docx y esta guía | Sí, el único |
+| 1 · Programador | Recepción precargada (pendiente 3, primera parte) | `recepcion-form.ejs` y la parte de recepción de `src/routes/guarderia.js` y `src/guarderia/rules.js` | No |
+| 2 · Programador | Entrega precargada (pendiente 3, segunda parte) | `src/guarderia/delivery.js`, `src/routes/delivery.js`, `entrega.ejs` y `salida.ejs` | No |
+| 3 · Integrador | Juntar las ramas, probar todo y documentar (pendientes 1 y 2) | `scripts/smoke-guarderia.mjs`, `README.md`, `PLAN_GUARDERIA_2026-10-26.md`, el calendario en docx y esta guía | Sí, el único |
+
+Los requisitos que antes tenían los agentes 1 y 2 (documentos de inscripción, peso y talla en la entrega, bajas programadas y cambio de ciclo) ya están en `main`, con sus pruebas y su revisión en el smoke.
 
 ### Agentes 1 y 2 · programadores
 
-- Trabajan en su propia rama a partir de `main`: `feat/documentos-y-medidas` y `feat/bajas-y-ciclo`.
+- Trabajan en su propia rama a partir de `main`: `feat/recepcion-precargada` y `feat/entrega-precargada`.
 - Sólo corren `npm test` y escriben pruebas en `test/` para cada regla nueva.
 - **Nunca** ejecutan `docker`, `npm run smoke:guarderia`, `npm run respaldo` ni scripts que se conecten a la base. Tampoco copian ni crean `.env`: no lo necesitan.
 - Si su cambio agrega tablas, columnas o índices, lo escriben en `src/guarderia/schema.js` (idempotente) y avisan al integrador; no lo aplican ellos.
@@ -100,23 +102,22 @@ La app de Docker y la base son una sola para todos: los contenedores tienen nomb
 | Lista del día, ficha y recepción | `src/routes/guarderia.js`, `src/guarderia/rules.js`, `src/views/guarderia/index.ejs`, `menor.ejs`, `recepcion-form.ejs` |
 | Grupos, jornada y Mis grupos | `src/routes/groups.js`, `src/guarderia/groups.js`, `journal.js`, `supplies.js` |
 | Alimentación, dietas y enfermería | `src/routes/diets.js`, `src/routes/nursing.js`, `src/guarderia/feeding.js`, `diets.js`, `nursing.js` |
-| Salida, entrega e historial de entregas | `src/routes/delivery.js`, `src/guarderia/delivery.js`, `src/views/guarderia/entrega*.ejs`, `salida.ejs` |
+| Salida, entrega e historial de entregas (con el peso y la talla del día) | `src/routes/delivery.js`, `src/guarderia/delivery.js`, `src/views/guarderia/entrega*.ejs`, `salida.ejs` |
+| Lista de emergencia y cierre del día | `src/routes/operations.js`, `src/guarderia/operations.js`, `emergencia.ejs`, `cierre.ejs` |
+| Documentos de inscripción | `src/routes/documents.js`, `src/guarderia/documents.js` (la lista de documentos), la pestaña Familia de `menor.ejs` |
+| Cambio de ciclo | `src/routes/cycle.js`, `src/guarderia/cycle-change.js`, `cambio-ciclo.ejs`; el ciclo y la permanencia en `src/guarderia/cycle.js` |
 | Credencial con QR y lector | `src/routes/credentials.js`, `src/public/js/lector-credencial.js`, `src/views/guarderia/credencial.ejs` |
-| Bajas, lista de espera y cuotas | `src/routes/withdrawals.js`, `waitlist.js`, `fees.js` y sus módulos en `src/guarderia/` |
+| Bajas (inmediatas y programadas), lista de espera y cuotas | `src/routes/withdrawals.js`, `waitlist.js`, `fees.js` y sus módulos en `src/guarderia/`; `_continuidad.ejs`, `bajas.ejs` |
 | Esquema de la base | `src/guarderia/schema.js` |
 
 ## Pendientes para terminar
 
-Por prioridad. Los minutos remiten al segundo audio salvo que se indique otra cosa.
+Por prioridad. Los minutos remiten al segundo audio salvo que se indique otra cosa. Ya están hechos los cuatro requisitos que faltaban de los audios: documentos de inscripción (35:04–35:24), peso y talla en el resumen de la entrega (13:56–14:01), bajas programadas con 15 días de aviso (28:02–28:39) y el asistente de cambio de ciclo (03:45–04:17 y 28:46–29:10).
 
-1. **Documentos de inscripción del menor** (35:04–35:24) · agente 1. El profesor pidió que ustedes definan la lista; por ejemplo acta de nacimiento, cartilla de vacunación y CURP, cada uno con su archivo y su estado de entregado o pendiente.
-2. **Peso y talla en el resumen de la entrega** cuando se midió ese día (13:56–14:01) · agente 1.
-3. **Bajas programadas** para la expulsión con 15 días de aviso (28:02–28:39) · agente 2. Hoy la baja tiene efecto el mismo día.
-4. **Asistente de cambio de ciclo en agosto** (03:45–04:17 y 28:46–29:10) · agente 2: promover a los menores al grupo de su nueva edad. El egreso por edad ya existe.
-5. **Confirmar con el profesor antes de programar** (integrador): el aviso de inasistencia de la familia (12:21–12:31) y las pertenencias semanales que se llevan el lunes y se devuelven el viernes (27:40–27:55, transcripción dudosa).
-6. **Documentos de la entrega** (integrador): `PLAN_GUARDERIA_2026-10-26.md` y el calendario en docx todavía no incluyen los sprints 3 a 7.
-7. **Recepción y entrega precargadas:** proponer a quien suele traer al menor y los materiales de siempre; abrir la entrega con el tutor elegido.
-8. **Después de la entrega:**
+1. **Confirmar con el profesor antes de programar** (integrador): el aviso de inasistencia de la familia (12:21–12:31) y las pertenencias semanales que se llevan el lunes y se devuelven el viernes (27:40–27:55, transcripción dudosa).
+2. **Documentos de la entrega** (integrador): `PLAN_GUARDERIA_2026-10-26.md` y el calendario en docx todavía no incluyen la lista de emergencia, el cierre del día, los documentos de inscripción, el peso y la talla en la entrega, las bajas programadas ni el cambio de ciclo.
+3. **Recepción y entrega precargadas** (agentes 1 y 2): proponer a quien suele traer al menor y los materiales de siempre; abrir la entrega con el tutor elegido.
+4. **Después de la entrega:**
    - un `docker-compose.dev.yml` que monte `src/` para no reconstruir en cada cambio;
    - una imagen reproducible con `npm ci` y el lockfile;
    - dividir `src/routes/guarderia.js`;

@@ -212,6 +212,7 @@ export function validateReceptionForm(form) {
 // Motivo de rechazo de un menor dado de baja o egresado (Sprint 7, HU 29 y HU 33).
 export function withdrawalReason(withdrawal) {
     if (!withdrawal) return null;
+    if (withdrawal.programada) return `El menor tiene una baja programada que tuvo efecto el ${withdrawal.fecha_baja}; ya no puede recibirse. Administración debe registrar la baja con el acuse.`;
     return withdrawal.tipo === 'egreso_edad'
         ? `El menor egresó por edad el ${withdrawal.fecha_baja}; ya no puede recibirse.`
         : `El menor está dado de baja desde el ${withdrawal.fecha_baja}. Administración debe reinscribirlo antes de recibirlo.`;

@@ -34,7 +34,7 @@ async function loadChildBasics(db, childId, { lock = false } = {}) {
 
 // Lo ocurrido hoy con este menor, para el resumen que se comunica a quien recoge (HU 25).
 async function loadDaySummaryData(db, childId, date) {
-    const [[attentions], [journal], [feeding], [doses], [supplies], [pending]] = await Promise.all([
+    const [[attentions], [journal], [feeding], [doses], [supplies], [pending], [measurements]] = await Promise.all([
         db.execute(`
             SELECT TIME_FORMAT(atendido_at, '%H:%i') AS hora, motivo, atencion, medicamento_nombre,
                    medicamento_via, medicamento_dosis, decision, familiar_avisado,
@@ -65,9 +65,21 @@ async function loadDaySummaryData(db, childId, date) {
         db.execute(`
             SELECT descripcion, bloqueante FROM pendientes_menor
             WHERE menor_id = ? AND resuelto = FALSE ORDER BY bloqueante DESC, id
-        `, [childId])
+        `, [childId]),
+        db.execute(`
+            SELECT TIME_FORMAT(mc.medido_at, '%H:%i') AS hora, mc.peso_kg, mc.talla_cm,
+                   (SELECT p.peso_kg FROM mediciones_crecimiento p WHERE p.menor_id = mc.menor_id
+                      AND (p.medido_at < mc.medido_at OR (p.medido_at = mc.medido_at AND p.id < mc.id))
+                    ORDER BY p.medido_at DESC, p.id DESC LIMIT 1) AS peso_anterior,
+                   (SELECT p.talla_cm FROM mediciones_crecimiento p WHERE p.menor_id = mc.menor_id
+                      AND (p.medido_at < mc.medido_at OR (p.medido_at = mc.medido_at AND p.id < mc.id))
+                    ORDER BY p.medido_at DESC, p.id DESC LIMIT 1) AS talla_anterior
+            FROM mediciones_crecimiento mc
+            WHERE mc.menor_id = ? AND DATE(mc.medido_at) = ?
+            ORDER BY mc.medido_at, mc.id
+        `, [childId, date])
     ]);
-    return { attentions, journal, feeding, doses, supplies, pending };
+    return { attentions, journal, feeding, doses, supplies, pending, measurements };
 }
 
 async function loadDeliveryContext(db, childId, operation) {

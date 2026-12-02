@@ -38,6 +38,28 @@
     <% } else { %><p class="text-secondary small mb-0">Ningún menor activo cumple cuatro años en este ciclo.</p><% } %>
 </section>
 
+<section class="content-card p-4 mb-4" aria-labelledby="programadas-heading" data-bajas-programadas>
+    <div class="section-heading"><div><span class="section-kicker">Con aviso previo</span><h2 class="h4" id="programadas-heading">Bajas programadas</h2></div></div>
+    <% if (programadas.length) { %>
+        <div class="table-responsive">
+            <table class="table table-modern align-middle mb-0">
+                <thead><tr><th>Menor</th><th>Fecha de la baja</th><th>Motivo</th><th>Programó</th><th class="text-end"></th></tr></thead>
+                <tbody>
+                    <% for (const programada of programadas) { const n = casilla(programada.banda_edad); %>
+                        <tr data-baja-programada-menor="<%= programada.menor_id %>">
+                            <td><strong><%= programada.nombre %> <%= programada.apellidos %></strong><small class="d-flex align-items-center gap-1 text-secondary"><% if (n) { %><span class="casilla" data-casilla="<%= n %>" aria-hidden="true"><%= n %></span><% } %><%= programada.grupo_nombre || 'Sin grupo' %></small></td>
+                            <td class="text-nowrap"><%= programada.fecha_efectiva %><small class="d-block <%= programada.estado.vencida ? 'text-danger-emphasis' : 'text-secondary' %>"><%= programada.estado.vencida ? 'Vencida: registra la baja' : programada.estado.diasRestantes === 1 ? 'Mañana' : `Faltan ${programada.estado.diasRestantes} días` %></small></td>
+                            <td><%= motivosBaja[programada.motivo] || programada.motivo %><% if (programada.detalle) { %><small class="d-block text-secondary"><%= programada.detalle %></small><% } %></td>
+                            <td><small><%= programada.registrada_nombre || 'Administración' %> <%= programada.registrada_apellido || '' %><br><span class="text-secondary"><%= programada.registrada_el %></span></small></td>
+                            <td class="text-end"><a class="btn btn-sm btn-outline-primary" href="/guarderia/menores/<%= programada.menor_id %>#continuidad-heading">Ficha</a></td>
+                        </tr>
+                    <% } %>
+                </tbody>
+            </table>
+        </div>
+    <% } else { %><p class="text-secondary small mb-0">No hay bajas programadas. Se programan desde la ficha, en «Continuidad del servicio».</p><% } %>
+</section>
+
 <section class="content-card p-4 mb-4" aria-labelledby="bajas-heading">
     <div class="section-heading"><div><span class="section-kicker">HU 29 y HU 30</span><h2 class="h4" id="bajas-heading">Dados de baja y egresados</h2></div></div>
     <% if (abiertas.length) { %>
