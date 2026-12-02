@@ -17,7 +17,11 @@ const pool = createPool({
     user: process.env.DB_USER || 'root',
     password: process.env.DB_PASSWORD || '',
     port: Number(process.env.DB_PORT || 3306),
-    database: process.env.DB_NAME || 'ug'
+    database: process.env.DB_NAME || 'ug',
+    // MySQL 9 autentica con caching_sha2_password: después de reiniciar el servidor, la primera autenticación
+    // completa exige un canal cifrado y mysql2 ya no pide la llave pública sin él. Se cifra con los certificados
+    // que MySQL genera solo; dentro de la red de Docker no se verifica la autoridad. DB_SSL=false lo desactiva.
+    ssl: process.env.DB_SSL === 'false' ? undefined : { rejectUnauthorized: false }
 });
 
 app.set('view engine', 'ejs');

@@ -1,0 +1,78 @@
+<%- include('_top') %>
+
+<header class="d-flex flex-wrap align-items-end justify-content-between gap-3 mb-3">
+    <div>
+        <div class="page-eyebrow page-eyebrow--alerta">Emergencia · <%= hora %> h</div>
+        <h1 class="page-title">Lista de emergencia</h1>
+        <p class="page-description"><span class="text-capitalize-first d-inline-block"><%= fechaLarga %></span>. Quiénes están dentro ahora mismo<%= soloMisGrupos ? ' en tus grupos' : '' %>: pasa lista en el punto de reunión y entrega sólo a las personas autorizadas.</p>
+    </div>
+    <div class="d-flex flex-wrap gap-2 no-print">
+        <a class="btn btn-outline-primary" href="/guarderia/emergencia"><i class="bi bi-arrow-clockwise me-2" aria-hidden="true"></i>Actualizar</a>
+        <button class="btn btn-primary" type="button" data-imprimir><i class="bi bi-printer me-2" aria-hidden="true"></i>Imprimir</button>
+    </div>
+</header>
+
+<% if (!total) { %>
+    <div class="empty-state" data-emergencia-total="0"><i class="bi bi-house-check" aria-hidden="true"></i><div><strong class="d-block mb-1">No hay menores dentro en este momento</strong><p>Aparecen aquí los menores con recepción aceptada hoy que todavía no se entregan<%= soloMisGrupos ? ', de los grupos que tienes asignados' : '' %>.</p></div></div>
+<% } else { %>
+    <div class="pase-lista" data-emergencia-total="<%= total %>" role="status" aria-live="polite">
+        <span class="hop-num" data-localizados>0</span>
+        <span><strong>de <%= total %> <%= plural(total, 'menor localizado', 'menores localizados') %></strong><small class="d-block text-secondary"><%= grupos.length %> <%= plural(grupos.length, 'grupo', 'grupos') %> · marca a cada menor al verlo en el punto de reunión</small></span>
+        <button class="btn btn-sm btn-outline-secondary ms-auto no-print" type="button" data-reiniciar-lista>Reiniciar</button>
+    </div>
+
+    <div class="d-grid gap-4 mt-4">
+        <% for (const grupo of grupos) { const n = casilla(grupo.banda_edad); %>
+            <section class="content-card p-4 emergencia-grupo" aria-labelledby="grupo-<%= grupo.key %>" data-emergencia-grupo="<%= grupo.key %>">
+                <div class="section-heading mb-3">
+                    <div class="d-flex align-items-center gap-3 min-w-0">
+                        <% if (n) { %><span class="casilla casilla-lg" data-casilla="<%= n %>" aria-hidden="true"><%= n %></span><% } %>
+                        <div class="min-w-0"><h2 class="h5 mb-0" id="grupo-<%= grupo.key %>"><%= grupo.grupo_nombre %></h2><small class="text-secondary"><%= grupo.sala_nombre || 'Sin sala' %><%= grupo.responsable ? ` · responsable ${grupo.responsable}` : '' %></small></div>
+                    </div>
+                    <span class="badge text-bg-success"><%= grupo.menores.length %> <%= plural(grupo.menores.length, 'presente', 'presentes') %></span>
+                </div>
+                <ul class="dash-list">
+                    <% for (const menor of grupo.menores) { %>
+                        <li class="dash-row align-items-start emergencia-menor" data-emergencia-menor="<%= menor.id %>">
+                            <input class="form-check-input emergencia-check" type="checkbox" id="localizado-<%= menor.id %>" data-localizado aria-label="Localizado: <%= menor.nombre %> <%= menor.apellidos %>">
+                            <span class="child-avatar"<%- n ? ` data-casilla="${n}"` : '' %>><% if (menor.fotoUrl) { %><img src="<%= menor.fotoUrl %>" alt="" loading="lazy"><% } else { %><span aria-hidden="true"><%= iniciales(menor.nombre, menor.apellidos) %></span><% } %></span>
+                            <div class="dash-main">
+                                <label class="dash-name" for="localizado-<%= menor.id %>"><%= menor.nombre %> <%= menor.apellidos %></label>
+                                <small class="dash-meta">Ficha #<%= menor.id %> · llegó a las <%= menor.hora_recibido %></small>
+                                <div class="d-flex flex-wrap gap-1 mt-1">
+                                    <% for (const persona of menor.noEntregar) { %><span class="badge aviso text-bg-danger" data-no-entregar><i class="bi bi-slash-circle me-1" aria-hidden="true"></i>No entregar a <%= persona %></span><% } %>
+                                    <% for (const dieta of menor.dietas) { %><span class="badge aviso text-bg-warning"><i class="bi bi-egg-fried me-1" aria-hidden="true"></i><%= dieta.restriccion %></span><% } %>
+                                    <% if (Number(menor.medicamento)) { %><span class="badge aviso text-bg-info"><i class="bi bi-capsule me-1" aria-hidden="true"></i>Trajo medicamento hoy</span><% } %>
+                                </div>
+                            </div>
+                            <div class="emergencia-contactos">
+                                <% if (menor.contactos.length) { %>
+                                    <% for (const persona of menor.contactos) { %><span><strong><%= persona.nombre_completo %></strong><%= persona.relacion ? ` · ${persona.relacion}` : '' %><br><span class="tabular"><%= persona.telefono || 'sin teléfono' %></span></span><% } %>
+                                <% } else { %><span class="text-danger-emphasis">Sin contactos registrados</span><% } %>
+                            </div>
+                        </li>
+                    <% } %>
+                </ul>
+            </section>
+        <% } %>
+    </div>
+<% } %>
+
+<script>
+    (() => {
+        document.querySelector('[data-imprimir]')?.addEventListener('click', () => window.print());
+        const checks = [...document.querySelectorAll('[data-localizado]')];
+        const counter = document.querySelector('[data-localizados]');
+        const update = () => {
+            if (counter) counter.textContent = String(checks.filter((check) => check.checked).length);
+            for (const check of checks) check.closest('[data-emergencia-menor]')?.classList.toggle('is-localizado', check.checked);
+        };
+        checks.forEach((check) => check.addEventListener('change', update));
+        document.querySelector('[data-reiniciar-lista]')?.addEventListener('click', () => {
+            checks.forEach((check) => { check.checked = false; });
+            update();
+        });
+        update();
+    })();
+</script>
+<%- include('_bottom') %>

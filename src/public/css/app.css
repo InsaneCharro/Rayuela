@@ -1699,6 +1699,73 @@ a.dash-name:hover { text-decoration: underline; text-decoration-color: var(--cha
 .credencial__qr svg { display: block; width: 100%; height: 100%; }
 .credencial__codigo code { color: var(--ink); font-size: 6.5pt; font-weight: 700; letter-spacing: .03em; }
 
+/* Lista de emergencia y cierre del día */
+.page-eyebrow--alerta { background: var(--state-bad); }
+.sidebar-link--alerta i { color: var(--danger-ink); }
+.sidebar-link--alerta.active i { color: var(--ink); }
+
+.pase-lista {
+    position: sticky;
+    top: 0;
+    z-index: 5;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .9rem;
+    padding: .9rem 1.15rem;
+    border: 2px solid var(--ink);
+    border-radius: var(--radius);
+    background: var(--state-ok);
+    box-shadow: var(--shadow);
+}
+
+.emergencia-check { width: 1.6rem; height: 1.6rem; flex: 0 0 auto; margin: .55rem 0 0; cursor: pointer; }
+.emergencia-menor label.dash-name { cursor: pointer; }
+.emergencia-menor.is-localizado { background: var(--soft-green); }
+.emergencia-menor.is-localizado .dash-name { text-decoration: line-through; text-decoration-color: var(--success-ink); }
+.emergencia-contactos { display: grid; gap: .35rem; min-width: 12rem; font-size: .82rem; text-align: right; }
+
+.cierre-checklist { display: grid; grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr)); gap: .8rem; }
+
+.cierre-check {
+    display: flex;
+    align-items: center;
+    gap: .7rem;
+    padding: .75rem .9rem;
+    border: 2px solid var(--ink);
+    border-radius: var(--radius);
+    background: var(--surface);
+    font-size: .88rem;
+}
+
+.cierre-check__icon {
+    width: 32px;
+    height: 32px;
+    display: grid;
+    flex: 0 0 auto;
+    place-items: center;
+    border: 1.5px solid var(--ink);
+    border-radius: 6px;
+    font-size: 1.1rem;
+}
+
+.cierre-check[data-estado="ok"] .cierre-check__icon { background: var(--state-ok); }
+.cierre-check[data-estado="aviso"] { border-style: dashed; }
+.cierre-check[data-estado="aviso"] .cierre-check__icon { background: var(--state-pend); }
+.cierre-check[data-estado="bloquea"] { background: var(--soft-red); border-color: var(--danger-ink); }
+.cierre-check[data-estado="bloquea"] .cierre-check__icon { background: var(--state-bad); }
+
+@media (max-width: 767.98px) {
+    .emergencia-menor { flex-wrap: wrap; }
+    .emergencia-contactos { width: 100%; padding-left: 2.4rem; text-align: left; }
+}
+
+@media print {
+    .pase-lista { position: static; box-shadow: none; }
+    .emergencia-grupo { break-inside: avoid; }
+    .emergencia-check { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+}
+
 .report-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: .5rem 1rem; margin: 0; }
 .report-facts dt { color: var(--muted); font-size: .82rem; font-weight: 600; }
 .report-facts dd { margin: 0; }

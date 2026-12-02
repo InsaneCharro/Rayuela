@@ -135,6 +135,11 @@ Las fichas creadas antes de separar los apellidos conservan el texto original. D
 4. Después de las 16:00 documenta primero la recogida tardía; si el caso se canaliza al DIF, la entrega se registra a nombre de quien recibe por el DIF, con su folio.
 5. Cada entrega queda en la pestaña **Historial** de la ficha: quién recogió al menor, a qué hora y qué se le comunicó. **Ver reporte** abre el detalle de ese día (alimentación, incidentes, enfermería y dosis) y se puede imprimir.
 
+### Lista de emergencia y cierre del día
+
+- **Lista de emergencia** (menú, para todo el personal): quiénes están dentro ahora mismo, por grupo, con foto, hora de llegada, tutores con teléfono, a quién **no** se le entrega, dietas y si trajo medicamento. Tiene casillas para pasar lista en el punto de reunión y se imprime. La persona responsable sólo ve sus grupos.
+- **Cierre del día** (operador y administrador): una lista de verificación (todos entregados y reportes de enfermería atendidos bloquean el cierre; medicamento sin devolver, dosis no administradas y recogidas tardías se informan), la asistencia del día y la bitácora de recogidas tardías, incidentes, atenciones de enfermería, salidas anticipadas, recepciones rechazadas, materiales por agotarse y pagos. Se puede consultar otro día y se imprime.
+
 ### Credencial y lector
 
 Cada menor tiene una credencial imprimible de 8.6 × 5.4 cm con un código QR (**Credencial GDR-000017** en la ficha). El código sólo contiene el número de ficha, así que sin una sesión del personal no revela ningún dato. Un lector USB escribe el código y Enter:

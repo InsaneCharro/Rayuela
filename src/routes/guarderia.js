@@ -22,6 +22,7 @@ import {
 } from '../guarderia/authorized-people.js';
 import createDeliveryRouter from './delivery.js';
 import createCredentialsRouter from './credentials.js';
+import createOperationsRouter from './operations.js';
 import { loadDeliveryHistory, loadDeliveryToday, loadRestrictions } from '../guarderia/delivery.js';
 import { ADDRESS_COLUMNS, addressValues, emptyAddress, readAddress, validateAddress } from '../guarderia/address.js';
 import { plural, upperText } from '../guarderia/text.js';
@@ -280,6 +281,8 @@ export default function createGuarderiaRouter(pool, requireCsrf, { now = () => n
     // Cada rol operativo queda limitado a su módulo: el responsable a sus grupos y enfermería a su panel.
     router.use((req, res, next) => {
         const rol = req.session.usuario?.rol;
+        // La lista de emergencia es para todo el personal; la ruta filtra lo que ve cada rol.
+        if (req.path === '/emergencia') return next();
         if (rol === 'responsable') {
             if (req.path === '/') return res.redirect('/guarderia/mis-grupos');
             return req.path === '/mis-grupos' || req.path.startsWith('/mis-grupos/')
@@ -300,6 +303,7 @@ export default function createGuarderiaRouter(pool, requireCsrf, { now = () => n
     router.use(createWaitlistRouter(pool, requireCsrf, now));
     router.use(createFeesRouter(pool, requireCsrf, now));
     router.use(createCredentialsRouter(pool, now));
+    router.use(createOperationsRouter(pool, now));
 
     router.get('/', async (req, res) => {
         try {

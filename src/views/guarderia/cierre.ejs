@@ -1,0 +1,95 @@
+<%- include('_top') %>
+
+<% const c = cierre; const r = c.resumen; %>
+<header class="d-flex flex-wrap align-items-end justify-content-between gap-3 mb-4">
+    <div>
+        <div class="page-eyebrow">Cierre del día<%= esHoy ? '' : ' · bitácora' %></div>
+        <h1 class="page-title text-capitalize-first"><%= fechaLarga %></h1>
+        <p class="page-description">Antes de cerrar, todo debe quedar en orden: cada menor entregado y cada reporte atendido. Se imprime como bitácora del día.</p>
+    </div>
+    <div class="d-flex flex-wrap align-items-end gap-2 no-print">
+        <form class="d-flex align-items-end gap-2" method="get" action="/guarderia/cierre">
+            <div><label class="form-label small mb-1" for="fecha_cierre">Otro día</label><input class="form-control form-control-sm" id="fecha_cierre" name="fecha" type="date" max="<%= today %>" value="<%= fecha %>"></div>
+            <button class="btn btn-sm btn-outline-primary" type="submit">Ver</button>
+        </form>
+        <button class="btn btn-primary" type="button" data-imprimir><i class="bi bi-printer me-2" aria-hidden="true"></i>Imprimir bitácora</button>
+    </div>
+</header>
+
+<section class="cierre-checklist mb-4" aria-label="Lista de verificación del cierre">
+    <% for (const check of c.checklist) { %>
+        <div class="cierre-check" data-cierre-check="<%= check.key %>" data-estado="<%= check.ok ? 'ok' : (check.bloquea ? 'bloquea' : 'aviso') %>">
+            <span class="cierre-check__icon" aria-hidden="true"><i class="bi bi-<%= check.ok ? 'check-lg' : (check.bloquea ? 'x-lg' : 'exclamation-lg') %>"></i></span>
+            <span><strong><%= check.label %></strong><small class="d-block"><%= check.ok ? 'Listo' : `${check.pendientes} ${plural(check.pendientes, 'pendiente', 'pendientes')}` %></small></span>
+        </div>
+    <% } %>
+</section>
+
+<section class="row g-3 mb-4" aria-label="Asistencia del día">
+    <div class="col-6 col-xl-3"><div class="content-card nursery-summary h-100"><span class="stat-icon"><i class="bi bi-check-circle-fill" aria-hidden="true"></i></span><div><strong><%= r.recibidos %></strong><small><%= plural(r.recibidos, 'asistió', 'asistieron') %></small></div></div></div>
+    <div class="col-6 col-xl-3"><div class="content-card nursery-summary h-100"><span class="stat-icon blue"><i class="bi bi-door-open-fill" aria-hidden="true"></i></span><div><strong><%= r.entregados %></strong><small><%= plural(r.entregados, 'entregado', 'entregados') %></small></div></div></div>
+    <div class="col-6 col-xl-3"><div class="content-card nursery-summary h-100"><span class="stat-icon yellow"><i class="bi bi-person-dash-fill" aria-hidden="true"></i></span><div><strong><%= r.faltan %></strong><small>sin recepción de <%= r.inscritos %> <%= plural(r.inscritos, 'inscrito', 'inscritos') %><%= esHoy ? '' : ' vigentes hoy' %></small></div></div></div>
+    <div class="col-6 col-xl-3"><div class="content-card nursery-summary h-100"><span class="stat-icon coral"><i class="bi bi-x-circle-fill" aria-hidden="true"></i></span><div><strong><%= r.rechazados %></strong><small><%= plural(r.rechazados, 'rechazado', 'rechazados') %> sin recepción aceptada</small></div></div></div>
+</section>
+
+<%
+    const secciones = [
+        { key: 'por-entregar', titulo: 'Por entregar', icono: 'door-open', tono: 'bad', filas: c.porEntregar.map((m) => ({ menor: m, texto: `Recibido a las ${m.hora_recibido}${m.grupo_nombre ? ` · ${m.grupo_nombre}` : ''}`, enlace: esHoy ? { href: `/guarderia/menores/${m.id}/entrega`, texto: 'Entregar' } : null })) },
+        { key: 'tardias', titulo: 'Recogidas tardías', icono: 'alarm', tono: 'bad', filas: c.recogidasTardias.map((t) => ({ menor: t, texto: `${t.aviso_familia ? `Avisó ${t.aviso_por}` : 'Sin aviso de la familia'}${t.justificada ? ' · justificada' : ''}${t.oportunidad_numero ? ` · oportunidad ${t.oportunidad_numero}` : ' · con reporte'}${Number(t.canalizar_dif) ? ' · canalizado al DIF' : ''}${Number(t.prueba) ? ' · prueba' : ''}` })) },
+        { key: 'incidentes', titulo: 'Incidentes y síntomas', icono: 'exclamation-triangle', tono: 'bad', filas: c.incidentes.map((i) => ({ menor: i, hora: i.hora, texto: `${i.tipo === 'sintoma' ? 'Síntoma' : 'Incidente'} · ${i.grupo_nombre}: ${i.descripcion}`, alerta: Number(i.enfermeria_informada) && !Number(i.atendido) ? 'Sin atención de enfermería' : null })) },
+        { key: 'enfermeria', titulo: 'Atenciones de enfermería', icono: 'bandaid', tono: 'pend', filas: c.atenciones.map((a) => ({ menor: a, hora: a.hora, texto: `${a.motivo}${decisionesEnfermeria[a.decision] ? ` · ${decisionesEnfermeria[a.decision].label}` : ''}` })) },
+        { key: 'dosis', titulo: 'Dosis no administradas', icono: 'capsule', tono: 'pend', filas: c.dosisNoAdministradas.map((d) => ({ menor: d, hora: d.horario, texto: `${d.medicamento_nombre}${d.observacion ? `: ${d.observacion}` : ''}` })) },
+        { key: 'medicamento', titulo: 'Medicamento sin devolver', icono: 'bag-x', tono: 'pend', filas: c.medicamentoSinDevolver.map((d) => ({ menor: d, texto: `${d.medicamento_devuelto === 0 ? 'Medicamento no devuelto' : ''}${d.medicamento_devuelto === 0 && d.dosificador_devuelto === 0 ? ' · ' : ''}${d.dosificador_devuelto === 0 ? 'dosificador no devuelto' : ''}${d.devolucion_observacion ? `. ${d.devolucion_observacion}` : ''}` })) },
+        { key: 'anticipadas', titulo: 'Salidas anticipadas', icono: 'box-arrow-right', tono: 'off', filas: c.salidasAnticipadas.map((e) => ({ menor: e, hora: e.hora, texto: `Lo recogió ${e.receptor_nombre}: ${e.motivo_anticipada || 'sin motivo'}` })) },
+        { key: 'rechazos', titulo: 'Recepciones rechazadas', icono: 'x-octagon', tono: 'off', filas: c.rechazos.map((x) => ({ menor: x, hora: x.hora, texto: `Lo trajo ${x.portador_nombre}${x.motivo ? `: ${x.motivo}` : ''}` })) },
+        { key: 'materiales', titulo: 'Materiales por agotarse', icono: 'basket2', tono: 'pend', nota: 'Avisa hoy a la familia: con 0 días la recepción se bloquea.', filas: c.materiales.map((x) => ({ menor: x, texto: `${x.etiqueta}: ${Number(x.dias_restantes) === 0 ? 'agotado' : 'último día'}` })) }
+    ];
+    const conRegistros = secciones.filter((s) => s.filas.length);
+    const sinRegistros = secciones.filter((s) => !s.filas.length);
+%>
+<div class="dash-columns mb-4">
+    <% for (const seccion of conRegistros) { %>
+        <section class="content-card p-4" aria-labelledby="cierre-<%= seccion.key %>" data-cierre-seccion="<%= seccion.key %>">
+            <div class="section-heading mb-3">
+                <div class="d-flex align-items-center gap-2"><span class="dash-icon" data-tono="<%= seccion.tono %>"><i class="bi bi-<%= seccion.icono %>" aria-hidden="true"></i></span><h2 class="h5 mb-0" id="cierre-<%= seccion.key %>"><%= seccion.titulo %></h2></div>
+                <span class="badge text-bg-light border"><%= seccion.filas.length %></span>
+            </div>
+            <% if (seccion.nota) { %><p class="small text-secondary mb-2"><%= seccion.nota %></p><% } %>
+            <ul class="dash-list">
+                <% for (const fila of seccion.filas) { %>
+                    <li class="dash-row align-items-start">
+                        <% if (fila.hora) { %><time class="dash-time"><%= fila.hora %></time><% } %>
+                        <div class="dash-main">
+                            <a class="dash-name" href="/guarderia/menores/<%= fila.menor.menor_id || fila.menor.id %>"><%= fila.menor.nombre %> <%= fila.menor.apellidos %></a>
+                            <small class="d-block text-secondary"><%= fila.texto %></small>
+                            <% if (fila.alerta) { %><span class="badge aviso text-bg-danger mt-1"><%= fila.alerta %></span><% } %>
+                        </div>
+                        <% if (fila.enlace) { %><a class="btn btn-sm btn-primary no-print" href="<%= fila.enlace.href %>"><%= fila.enlace.texto %></a><% } %>
+                    </li>
+                <% } %>
+            </ul>
+        </section>
+    <% } %>
+    <section class="content-card p-4" aria-labelledby="cierre-pagos" data-cierre-seccion="pagos">
+        <div class="section-heading mb-3">
+            <div class="d-flex align-items-center gap-2"><span class="dash-icon" data-tono="ok"><i class="bi bi-cash-coin" aria-hidden="true"></i></span><h2 class="h5 mb-0" id="cierre-pagos">Pagos de cuotas</h2></div>
+            <strong class="font-display"><%= moneda(c.pagos.total) %></strong>
+        </div>
+        <% if (c.pagos.lista.length) { %>
+            <ul class="dash-list">
+                <% for (const pago of c.pagos.lista) { %><li class="dash-row"><div class="dash-main"><span class="dash-name"><%= pago.nombre %> <%= pago.apellidos %></span><small class="d-block text-secondary"><%= pago.referencia ? `Folio ${pago.referencia}` : 'Sin folio' %></small></div><span class="tabular fw-semibold"><%= moneda(pago.importe) %></span></li><% } %>
+            </ul>
+        <% } else { %><p class="small text-secondary mb-0">No se registraron pagos con fecha de este día.</p><% } %>
+    </section>
+    <% if (sinRegistros.length) { %>
+        <section class="content-card p-4" aria-labelledby="cierre-sin-novedades" data-cierre-seccion="sin-novedades">
+            <div class="section-heading mb-2"><div class="d-flex align-items-center gap-2"><span class="dash-icon" data-tono="ok"><i class="bi bi-check2-all" aria-hidden="true"></i></span><h2 class="h5 mb-0" id="cierre-sin-novedades">Sin novedades</h2></div></div>
+            <p class="small text-secondary mb-0"><%= sinRegistros.map((s) => s.titulo).join(' · ') %>.</p>
+        </section>
+    <% } %>
+</div>
+
+<script>
+    document.querySelector('[data-imprimir]')?.addEventListener('click', () => window.print());
+</script>
+<%- include('_bottom') %>

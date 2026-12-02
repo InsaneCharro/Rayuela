@@ -1108,10 +1108,24 @@ try {
     assert.match(exitList.html, new RegExp(`data-salida="${babyChildId}"`));
     assert.match(exitList.html, /Enfermería pidió que lo recojan/);
     assert.match(exitList.html, /Devolver medicamento/);
+    // Lista de emergencia: los presentes con su grupo para todo el personal; cada responsable ve sólo sus grupos.
+    const emergencyList = await request('/guarderia/emergencia');
+    assert.equal(emergencyList.response.status, 200);
+    assert.match(emergencyList.html, new RegExp(`data-emergencia-menor="${childId}"`));
+    // Cierre del día: con menores sin entregar, la casilla de entregas queda pendiente y bloquea.
+    const closingBefore = await request('/guarderia/cierre');
+    assert.equal(closingBefore.response.status, 200);
+    assert.match(closingBefore.html, /data-cierre-check="entregas" data-estado="bloquea"/);
+    assert.match(closingBefore.html, /data-cierre-seccion="por-entregar"/);
     cookie = secondStaffCookie;
     assert.equal((await request('/guarderia/salida')).response.status, 403, 'El responsable no entrega menores');
+    assert.match((await request('/guarderia/emergencia')).html, new RegExp(`data-emergencia-menor="${childId}"`), 'El responsable ve a los presentes de su grupo');
+    assert.equal((await request('/guarderia/cierre')).response.status, 403, 'El responsable no cierra el día');
+    cookie = firstStaffCookie;
+    assert.doesNotMatch((await request('/guarderia/emergencia')).html, new RegExp(`data-emergencia-menor="${childId}"`), 'Otro responsable no ve grupos ajenos');
     cookie = nurseCookie;
     assert.equal((await request(`/guarderia/menores/${childId}/entrega`)).response.status, 403, 'Enfermería no entrega menores');
+    assert.match((await request('/guarderia/emergencia')).html, new RegExp(`data-emergencia-menor="${childId}"`), 'Enfermería ve la lista completa');
     cookie = adminCookie;
 
     // HU 24: restricción documentada para el tutor 2; sin documento de respaldo no se registra.
