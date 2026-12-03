@@ -2,6 +2,8 @@
 import { loadActiveRestrictions } from './diets.js';
 import { loadTodaySummary } from './today.js';
 import { SUPPLY_LABELS } from './supplies.js';
+import { loadUnexcusedOn } from './sick-leave.js';
+import { itemsLabel, loadDueBelongings } from './belongings.js';
 
 const TUTOR_PLACES = ['tutor1', 'tutor2'];
 
@@ -91,12 +93,14 @@ export function closingChecklist(data) {
         { key: 'enfermeria', label: 'Reportes atendidos por enfermería', pendientes: unattended.length, bloquea: true },
         { key: 'medicamento', label: 'Medicamento y dosificador devueltos', pendientes: data.medicamentoSinDevolver.length, bloquea: false },
         { key: 'dosis', label: 'Dosis administradas', pendientes: data.dosisNoAdministradas.length, bloquea: false },
-        { key: 'tardias', label: 'Sin recogidas tardías', pendientes: data.recogidasTardias.length, bloquea: false }
+        { key: 'tardias', label: 'Sin recogidas tardías', pendientes: data.recogidasTardias.length, bloquea: false },
+        { key: 'pertenencias', label: 'Pertenencias de la semana devueltas', pendientes: (data.pertenenciasPorDevolver || []).length, bloquea: false }
     ].map((check) => ({ ...check, ok: check.pendientes === 0 }));
 }
 
 // Bitácora del día: asistencia, pendientes de cierre, incidentes, enfermería, salidas, materiales y pagos.
-export async function loadDayClosing(db, date) {
+// `today` y `time` deciden si el día de hoy ya cuenta como falta sin aviso (después del cierre de la recepción).
+export async function loadDayClosing(db, date, { today = date, time = '23:59:59' } = {}) {
     const [
         resumen, [porEntregar], [recogidasTardias], [salidasAnticipadas], [rechazos], [incidentes],
         [atenciones], [dosisNoAdministradas], [medicamentoSinDevolver], [materiales], [pagos]
@@ -172,7 +176,13 @@ export async function loadDayClosing(db, date) {
             WHERE p.fecha_pago = ? AND p.anulado_at IS NULL ORDER BY p.id
         `, [date])
     ]);
+    // Reposo por enfermedad y pertenencias semanales (3 dic 2026).
+    const [faltasSinAviso, pertenencias] = await Promise.all([
+        loadUnexcusedOn(db, date, today, time), loadDueBelongings(db, date)
+    ]);
     const data = {
+        faltasSinAviso,
+        pertenenciasPorDevolver: pertenencias.map((row) => ({ ...row, etiqueta: itemsLabel(row.articulos, row.otro) })),
         resumen, porEntregar, recogidasTardias, salidasAnticipadas, incidentes, atenciones,
         dosisNoAdministradas, medicamentoSinDevolver,
         rechazos: rechazos.map((row) => ({ ...row, motivo: firstReason(row.motivos_json) })),

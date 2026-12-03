@@ -26,6 +26,10 @@
                 <i class="bi bi-journal-check" aria-hidden="true"></i>
                 <span>Cierre del día</span>
             </a>
+            <a class="sidebar-link <%= activePage === 'pertenencias' ? 'active' : '' %>" href="/guarderia/pertenencias" title="Pertenencias" <%- activePage === 'pertenencias' ? 'aria-current="page"' : '' %>>
+                <i class="bi bi-backpack-fill" aria-hidden="true"></i>
+                <span>Pertenencias</span>
+            </a>
             <a class="sidebar-link <%= activePage === 'menores' ? 'active' : '' %>" href="/guarderia/menores/nuevo" title="Registrar menor" <%- activePage === 'menores' ? 'aria-current="page"' : '' %>>
                 <i class="bi bi-person-hearts" aria-hidden="true"></i>
                 <span>Registrar menor</span>

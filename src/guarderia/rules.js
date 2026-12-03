@@ -1,6 +1,8 @@
 import { upperText } from './text.js';
 import { SLOT_KEYS, isTutorSlot } from './authorized-people.js';
 import { cycleEndFor, fourthBirthday, isWithinAgeLimit } from './cycle.js';
+import { sickLeaveReasons } from './sick-leave.js';
+import { belongingsInput, belongingsReason } from './belongings.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const TIME_ZONE = 'America/Mexico_City';
@@ -135,7 +137,10 @@ export function receptionForm(body = {}) {
         restriccion_inicio: value('restriccion_inicio', 10),
         restriccion_fin: value('restriccion_fin', 10),
         permitir_tarde_prueba: body.permitir_tarde_prueba === 'on',
-        motivo_atraso: value('motivo_atraso', 500)
+        motivo_atraso: value('motivo_atraso', 500),
+        // Pertenencias de la semana y, en la simulación, si la familia trae el justificante del reposo.
+        pertenencias: belongingsInput(body),
+        justificante_presentado: body.justificante_presentado === 'on'
     };
 }
 
@@ -218,7 +223,9 @@ export function withdrawalReason(withdrawal) {
         : `El menor está dado de baja desde el ${withdrawal.fecha_baja}. Administración debe reinscribirlo antes de recibirlo.`;
 }
 
-export function evaluateReception({ birthDate, operationDate, operationTime, blockingItems = [], acceptedToday = false, form, allowLateForTesting = false, withdrawal = null }) {
+// `sickLeave`: { leave, certificate, meeting } del reposo por enfermedad; `belongings`: { required, missing }
+// de las pertenencias de la semana (sólo se piden en la primera recepción de la semana).
+export function evaluateReception({ birthDate, operationDate, operationTime, blockingItems = [], acceptedToday = false, form, allowLateForTesting = false, withdrawal = null, sickLeave = null, belongings = null }) {
     const reasons = [];
     const withdrawn = withdrawalReason(withdrawal);
     if (withdrawn) reasons.push(withdrawn);
@@ -239,6 +246,9 @@ export function evaluateReception({ birthDate, operationDate, operationTime, blo
     if (blockingItems.length > 0) {
         reasons.push(`Faltan materiales necesarios: ${blockingItems.join(', ')}.`);
     }
+    reasons.push(...sickLeaveReasons(sickLeave || {}));
+    const belongingsMissing = belongings?.required ? belongingsReason(belongings.missing) : null;
+    if (belongingsMissing) reasons.push(belongingsMissing);
 
     const hasMedication = Boolean(form.medicamento_nombre || form.medicamento_dosis_cantidad
         || form.medicamento_dosis_unidad

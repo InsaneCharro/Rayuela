@@ -1,0 +1,72 @@
+<%- include('_top') %>
+
+<%
+    const estados = {
+        'sin-registro': { label: 'Sin registro', color: 'warning' },
+        recibidas: { label: 'Recibidas', color: 'success' },
+        'por-devolver': { label: 'Por devolver', color: 'danger' },
+        devueltas: { label: 'Devueltas', color: 'secondary' }
+    };
+    const persona = (nombre, apellido) => [nombre, apellido].filter(Boolean).join(' ');
+%>
+<header class="d-flex flex-wrap align-items-end justify-content-between gap-3 mb-4">
+    <div>
+        <div class="page-eyebrow">Semana del <%= fechaLegible(semana) %> al <%= fechaLegible(viernes) %></div>
+        <h1 class="page-title">Pertenencias de la semana</h1>
+        <p class="page-description">El primer día que asiste en la semana la familia trae cobija, sábana y ropa de cambio limpias; sin ellas la recepción se rechaza. El viernes, o el siguiente día que asista, la persona responsable las devuelve desde Mis grupos. Si el menor se da de baja, se devuelven con el acuse.</p>
+    </div>
+    <nav class="btn-group" aria-label="Cambiar de semana" data-pertenencias-semanas>
+        <a class="btn btn-sm btn-outline-primary" href="/guarderia/pertenencias?semana=<%= anterior %>"><i class="bi bi-chevron-left me-1" aria-hidden="true"></i>Semana anterior</a>
+        <% if (siguiente) { %><a class="btn btn-sm btn-outline-primary" href="/guarderia/pertenencias?semana=<%= siguiente %>">Semana siguiente<i class="bi bi-chevron-right ms-1" aria-hidden="true"></i></a><% } %>
+    </nav>
+</header>
+
+<section class="row g-3 mb-4" aria-label="Resumen de la semana">
+    <div class="col-6 col-xl-3"><div class="content-card nursery-summary h-100" data-pertenencias-resumen="recibidas"><span class="stat-icon"><i class="bi bi-backpack-fill" aria-hidden="true"></i></span><div><strong><%= resumen.recibidas %></strong><small><%= plural(resumen.recibidas, 'familia las trajo', 'familias las trajeron') %></small></div></div></div>
+    <div class="col-6 col-xl-3"><div class="content-card nursery-summary h-100" data-pertenencias-resumen="devueltas"><span class="stat-icon blue"><i class="bi bi-box-arrow-up-right" aria-hidden="true"></i></span><div><strong><%= resumen.devueltas %></strong><small><%= plural(resumen.devueltas, 'devuelta', 'devueltas') %></small></div></div></div>
+    <div class="col-6 col-xl-3"><div class="content-card nursery-summary h-100" data-pertenencias-resumen="por-devolver"><span class="stat-icon coral"><i class="bi bi-exclamation-circle-fill" aria-hidden="true"></i></span><div><strong><%= resumen.porDevolver %></strong><small>por devolver</small></div></div></div>
+    <div class="col-6 col-xl-3"><div class="content-card nursery-summary h-100" data-pertenencias-resumen="sin-registro"><span class="stat-icon yellow"><i class="bi bi-hourglass-split" aria-hidden="true"></i></span><div><strong><%= resumen.sinRegistro %></strong><small>sin registro <%= esSemanaActual ? '(no han asistido)' : '(no asistieron)' %></small></div></div></div>
+</section>
+
+<% if (anteriores.length) { %>
+    <section class="content-card p-4 mb-4" aria-labelledby="pertenencias-anteriores-heading" data-pertenencias-anteriores>
+        <div class="section-heading mb-3"><div class="d-flex align-items-center gap-2"><span class="dash-icon" data-tono="bad"><i class="bi bi-exclamation-triangle" aria-hidden="true"></i></span><h2 class="h5 mb-0" id="pertenencias-anteriores-heading">Quedaron sin devolver de semanas anteriores</h2></div></div>
+        <ul class="dash-list">
+            <% for (const fila of anteriores) { %>
+                <li class="dash-row" data-pertenencias-anterior="<%= fila.menor_id %>">
+                    <div class="dash-main">
+                        <a class="dash-name" href="/guarderia/menores/<%= fila.menor_id %>#pertenencias-heading"><%= fila.menor ? `${fila.menor.nombre} ${fila.menor.apellidos}` : `Ficha #${fila.menor_id}` %></a>
+                        <small class="d-block text-secondary">Semana del <%= fechaLegible(fila.semana) %> · <%= etiquetaPertenencias(fila.articulos, fila.otro) %> · las trajo <%= fila.traido_por %><%= fila.menor?.grupo_nombre ? ` · ${fila.menor.grupo_nombre}` : '' %></small>
+                    </div>
+                    <span class="badge aviso text-bg-danger">Por devolver</span>
+                </li>
+            <% } %>
+        </ul>
+    </section>
+<% } %>
+
+<section class="content-card p-4 mb-4" aria-labelledby="pertenencias-semana-heading" data-pertenencias-semana="<%= semana %>">
+    <div class="section-heading mb-3"><h2 class="h5 mb-0" id="pertenencias-semana-heading">Menores inscritos</h2></div>
+    <% if (menores.length) { %>
+        <div class="table-responsive">
+            <table class="table table-modern align-middle mb-0">
+                <thead><tr><th scope="col">Menor</th><th scope="col">Trajo</th><th scope="col">Recibió</th><th scope="col">Devolución</th><th scope="col">Estado</th></tr></thead>
+                <tbody>
+                    <% for (const m of menores) { const r = m.registro; const estado = estados[m.estado]; %>
+                        <tr data-pertenencias-menor="<%= m.id %>" data-estado="<%= m.estado %>">
+                            <td><a class="fw-semibold" href="/guarderia/menores/<%= m.id %>#pertenencias-heading"><%= m.nombre %> <%= m.apellidos %></a><small class="d-block text-secondary"><%= m.grupo_nombre %></small></td>
+                            <td><% if (r) { %><%= etiquetaPertenencias(r.articulos, r.otro) %><small class="d-block text-secondary">Las trajo <%= r.traido_por %><%= r.traido_relacion ? ` (${r.traido_relacion.toLowerCase()})` : '' %></small><% } else { %><span class="text-secondary">—</span><% } %></td>
+                            <td><% if (r) { %><%= r.recibido_at %><small class="d-block text-secondary"><%= persona(r.recibido_nombre, r.recibido_apellido) %></small><% } else { %><span class="text-secondary">—</span><% } %></td>
+                            <td><% if (r?.devuelto_at) { %><%= r.devuelto_at %><small class="d-block text-secondary">A <%= r.devuelto_a %><%= r.devuelto_en === 'baja' ? ' · con la baja' : '' %> · registró <%= persona(r.devuelto_nombre, r.devuelto_apellido) %></small><% } else { %><span class="text-secondary">—</span><% } %></td>
+                            <td><span class="badge <%= m.estado === 'por-devolver' ? 'aviso ' : '' %>text-bg-<%= estado.color %>"><%= estado.label %></span></td>
+                        </tr>
+                    <% } %>
+                </tbody>
+            </table>
+        </div>
+    <% } else { %>
+        <p class="text-secondary small mb-0">No hay menores inscritos en un grupo.</p>
+    <% } %>
+</section>
+
+<%- include('_bottom') %>

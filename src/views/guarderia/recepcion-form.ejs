@@ -11,6 +11,7 @@
 <% if (baja) { %><div class="alert alert-danger" role="alert" data-baja-activa="<%= baja.tipo %>"><strong><%= baja.programada ? `Baja programada desde el ${baja.fecha_baja}.` : baja.tipo === 'egreso_edad' ? `Egresó por edad el ${baja.fecha_baja}.` : `Dado de baja el ${baja.fecha_baja}.` %></strong> <%= baja.programada ? 'No se puede recibir; administración debe registrar la baja con el acuse.' : 'No se puede recibir; administración debe reinscribirlo.' %></div><% } %>
 <% if (adeudoCuotas) { %><div class="alert alert-warning py-2" role="status" data-adeudo-cuotas><i class="bi bi-cash-coin me-1" aria-hidden="true"></i>Adeudo de cuotas: pasar a administración. No impide la recepción.</div><% } %>
 <% if (egresoEdad && !baja && egresoEdad.status !== 'cumple_en_ciclo') { %><div class="alert alert-<%= egresoEdad.status === 'permanencia' ? 'info' : 'danger' %> py-2" role="status"><i class="bi bi-mortarboard me-1" aria-hidden="true"></i><%= egresoEdad.status === 'permanencia' ? `Cumplió cuatro años el ${egresoEdad.fourthBirthday}: permanece hasta el ${fechaLegible(egresoEdad.lastDay)} (cierre del ciclo).` : `Su ciclo cerró el ${fechaLegible(egresoEdad.lastDay)}: corresponde su egreso por edad.` %></div><% } %>
+<% if (reposo.citaRequerida) { %><div class="alert alert-danger" role="alert" data-recepcion-cita-requerida><i class="bi bi-calendar-x me-1" aria-hidden="true"></i><strong>Acumula <%= reposo.citaRequerida.faltas %> faltas sin aviso en el ciclo <%= reposo.ciclo %>.</strong> No se puede recibir hasta que administración registre la cita con la familia en su ficha.</div><% } %>
 <% if (!inscripcion) { %><div class="alert alert-warning" role="status">Este menor aún no está inscrito en un grupo. Administración debe asignarlo antes de aceptar su recepción.</div><% } else { %><p class="small text-secondary">Grupo actual: <strong><%= inscripcion.grupo_nombre %></strong> · <%= inscripcion.sala_nombre %></p><% } %>
 <% if (resultado) { %>
     <div class="alert alert-<%= resultado.accepted ? 'success' : 'warning' %>" role="status">
@@ -68,6 +69,45 @@
             <%- include('_supply-status', { suministros }) %>
         </section>
     <% } %>
+
+    <% if (reposo.activo) { %>
+        <section class="content-card p-4 mb-4" aria-labelledby="reposo-recepcion-heading" data-recepcion-reposo>
+            <h2 class="h5 form-step-title" id="reposo-recepcion-heading"><span class="form-step-title__number"><i class="bi bi-bandaid-fill" aria-hidden="true"></i></span>Regreso tras enfermedad</h2>
+            <p class="text-secondary small">Salió por enfermedad el <%= fechaLegible(reposo.activo.inicio) %><%= reposo.activo.atencion_motivo ? ` (${reposo.activo.atencion_motivo.toLowerCase()})` : '' %>. Para recibirlo, la familia presenta el justificante médico o el alta; sin él, la recepción se rechaza.<%= reposo.faltas.length ? ` Lleva ${reposo.faltas.length} ${plural(reposo.faltas.length, 'falta', 'faltas')} sin aviso en este reposo.` : '' %></p>
+            <% if (modoSimulacion) { %>
+                <div class="form-check">
+                    <input class="form-check-input" id="justificante_presentado" name="justificante_presentado" type="checkbox" <%= datos.justificante_presentado ? 'checked' : '' %>>
+                    <label class="form-check-label" for="justificante_presentado">La familia trae el justificante médico o el alta</label>
+                </div>
+            <% } else { %>
+                <label class="form-label" for="justificante_medico">Justificante médico o alta *</label>
+                <input class="form-control" id="justificante_medico" name="justificante_medico" type="file" accept="image/jpeg,image/png,image/webp,application/pdf,.pdf">
+                <div class="form-text">Foto JPG, PNG o WebP, o PDF. Máximo 5 MB. Queda en el expediente del menor; sólo administración lo consulta.</div>
+            <% } %>
+        </section>
+    <% } %>
+
+    <section class="content-card p-4 mb-4" aria-labelledby="pertenencias-recepcion-heading" data-recepcion-pertenencias="<%= pertenencias.registro ? 'recibidas' : 'por-recibir' %>">
+        <h2 class="h5 form-step-title" id="pertenencias-recepcion-heading"><span class="form-step-title__number"><i class="bi bi-backpack-fill" aria-hidden="true"></i></span>Pertenencias de la semana</h2>
+        <% if (pertenencias.registro) { %>
+            <p class="small mb-0"><i class="bi bi-check-circle-fill text-success me-1" aria-hidden="true"></i>Ya se recibieron esta semana: <strong><%= etiquetaPertenencias(pertenencias.registro.articulos, pertenencias.registro.otro) %></strong>. Las trajo <%= pertenencias.registro.traido_por %> el <%= pertenencias.registro.recibido_at %>.</p>
+        <% } else { %>
+            <p class="text-secondary small">Es el primer día que asiste en la semana del <%= fechaLegible(pertenencias.semana) %>: la familia trae cobija, sábana y ropa de cambio limpias. Sin ellas la recepción se rechaza. <%= modoSimulacion ? 'En la simulación no se registran.' : 'Quedan registradas con quien lo lleva si la recepción se acepta.' %></p>
+            <div class="material-check-list">
+                <% for (const [clave, etiqueta] of Object.entries(articulosPertenencia)) { %>
+                    <label class="material-check-row" for="pertenencia_<%= clave %>">
+                        <input class="form-check-input" id="pertenencia_<%= clave %>" name="pertenencias" type="checkbox" value="<%= clave %>" <%= datos.pertenencias.articulos.includes(clave) ? 'checked' : '' %>>
+                        <span class="flex-grow-1"><strong><%= etiqueta %></strong></span>
+                        <span class="badge text-bg-warning">Necesario</span>
+                    </label>
+                <% } %>
+            </div>
+            <div class="mt-3"><label class="form-label" for="pertenencias_otro">Otra cosa que dejan <span class="text-secondary fw-normal">(opcional)</span></label><input class="form-control" id="pertenencias_otro" name="pertenencias_otro" maxlength="200" value="<%= datos.pertenencias.otro %>"></div>
+        <% } %>
+        <% if (pertenencias.anteriores.length) { %>
+            <p class="small text-danger-emphasis mt-3 mb-0" data-recepcion-pertenencias-anteriores><i class="bi bi-exclamation-circle me-1" aria-hidden="true"></i>Quedaron sin devolver las de la semana del <%= pertenencias.anteriores.map((p) => fechaLegible(p.semana)).join(', ') %>: la persona responsable las devuelve desde Mis grupos.</p>
+        <% } %>
+    </section>
 
     <section class="content-card p-4 mb-4" aria-labelledby="portador-heading">
         <h2 class="h5 form-step-title" id="portador-heading"><span class="form-step-title__number">1</span>Persona que lo lleva</h2>

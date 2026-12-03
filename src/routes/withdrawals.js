@@ -96,10 +96,11 @@ export default function createWithdrawalsRouter(pool, requireCsrf, now = () => n
         if (!childId) return res.status(404).send('Menor no encontrado.');
         const data = withdrawalInput(req.body);
         const back = `/guarderia/menores/${childId}#continuidad-heading`;
-        const date = localOperationTime(now()).date;
+        const operation = localOperationTime(now());
+        const date = operation.date;
         try {
             const { child, group } = await registerWithdrawal(pool, {
-                childId, type, data, actorId: req.session.usuario.id, date
+                childId, type, data, actorId: req.session.usuario.id, date, at: `${date} ${operation.time}`
             });
             let vacancy = '';
             if (group) {

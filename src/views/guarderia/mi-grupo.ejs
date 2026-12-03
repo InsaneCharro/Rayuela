@@ -138,6 +138,7 @@
                         <% if (comidas.length) { %><%- include('_alimentacion-lista', { registros: comidas }) %><% } else { %><p class="small text-secondary mt-2 mb-0">Sin alimentos ni tomas registrados hoy. Usa "Registrar alimentación".</p><% } %>
                     </details>
                     <%- include('_supply-control', { child }) %>
+                    <%- include('_pertenencias-devolucion', { child }) %>
                     <% const doses = schedulesByChild.get(String(child.id)) || []; %>
                     <% if (doses.length) { %>
                         <% const dosisPendiente = doses.some((dose) => dose.estado === 'atrasada' || dose.estado === 'ahora'); %>
@@ -185,6 +186,7 @@
                         <span class="badge text-bg-<%= child.entregado_hora ? 'secondary' : 'light border' %>"><%= child.entregado_hora ? `Entregado · ${child.entregado_hora}` : 'Sin recepción hoy' %></span>
                     </header>
                     <%- include('_supply-control', { child }) %>
+                    <%- include('_pertenencias-devolucion', { child }) %>
                 </article>
             <% } %>
         </div>

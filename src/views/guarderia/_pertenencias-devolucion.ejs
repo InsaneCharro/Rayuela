@@ -1,0 +1,19 @@
+<%# Pertenencias semanales que ya toca devolver (viernes o el siguiente día que asiste): la persona responsable registra a quién. %>
+<% const devolucion = belongingsByChild.get(String(child.id)); if (devolucion) { %>
+    <div class="mt-3 border-top pt-3" id="pertenencias-<%= child.id %>" data-devolver-pertenencias="<%= child.id %>">
+        <div class="d-flex flex-wrap align-items-center gap-2 mb-1"><strong>Pertenencias por devolver</strong><span class="badge aviso text-bg-danger"><i class="bi bi-backpack me-1" aria-hidden="true"></i><%= devolucion.due.length %> <%= plural(devolucion.due.length, 'semana', 'semanas') %></span></div>
+        <ul class="small text-secondary mb-2 ps-3">
+            <% for (const p of devolucion.due) { %><li>Semana del <%= fechaLegible(p.semana) %>: <%= itemsLabel(p.articulos, p.otro) %> · las trajo <%= p.traido_por %></li><% } %>
+        </ul>
+        <% if (devolucion.authorized.length) { %>
+            <form action="/guarderia/mis-grupos/<%= group.id %>/pertenencias/<%= child.id %>/devolver" method="post" class="row g-2 align-items-end">
+                <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+                <div class="col-md-5"><label class="form-label small" for="devuelto_persona_<%= child.id %>">Las recibe</label><select class="form-select form-select-sm" id="devuelto_persona_<%= child.id %>" name="devuelto_persona" required><option value="">Selecciona</option><% for (const persona of devolucion.authorized) { %><option value="<%= persona.lugar %>"><%= persona.etiqueta %> · <%= persona.nombre_completo %></option><% } %></select></div>
+                <div class="col-md-5"><label class="form-label small" for="devolucion_observacion_<%= child.id %>">Observación <span class="text-secondary">(opcional)</span></label><input class="form-control form-control-sm" id="devolucion_observacion_<%= child.id %>" name="devolucion_observacion" maxlength="500"></div>
+                <div class="col-md-2"><button class="btn btn-sm btn-primary w-100" type="submit">Devolver</button></div>
+            </form>
+        <% } else { %>
+            <p class="small text-danger-emphasis mb-0">La ficha no tiene tutores ni ayudantes vigentes: pide a recepción que los registre para poder devolverlas.</p>
+        <% } %>
+    </div>
+<% } %>

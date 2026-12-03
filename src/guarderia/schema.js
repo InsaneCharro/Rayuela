@@ -585,9 +585,99 @@ export async function initializeGuarderiaTables(pool) {
     await initializeEfficiencyStructures(pool);
     await initializeEnrollmentDocuments(pool);
     await initializeScheduledWithdrawals(pool);
+    await initializeSickLeaveAndBelongings(pool);
 }
 
 // Bajas programadas con aviso previo (expulsión con 15 días). Tabla nueva; no modifica datos existentes.
+// Reposo por enfermedad (avisos de inasistencia, justificante y citas por faltas sin aviso) y pertenencias
+// semanales. Tablas nuevas; no modifican datos existentes.
+async function initializeSickLeaveAndBelongings(pool) {
+    await pool.query(`
+        CREATE TABLE IF NOT EXISTS reposos_enfermedad (
+            id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+            menor_id BIGINT UNSIGNED NOT NULL,
+            atencion_id BIGINT UNSIGNED NULL,
+            inicio DATE NOT NULL,
+            fin DATE NULL,
+            cierre ENUM('alta', 'baja') NULL,
+            alta_recepcion_id BIGINT UNSIGNED NULL,
+            justificante_contenido MEDIUMBLOB NULL,
+            justificante_mime VARCHAR(40) NULL,
+            registrado_por INT UNSIGNED NULL,
+            cerrado_por INT UNSIGNED NULL,
+            cerrado_at DATETIME NULL,
+            created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (id),
+            UNIQUE KEY reposos_atencion_unica (atencion_id),
+            KEY reposos_menor_idx (menor_id, fin),
+            KEY reposos_fin_idx (fin),
+            CONSTRAINT reposos_menor_fk FOREIGN KEY (menor_id) REFERENCES menores(id) ON DELETE CASCADE,
+            CONSTRAINT reposos_atencion_fk FOREIGN KEY (atencion_id) REFERENCES enfermeria_atenciones(id) ON DELETE SET NULL
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    `);
+    await pool.query(`
+        CREATE TABLE IF NOT EXISTS avisos_inasistencia (
+            id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+            reposo_id BIGINT UNSIGNED NOT NULL,
+            menor_id BIGINT UNSIGNED NOT NULL,
+            persona_lugar VARCHAR(20) NOT NULL,
+            persona_nombre VARCHAR(160) NOT NULL,
+            persona_relacion VARCHAR(100) NULL,
+            medio VARCHAR(20) NOT NULL,
+            desde DATE NOT NULL,
+            hasta DATE NOT NULL,
+            observacion VARCHAR(500) NULL,
+            registrado_por INT UNSIGNED NULL,
+            registrado_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (id),
+            KEY avisos_inasistencia_reposo_idx (reposo_id, desde, hasta),
+            KEY avisos_inasistencia_menor_idx (menor_id),
+            CONSTRAINT avisos_inasistencia_reposo_fk FOREIGN KEY (reposo_id) REFERENCES reposos_enfermedad(id) ON DELETE CASCADE
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    `);
+    await pool.query(`
+        CREATE TABLE IF NOT EXISTS citas_faltas (
+            id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+            menor_id BIGINT UNSIGNED NOT NULL,
+            ciclo VARCHAR(9) NOT NULL,
+            faltas INT UNSIGNED NOT NULL,
+            fecha DATE NOT NULL,
+            con_quien VARCHAR(160) NOT NULL,
+            acuerdo VARCHAR(1000) NOT NULL,
+            registrada_por INT UNSIGNED NULL,
+            registrada_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (id),
+            KEY citas_faltas_menor_idx (menor_id, ciclo),
+            CONSTRAINT citas_faltas_menor_fk FOREIGN KEY (menor_id) REFERENCES menores(id) ON DELETE CASCADE
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    `);
+    await pool.query(`
+        CREATE TABLE IF NOT EXISTS pertenencias_semana (
+            id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+            menor_id BIGINT UNSIGNED NOT NULL,
+            semana DATE NOT NULL,
+            recepcion_id BIGINT UNSIGNED NULL,
+            articulos VARCHAR(200) NOT NULL,
+            otro VARCHAR(200) NULL,
+            traido_por VARCHAR(160) NOT NULL,
+            traido_relacion VARCHAR(100) NULL,
+            recibido_por INT UNSIGNED NULL,
+            recibido_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            devuelto_at DATETIME NULL,
+            devuelto_a VARCHAR(160) NULL,
+            devuelto_relacion VARCHAR(100) NULL,
+            devuelto_por INT UNSIGNED NULL,
+            devuelto_en ENUM('semana', 'baja') NULL,
+            devolucion_observacion VARCHAR(500) NULL,
+            PRIMARY KEY (id),
+            UNIQUE KEY pertenencias_menor_semana (menor_id, semana),
+            KEY pertenencias_semana_idx (semana),
+            KEY pertenencias_pendientes_idx (devuelto_at, menor_id),
+            CONSTRAINT pertenencias_menor_fk FOREIGN KEY (menor_id) REFERENCES menores(id) ON DELETE CASCADE
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    `);
+}
+
 async function initializeScheduledWithdrawals(pool) {
     await pool.query(`
         CREATE TABLE IF NOT EXISTS bajas_programadas (

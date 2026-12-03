@@ -10,6 +10,10 @@ import { DOSE_STATUS, doseStatus, sortDoses } from '../guarderia/medication.js';
 import { loadActiveRestrictions } from '../guarderia/diets.js';
 import { feedingPlace, validateFeedingBatch } from '../guarderia/feeding.js';
 import { NOTICE_TYPES } from '../guarderia/withdrawals.js';
+import { loadAuthorized } from '../guarderia/authorized-people.js';
+import {
+    itemsLabel, loadPendingBelongings, returnBelongings, returnDue, returnInput, validateReturn
+} from '../guarderia/belongings.js';
 import {
     EvidenceError, normalizeEvidence, receiveFile, uploadJournalEvidence
 } from '../guarderia/uploads.js';
@@ -435,12 +439,19 @@ export default function createGroupsRouter(pool, requireCsrf, now = () => new Da
             const childNames = new Map(children.map((child) => [String(child.id), `${child.nombre} ${child.apellidos}`]));
             const dosesToday = sortDoses([...schedulesByChild.entries()].flatMap(([childKey, doses]) =>
                 doses.map((dose) => ({ ...dose, menor_nombre: childNames.get(childKey) || '' }))));
+            // Pertenencias semanales (3 dic 2026): el viernes, o el siguiente día que asiste, se devuelven a la familia.
+            const pendingBelongings = await loadPendingBelongings(pool, children.map((child) => child.id));
+            const belongingsByChild = new Map();
+            for (const [key, rows] of pendingBelongings) {
+                const due = rows.filter((row) => returnDue(row.semana, operationalTime.date));
+                if (due.length) belongingsByChild.set(key, { due, authorized: await loadAuthorized(pool, Number(key)) });
+            }
             const message = req.session.flash || null;
             delete req.session.flash;
             return res.render('guarderia/mi-grupo', {
                 title: group.nombre, activePage: 'mis-grupos', usuarioActual: req.session.usuario,
                 group, children, entriesByChild, suppliesByChild, schedulesByChild, dosesToday,
-                restrictionsByChild, feedingByChild, attentionsByChild,
+                restrictionsByChild, feedingByChild, attentionsByChild, belongingsByChild, itemsLabel,
                 estadosDosis: DOSE_STATUS,
                 today: operationalTime.date, currentTime: operationalTime.time.slice(0, 5),
                 bandLabel: AGE_BANDS.find((item) => item.key === group.banda_edad)?.label,
@@ -449,6 +460,56 @@ export default function createGroupsRouter(pool, requireCsrf, now = () => new Da
         } catch (error) {
             console.error('Error al consultar menores asignados:', error);
             return res.status(500).send('No fue posible consultar los menores del grupo.');
+        }
+    });
+
+    // La persona responsable devuelve las pertenencias de la semana (y las que quedaron de antes) a un tutor o
+    // ayudante de la ficha. Sólo cuando ya toca: el viernes o, si faltó, el siguiente día que asiste.
+    router.post('/mis-grupos/:id/pertenencias/:menorId/devolver', responsibleOnly, requireCsrf, async (req, res) => {
+        const groupId = positiveId(req.params.id);
+        const childId = positiveId(req.params.menorId);
+        if (!groupId || !childId) return res.status(404).send('Menor no encontrado.');
+        const back = `/guarderia/mis-grupos/${groupId}#pertenencias-${childId}`;
+        const connection = await pool.getConnection();
+        try {
+            await connection.beginTransaction();
+            const [[child]] = await connection.execute(`
+                SELECT m.id, m.nombre, m.apellidos FROM menores m
+                JOIN inscripciones_grupo i ON i.menor_id = m.id AND i.fin_at IS NULL
+                JOIN grupos g ON g.id = i.grupo_id
+                WHERE m.id = ? AND g.id = ? AND g.responsable_id = ? AND g.activo = TRUE
+                FOR UPDATE
+            `, [childId, groupId, req.session.usuario.id]);
+            if (!child) {
+                await connection.rollback();
+                return res.status(404).send('Menor no encontrado entre tus grupos.');
+            }
+            const operation = localOperationTime(now());
+            const today = operation.date;
+            const pending = ((await loadPendingBelongings(connection, [childId])).get(String(childId)) || [])
+                .filter((row) => returnDue(row.semana, today));
+            const authorized = await loadAuthorized(connection, childId);
+            const data = returnInput(req.body);
+            const error = validateReturn(data, { authorized, pending });
+            if (error) {
+                await connection.rollback();
+                flash(req, 'warning', error);
+                return res.redirect(back);
+            }
+            const person = authorized.find((item) => item.lugar === data.persona);
+            await returnBelongings(connection, {
+                childId, person, observation: data.observacion, actorId: req.session.usuario.id, via: 'semana', today,
+                at: `${operation.date} ${operation.time}`
+            });
+            await connection.commit();
+            flash(req, 'success', `${child.nombre}: se devolvieron sus pertenencias a ${person.nombre_completo}.`);
+            return res.redirect(back);
+        } catch (error) {
+            await connection.rollback();
+            console.error('Error al devolver las pertenencias:', error);
+            return res.status(500).send('No fue posible registrar la devolución.');
+        } finally {
+            connection.release();
         }
     });
 

@@ -11,8 +11,11 @@ export const uploadPhoto = multer({
 
 export const uploadReceptionEvidence = multer({
     storage: multer.memoryStorage(),
-    limits: { fileSize: MAX_PDF_BYTES, files: 2, fields: 50 }
-}).fields([{ name: 'receta_pdf', maxCount: 1 }, { name: 'lesion_evidencia', maxCount: 1 }]);
+    limits: { fileSize: MAX_PDF_BYTES, files: 3, fields: 60 }
+}).fields([
+    { name: 'receta_pdf', maxCount: 1 }, { name: 'lesion_evidencia', maxCount: 1 },
+    { name: 'justificante_medico', maxCount: 1 }
+]);
 
 export const uploadOfficialId = multer({
     storage: multer.memoryStorage(),

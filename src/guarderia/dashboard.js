@@ -3,6 +3,8 @@ import { ageExit } from './cycle.js';
 import { loadFeeSummaries } from './fees.js';
 import { loadActiveRestrictions } from './diets.js';
 import { PENDING_REPORTS_SQL, monthRange } from './nursing.js';
+import { loadSickLeaveAlerts } from './sick-leave.js';
+import { loadDueBelongings } from './belongings.js';
 
 const ACCEPTED_TODAY = `EXISTS (SELECT 1 FROM recepciones ra WHERE ra.menor_id = m.id
     AND ra.fecha_operativa = ? AND ra.estado = 'aceptado')`;
@@ -91,7 +93,7 @@ export async function loadGroupPresence(db, date) {
 }
 
 // Avisos del día para recepción: recogidas que pidió enfermería, dietas de los presentes y fichas sin grupo.
-export async function loadDayAlerts(db, date) {
+export async function loadDayAlerts(db, date, time = '00:00:00') {
     const [[row]] = await db.query(`
         SELECT
             (SELECT COUNT(DISTINCT a.menor_id) FROM enfermeria_atenciones a
@@ -107,7 +109,12 @@ export async function loadDayAlerts(db, date) {
           AND NOT EXISTS (SELECT 1 FROM entregas e WHERE e.menor_id = r.menor_id AND e.fecha_operativa = r.fecha_operativa)
     `, [date]);
     const restrictions = await loadActiveRestrictions(db, present.map((child) => child.id), date);
-    return { recoger: Number(row.recoger), sinGrupo: Number(row.sin_grupo), dietas: restrictions.size };
+    const [sickLeave, belongings] = await Promise.all([loadSickLeaveAlerts(db, date, time), loadDueBelongings(db, date)]);
+    return {
+        recoger: Number(row.recoger), sinGrupo: Number(row.sin_grupo), dietas: restrictions.size,
+        reposo: sickLeave.enReposo, faltasHoy: sickLeave.faltasHoy.length, citas: sickLeave.citas,
+        pertenencias: new Set(belongings.map((item) => String(item.menor_id))).size
+    };
 }
 
 // Panorama de administración: ocupación de cada sala, lista de espera, cuotas y egresos por edad.

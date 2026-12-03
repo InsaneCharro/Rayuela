@@ -59,6 +59,13 @@ import { ageExit, formatDate } from '../guarderia/cycle.js';
 import { GroupAssignmentError } from '../guarderia/groups.js';
 import { enrollFromWaitlist, loadAcceptedRequest, waitlistFormContext } from '../guarderia/enrollment.js';
 import { childDraftFromRequest } from '../guarderia/waitlist.js';
+import createSickLeaveRouter from './sick-leave.js';
+import createBelongingsRouter from './belongings.js';
+import { ABSENCE_CHANNELS, closeSickLeave, loadActiveSickLeaves, loadSickLeaveState } from '../guarderia/sick-leave.js';
+import {
+    BELONGING_ITEMS, itemsLabel, loadBelongingsHistory, loadPendingBelongings, loadWeekBelongings,
+    missingBelongings, mondayOf, returnDue, saveBelongingsReceipt
+} from '../guarderia/belongings.js';
 
 const EMPTY_CHILD = {
     nombre: '', apellido_paterno: '', apellido_materno: '', fecha_nacimiento: '',
@@ -224,17 +231,36 @@ async function loadRecentPrescription(db, id, date) {
 
 // Sprint 7: la recepción también muestra si el menor está dado de baja, si su familia debe cuotas (sólo el
 // aviso, sin montos) y si está en permanencia por edad hasta el cierre del ciclo.
-async function loadReceptionContext(db, id, date) {
-    const [pendientes, ultimaLesion, recetaPrevia, inscripcion, suministros, autorizados, baja, cuotas, [[nacimiento]]] = await Promise.all([
+// Reposo por enfermedad y pertenencias (3 dic 2026): el regreso tras salir enfermo pide el justificante, y el
+// primer día que asiste en la semana la familia trae las pertenencias.
+async function loadReceptionContext(db, id, date, time = '00:00:00') {
+    const semana = mondayOf(date);
+    const [pendientes, ultimaLesion, recetaPrevia, inscripcion, suministros, autorizados, baja, cuotas, [[nacimiento]],
+        reposo, registroSemana, pendientesPertenencias] = await Promise.all([
         loadPending(db, id), loadLastInjury(db, id), loadRecentPrescription(db, id, date),
         loadActiveEnrollment(db, id), loadSupplies(db, id), loadAuthorized(db, id),
         loadBlockingWithdrawal(db, id, date), loadFeeSummaries(db, [id], date),
-        db.execute("SELECT DATE_FORMAT(fecha_nacimiento, '%Y-%m-%d') AS fecha FROM menores WHERE id = ?", [id])
+        db.execute("SELECT DATE_FORMAT(fecha_nacimiento, '%Y-%m-%d') AS fecha FROM menores WHERE id = ?", [id]),
+        loadSickLeaveState(db, id, date, time), loadWeekBelongings(db, id, semana), loadPendingBelongings(db, [id])
     ]);
     return {
         pendientes, ultimaLesion, recetaPrevia, inscripcion, suministros, autorizados, baja,
         adeudoCuotas: cuotas.get(String(id))?.estado === 'adeudo',
-        egresoEdad: nacimiento ? ageExit(nacimiento.fecha, date) : null
+        egresoEdad: nacimiento ? ageExit(nacimiento.fecha, date) : null,
+        reposo,
+        pertenencias: {
+            semana, registro: registroSemana,
+            anteriores: (pendientesPertenencias.get(String(id)) || []).filter((row) => row.semana < semana)
+        },
+        articulosPertenencia: BELONGING_ITEMS
+    };
+}
+
+// Lo que la regla de recepción necesita del reposo y de las pertenencias de la semana.
+function receptionExtras(datos, reposo, registroSemana, certificate) {
+    return {
+        sickLeave: { leave: reposo.activo, certificate, meeting: reposo.citaRequerida },
+        belongings: { required: !registroSemana, missing: missingBelongings(datos.pertenencias) }
     };
 }
 
@@ -275,6 +301,7 @@ export default function createGuarderiaRouter(pool, requireCsrf, { now = () => n
         res.locals.fechaLegible = formatDate;
         res.locals.estadosCuota = FEE_STATUS;
         res.locals.moneda = formatMoney;
+        res.locals.etiquetaPertenencias = itemsLabel;
         next();
     });
 
@@ -310,6 +337,8 @@ export default function createGuarderiaRouter(pool, requireCsrf, { now = () => n
     router.use(createCredentialsRouter(pool, now));
     router.use(createOperationsRouter(pool, now));
     router.use(createDocumentsRouter(pool, requireCsrf, now));
+    router.use(createSickLeaveRouter(pool, requireCsrf, now));
+    router.use(createBelongingsRouter(pool, now));
     router.use(createCycleRouter(pool, requireCsrf, now));
 
     router.get('/', async (req, res) => {
@@ -340,9 +369,10 @@ export default function createGuarderiaRouter(pool, requireCsrf, { now = () => n
             `, [fechaActual, fechaActual, fechaActual, fechaActual]);
             const resumenHoy = await loadTodaySummary(pool, fechaActual);
             // Sprint 7: los dados de baja salen de la lista del día; el adeudo de cuotas sólo se señala.
-            const [cuotas, [[bajas]]] = await Promise.all([
+            const [cuotas, [[bajas]], reposos] = await Promise.all([
                 loadFeeSummaries(pool, menores.map((menor) => menor.id), fechaActual),
-                pool.query('SELECT COUNT(*) AS total FROM bajas_menor WHERE reingreso_at IS NULL')
+                pool.query('SELECT COUNT(*) AS total FROM bajas_menor WHERE reingreso_at IS NULL'),
+                loadActiveSickLeaves(pool, fechaActual)
             ]);
             const [recientes] = await pool.query(`
                 SELECT r.id, r.menor_id, r.estado,
@@ -362,7 +392,8 @@ export default function createGuarderiaRouter(pool, requireCsrf, { now = () => n
                     problemaGrupo: groupAdmissionIssue(menor.grupo_nombre ? menor : null,
                         menor.fecha_nacimiento, fechaActual),
                     adeudoCuotas: cuotas.get(String(menor.id))?.estado === 'adeudo',
-                    egresoEdad: ageExit(menor.fecha_nacimiento, fechaActual)
+                    egresoEdad: ageExit(menor.fecha_nacimiento, fechaActual),
+                    reposo: reposos.get(String(menor.id)) || null
                 }))),
                 dadosDeBaja: Number(bajas.total),
                 estadosHoy: TODAY_STATUS, resumenHoy, fechaLarga: formatLongDate(fechaActual),
@@ -767,11 +798,13 @@ export default function createGuarderiaRouter(pool, requireCsrf, { now = () => n
         try {
             const menor = await loadChild(pool, id);
             if (!menor) return res.status(404).send('Menor no encontrado.');
-            const today = localOperationTime(now()).date;
+            const operacionHoy = localOperationTime(now());
+            const today = operacionHoy.date;
             const [pendientes, history, autorizados, restriccionesAutorizados, salidaHoy, inscripcion, gruposDisponibles,
                 [historialGrupos], [jornadaHoy], suministros, [administracionesHoy],
                 [dietas], restricciones, [alimentacionHoy], [atenciones], [mediciones],
-                baja, historialBajas, cuotas, historialEntregas, documentos, bajaProgramada] = await Promise.all([
+                baja, historialBajas, cuotas, historialEntregas, documentos, bajaProgramada,
+                reposo, historialPertenencias] = await Promise.all([
                 loadPending(pool, id),
                 loadHistory(pool, id, parseId(req.query.pagina) || 1),
                 loadAuthorized(pool, id),
@@ -869,8 +902,15 @@ export default function createGuarderiaRouter(pool, requireCsrf, { now = () => n
                 loadFeeSummaries(pool, [id], today),
                 loadDeliveryHistory(pool, id, parseId(req.query.pagina_entregas) || 1),
                 loadChildDocuments(pool, id),
-                loadActiveSchedule(pool, id)
+                loadActiveSchedule(pool, id),
+                loadSickLeaveState(pool, id, today, operacionHoy.time),
+                loadBelongingsHistory(pool, id)
             ]);
+            const borradorAviso = req.session.formAvisoInasistencia?.menorId === id ? req.session.formAvisoInasistencia.data : null;
+            delete req.session.formAvisoInasistencia;
+            const borradorCita = req.session.formCitaFaltas?.menorId === id ? req.session.formCitaFaltas.data : null;
+            delete req.session.formCitaFaltas;
+            const semanaActual = mondayOf(today);
             const borradorBajaProgramada = req.session.formBajaProgramada?.menorId === id ? req.session.formBajaProgramada.data : null;
             delete req.session.formBajaProgramada;
             const evolucion = growthEvolution(mediciones);
@@ -900,7 +940,15 @@ export default function createGuarderiaRouter(pool, requireCsrf, { now = () => n
                 entregas: historialEntregas.items, entregasPaginacion: historialEntregas, documentos,
                 bajaProgramada, estadoBajaProgramada: scheduleStatus(bajaProgramada, today), borradorBajaProgramada,
                 edadDias: ageInDays(menor.fecha_nacimiento, today),
-                edadTexto: ageLabel(menor.fecha_nacimiento, today)
+                edadTexto: ageLabel(menor.fecha_nacimiento, today),
+                reposo, borradorAviso, borradorCita, mediosAviso: ABSENCE_CHANNELS,
+                pertenencias: {
+                    semana: semanaActual,
+                    actual: historialPertenencias.find((row) => row.semana === semanaActual) || null,
+                    pendientes: historialPertenencias.filter((row) => !row.devuelto_at),
+                    historial: historialPertenencias
+                },
+                etiquetaPertenencias: itemsLabel, devolucionPendiente: (row) => returnDue(row.semana, today)
             });
         } catch (error) {
             console.error('Error al consultar menor:', error);
@@ -954,7 +1002,7 @@ export default function createGuarderiaRouter(pool, requireCsrf, { now = () => n
             const menor = await loadChild(pool, id);
             if (!menor) return res.status(404).send('Menor no encontrado.');
             const operacion = localOperationTime(now());
-            const context = await loadReceptionContext(pool, id, operacion.date);
+            const context = await loadReceptionContext(pool, id, operacion.date, operacion.time);
             return res.render('guarderia/recepcion-form', {
                 title: 'Nueva recepción', activePage: 'guarderia',
                 usuarioActual: req.session.usuario, menor, ...context,
@@ -974,7 +1022,7 @@ export default function createGuarderiaRouter(pool, requireCsrf, { now = () => n
             const menor = await loadChild(pool, id);
             if (!menor) return res.status(404).send('Menor no encontrado.');
             const operacion = { ...localOperationTime(now()), time: '08:30:00' };
-            const context = await loadReceptionContext(pool, id, operacion.date);
+            const context = await loadReceptionContext(pool, id, operacion.date, operacion.time);
             return res.render('guarderia/recepcion-form', {
                 title: 'Simular recepción', activePage: 'guarderia',
                 usuarioActual: req.session.usuario, menor, ...context,
@@ -999,8 +1047,9 @@ export default function createGuarderiaRouter(pool, requireCsrf, { now = () => n
         try {
             const menor = await loadChild(pool, id);
             if (!menor) return res.status(404).send('Menor no encontrado.');
-            const context = await loadReceptionContext(pool, id,
-                validDateTime ? date : localOperationTime(now()).date);
+            const context = validDateTime
+                ? await loadReceptionContext(pool, id, date, operacion.time)
+                : await loadReceptionContext(pool, id, localOperationTime(now()).date);
             const resolved = resolveReceptionCarrier(datos, context.autorizados);
             datos = resolved.form;
             const materialSelection = resolvePendingItems(datos, context.pendientes);
@@ -1022,7 +1071,8 @@ export default function createGuarderiaRouter(pool, requireCsrf, { now = () => n
                     blockingItems: [...materialSelection.blockingItems, ...exhaustedSupplyItems(context.suministros)],
                     acceptedToday: acceptedRows.length > 0,
                     form: datos,
-                    withdrawal: context.baja
+                    withdrawal: context.baja,
+                    ...receptionExtras(datos, context.reposo, context.pertenencias.registro, datos.justificante_presentado)
                 });
                 const groupIssue = !context.baja && groupAdmissionIssue(context.inscripcion, menor.fecha_nacimiento, date);
                 if (groupIssue) {
@@ -1046,6 +1096,7 @@ export default function createGuarderiaRouter(pool, requireCsrf, { now = () => n
         if (!id) return res.status(404).send('Menor no encontrado.');
         const prescriptionFile = req.files?.receta_pdf?.[0];
         const injuryFile = req.files?.lesion_evidencia?.[0];
+        const certificateFile = req.files?.justificante_medico?.[0];
         if (prescriptionFile && !isPdf(prescriptionFile.buffer)) {
             return res.status(400).send('La receta debe ser un archivo PDF válido (máximo 5 MB).');
         }
@@ -1060,6 +1111,15 @@ export default function createGuarderiaRouter(pool, requireCsrf, { now = () => n
             } catch (error) {
                 if (!(error instanceof EvidenceError)) throw error;
                 return res.status(400).send(`La evidencia de lesión ${error.message}`);
+            }
+        }
+        let certificate = null;
+        if (certificateFile) {
+            try {
+                certificate = await normalizeEvidence(certificateFile.buffer);
+            } catch (error) {
+                if (!(error instanceof EvidenceError)) throw error;
+                return res.status(400).send(`El justificante médico ${error.message}`);
             }
         }
         if (submitted.permitir_tarde_prueba && (!testLateEntryEnabled || req.session.usuario.rol !== 'administrador')) {
@@ -1090,7 +1150,7 @@ export default function createGuarderiaRouter(pool, requireCsrf, { now = () => n
             if (formError) {
                 await connection.rollback();
                 const operacion = localOperationTime(now());
-                const context = await loadReceptionContext(pool, id, operacion.date);
+                const context = await loadReceptionContext(pool, id, operacion.date, operacion.time);
                 return res.status(400).render('guarderia/recepcion-form', {
                     title: 'Nueva recepción', activePage: 'guarderia',
                     usuarioActual: req.session.usuario, menor, ...context,
@@ -1107,6 +1167,11 @@ export default function createGuarderiaRouter(pool, requireCsrf, { now = () => n
             `, [id, operacion.date]);
             // HU 29: un menor dado de baja (o egresado) no se recibe; el intento queda rechazado con el motivo.
             const withdrawal = await loadBlockingWithdrawal(connection, id, operacion.date);
+            const semana = mondayOf(operacion.date);
+            const [reposo, registroSemana] = await Promise.all([
+                loadSickLeaveState(connection, id, operacion.date, operacion.time),
+                loadWeekBelongings(connection, id, semana)
+            ]);
             const decision = evaluateReception({
                 birthDate: menor.fecha_nacimiento,
                 operationDate: operacion.date,
@@ -1115,7 +1180,8 @@ export default function createGuarderiaRouter(pool, requireCsrf, { now = () => n
                 acceptedToday: acceptedRows.length > 0,
                 form: datos,
                 allowLateForTesting: submitted.permitir_tarde_prueba && testLateEntryEnabled,
-                withdrawal
+                withdrawal,
+                ...receptionExtras(datos, reposo, registroSemana, Boolean(certificate))
             });
             const inscripcion = await loadActiveEnrollment(connection, id);
             const groupIssue = !withdrawal && groupAdmissionIssue(inscripcion, menor.fecha_nacimiento, operacion.date);
@@ -1187,6 +1253,20 @@ export default function createGuarderiaRouter(pool, requireCsrf, { now = () => n
                 if (updated.affectedRows !== materialSelection.deliveredIds.length) {
                     throw new Error('Los materiales pendientes cambiaron durante la recepción.');
                 }
+            }
+            if (decision.accepted && reposo.activo) {
+                await closeSickLeave(connection, {
+                    leaveId: reposo.activo.id, date: operacion.date, closure: 'alta',
+                    receptionId: inserted.insertId, certificate, actorId: req.session.usuario.id,
+                    at: `${operacion.date} ${operacion.time}`
+                });
+            }
+            if (decision.accepted && !registroSemana) {
+                await saveBelongingsReceipt(connection, {
+                    childId: id, week: semana, receptionId: inserted.insertId, input: datos.pertenencias,
+                    carrier: { nombre: datos.portador_nombre, relacion: datos.portador_relacion },
+                    actorId: req.session.usuario.id, at: `${operacion.date} ${operacion.time}`
+                });
             }
             if (decision.accepted) {
                 await connection.execute(`

@@ -31,17 +31,25 @@ let ageRoomId = null;
 let ageGroupId = null;
 let cycleRoomId = null;
 let cycleGroupId = null;
+// Pertenencias de la semana (cobija, sábana y ropa de cambio): el primer día que asiste sin ellas no se recibe.
+const BELONGINGS = { pertenencias: ['cobija', 'sabana', 'ropa_cambio'] };
+
+// Campos de formulario como objeto o pares; un arreglo en el objeto se envía como casillas repetidas.
+function formEntries(fields) {
+    const pairs = Array.isArray(fields) ? fields : Object.entries(fields || {});
+    return pairs.flatMap(([key, value]) => (Array.isArray(value) ? value.map((item) => [key, item]) : [[key, value]]));
+}
 
 async function request(path, { method = 'GET', fields, files } = {}) {
     const headers = cookie ? { Cookie: cookie } : {};
     let body;
     if (files) {
         body = new FormData();
-        for (const [key, value] of Object.entries(fields || {})) body.append(key, value);
+        for (const [key, value] of formEntries(fields)) body.append(key, value);
         for (const [key, value] of Object.entries(files)) body.append(key, value);
     } else if (fields) {
         headers['Content-Type'] = 'application/x-www-form-urlencoded';
-        body = new URLSearchParams(fields);
+        body = new URLSearchParams(formEntries(fields));
     }
     const response = await fetch(`${base}${path}`, {
         method, headers, redirect: 'manual',
@@ -523,13 +531,22 @@ try {
     cookie = adminCookie;
 
     const simulationForm = await request(`/guarderia/menores/${childId}/simular`);
+    // Pertenencias semanales: el primer día que asiste en la semana sin cobija, sábana y ropa de cambio no se recibe.
+    assert.match(simulationForm.html, /data-recepcion-pertenencias="por-recibir"/);
+    assert.match(simulationForm.html, /name="pertenencias" type="checkbox" value="ropa_cambio"/);
+    const simulationFields = {
+        _csrf: csrf(simulationForm.html), fecha_simulada: today,
+        hora_simulada: '08:30', portador_nombre: 'Vecina QA',
+        portador_opcion: 'otro', portador_relacion: 'Vecina', gafete_invitado: 'INV-1'
+    };
+    const noBelongings = await request(`/guarderia/menores/${childId}/simular`, {
+        method: 'POST', fields: { ...simulationFields, pertenencias: ['cobija', 'sabana'] }
+    });
+    assert.match(noBelongings.html, /se rechazaría la recepción/);
+    assert.match(noBelongings.html, /Faltan las pertenencias de la semana: Ropa de cambio\./);
     const simulation = await request(`/guarderia/menores/${childId}/simular`, {
         method: 'POST',
-        fields: {
-            _csrf: csrf(simulationForm.html), fecha_simulada: today,
-            hora_simulada: '08:30', portador_nombre: 'Vecina QA',
-            portador_opcion: 'otro', portador_relacion: 'Vecina', gafete_invitado: 'INV-1'
-        }
+        fields: { ...simulationFields, ...BELONGINGS }
     });
     assert.equal(simulation.response.status, 200);
     assert.match(simulation.html, /se aceptaría la recepción/);
@@ -552,7 +569,7 @@ try {
         fields: {
             _csrf: csrf(pendingSimulationForm.html), fecha_simulada: today,
             hora_simulada: '08:30', portador_opcion: 'tutor1',
-            pendientes_entregados: pendingId
+            pendientes_entregados: pendingId, ...BELONGINGS
         }
     });
     assert.match(pendingSimulation.html, /se aceptaría la recepción/);
@@ -561,8 +578,15 @@ try {
     );
     assert.equal(pendingAfterSimulation[0].resuelto, 0, 'La simulación no resuelve materiales');
 
+    // Reposo por enfermedad: salió enfermo el día hábil anterior; para regresar la recepción exige el justificante.
+    let previousWeekday = addDays(today, -1);
+    while ([0, 6].includes(new Date(`${previousWeekday}T00:00:00Z`).getUTCDay())) previousWeekday = addDays(previousWeekday, -1);
+    const [firstLeave] = await database.execute(
+        'INSERT INTO reposos_enfermedad (menor_id, inicio) VALUES (?, ?)', [childId, previousWeekday]);
     const receptionForm = await request(`/guarderia/menores/${childId}/recepciones/nueva`);
     assert.equal(receptionForm.response.status, 200);
+    assert.match(receptionForm.html, /data-recepcion-reposo/);
+    assert.match(receptionForm.html, /name="justificante_medico"/);
     assert.match(receptionForm.html, /PAÑALES QA/);
     assert.match(receptionForm.html, /Ingreso fuera de horario/);
     assert.match(receptionForm.html, /name="receta_pdf"/);
@@ -602,12 +626,17 @@ try {
 
     const retryForm = await request(`/guarderia/menores/${childId}/recepciones/nueva`);
     const lateNow = localOperationTime().time > '09:00:00';
+    const [[rejectedWithoutCertificate]] = await database.execute(
+        'SELECT motivos_json FROM recepciones WHERE menor_id = ? ORDER BY id DESC LIMIT 1', [childId]);
+    assert.match(JSON.stringify(rejectedWithoutCertificate.motivos_json), /JUSTIFICANTE MÉDICO O EL ALTA/);
+    assert.match(JSON.stringify(rejectedWithoutCertificate.motivos_json), /FALTAN LAS PERTENENCIAS DE LA SEMANA/);
     const delivered = await request(`/guarderia/menores/${childId}/recepciones`, {
         method: 'POST', fields: {
             _csrf: csrf(retryForm.html), portador_opcion: 'tutor1',
-            pendientes_entregados: pendingId,
+            pendientes_entregados: pendingId, ...BELONGINGS, pertenencias_otro: 'Peluche QA',
             ...(lateNow ? { permitir_tarde_prueba: 'on', motivo_atraso: 'Tráfico de prueba' } : {})
-        }
+        },
+        files: { justificante_medico: new Blob([validPhoto], { type: 'image/png' }) }
     });
     assert.equal(delivered.response.status, 302);
     const [pendingAfterReception] = await database.execute(
@@ -629,6 +658,33 @@ try {
         "SELECT dias_restantes FROM materiales_menor WHERE menor_id = ? AND tipo = 'panales'", [childId]);
     assert.equal(Number(diapers.dias_restantes), deliveredAttempt[0].estado === 'aceptado' ? 4 : 5,
         'Cada recepción aceptada descuenta un día de material');
+    const firstReceptionAccepted = deliveredAttempt[0].estado === 'aceptado';
+    if (firstReceptionAccepted) {
+        // Con el justificante termina el reposo y quedan registradas las pertenencias con quien lo llevó.
+        const [[acceptedReception]] = await database.execute(
+            "SELECT id, portador_nombre FROM recepciones WHERE menor_id = ? AND estado = 'aceptado' ORDER BY id DESC LIMIT 1", [childId]);
+        const [[closedFirstLeave]] = await database.execute(`
+            SELECT DATE_FORMAT(fin, '%Y-%m-%d') AS fin, cierre, justificante_mime, alta_recepcion_id
+            FROM reposos_enfermedad WHERE id = ?`, [firstLeave.insertId]);
+        assert.deepEqual([closedFirstLeave.fin, closedFirstLeave.cierre, closedFirstLeave.justificante_mime, Number(closedFirstLeave.alta_recepcion_id)],
+            [today, 'alta', 'image/webp', Number(acceptedReception.id)]);
+        const certificateUrl = `/guarderia/menores/${childId}/reposos/${firstLeave.insertId}/justificante`;
+        const certificate = await request(certificateUrl);
+        assert.equal(certificate.response.status, 200);
+        assert.match(certificate.response.headers.get('content-type'), /image\/webp/);
+        await database.execute("UPDATE usuarios SET rol = 'operador' WHERE email = ?", [email]);
+        assert.equal((await request(certificateUrl)).response.status, 403, 'Sólo administración consulta el justificante');
+        await database.execute("UPDATE usuarios SET rol = 'administrador' WHERE email = ?", [email]);
+        const [[weekBelongings]] = await database.execute(`
+            SELECT DATE_FORMAT(semana, '%Y-%m-%d') AS semana, recepcion_id, articulos, otro, traido_por, devuelto_at
+            FROM pertenencias_semana WHERE menor_id = ?`, [childId]);
+        assert.deepEqual([weekBelongings.semana, Number(weekBelongings.recepcion_id), weekBelongings.articulos, weekBelongings.otro, weekBelongings.traido_por, weekBelongings.devuelto_at],
+            [mondayOf(today), Number(acceptedReception.id), 'cobija,sabana,ropa_cambio', 'PELUCHE QA', acceptedReception.portador_nombre, null]);
+        const belongingsProfile = await request(`/guarderia/menores/${childId}`);
+        assert.match(belongingsProfile.html, /data-pertenencias-ficha="recibidas"/);
+        assert.match(belongingsProfile.html, /Cobija, Sábana, Ropa de cambio, PELUCHE QA/);
+        assert.doesNotMatch(belongingsProfile.html, /data-reposo="activo"/);
+    }
     if (deliveredAttempt[0].estado === 'aceptado') {
         const listAfterAcceptance = await request('/guarderia');
         assert.match(listAfterAcceptance.html, new RegExp(`data-estado="recibido" data-search="[^"]* ${childId}"`));
@@ -641,6 +697,7 @@ try {
     end.setUTCDate(end.getUTCDate() + 2);
     const validTo = end.toISOString().slice(0, 10);
     const medicalForm = await request(`/guarderia/menores/${childId}/recepciones/nueva`);
+    if (firstReceptionAccepted) assert.match(medicalForm.html, /data-recepcion-pertenencias="recibidas"/, 'Las pertenencias se piden una vez por semana');
     const medicalAttempt = await request(`/guarderia/menores/${childId}/recepciones`, {
         method: 'POST',
         fields: {
@@ -1081,6 +1138,65 @@ try {
     assert.match(nurseProfile.html, /12\.60 kg/);
     assert.equal((await request(`/guarderia/menores/${childId}/enfermeria/${attentionRow.id}/evidencia`)).response.status, 200);
 
+    // Reposo por enfermedad (segundo audio, min 12:21–12:31): la familia lo recogió enfermo. Avisa quién, por qué
+    // medio y qué días no vendrá; cada día hábil sin aviso es una falta y a la tercera del ciclo se cita a la familia.
+    const [[homeAttention]] = await database.execute(
+        "SELECT id FROM enfermeria_atenciones WHERE menor_id = ? AND decision = 'familia_recoge' ORDER BY id DESC LIMIT 1", [childId]);
+    const [[sickLeave]] = await database.execute(
+        "SELECT id, atencion_id, DATE_FORMAT(inicio, '%Y-%m-%d') AS inicio FROM reposos_enfermedad WHERE menor_id = ? AND fin IS NULL", [childId]);
+    assert.ok(sickLeave, 'Si la familia lo recoge enfermo, queda en reposo');
+    if (firstReceptionAccepted) assert.equal(Number(sickLeave.atencion_id), Number(homeAttention.id));
+    assert.match(nurseProfile.html, /data-reposo="activo"/);
+    assert.match(nurseProfile.html, /data-chip-reposo/);
+    const absenceNoticeUrl = `/guarderia/menores/${childId}/avisos-inasistencia`;
+    const leaveToken = csrf(nurseProfile.html);
+    const absenceFields = { _csrf: leaveToken, aviso_persona: 'tutor1', aviso_medio: 'telefono', aviso_desde: addDays(today, 1), aviso_hasta: addDays(today, 2) };
+    await request(absenceNoticeUrl, { method: 'POST', fields: { ...absenceFields, aviso_desde: sickLeave.inicio } });
+    assert.equal(await countRows('avisos_inasistencia'), 0, 'El aviso es para los días posteriores a la salida');
+    await request(absenceNoticeUrl, { method: 'POST', fields: { ...absenceFields, aviso_medio: '' } });
+    assert.equal(await countRows('avisos_inasistencia'), 0, 'El aviso dice por qué medio avisó la familia');
+    const absenceSaved = await request(absenceNoticeUrl, { method: 'POST', fields: { ...absenceFields, aviso_observacion: 'Sigue con fiebre QA' } });
+    assert.equal(absenceSaved.response.status, 302);
+    const [[absenceRow]] = await database.execute(
+        "SELECT persona_lugar, medio, observacion, DATE_FORMAT(desde, '%Y-%m-%d') AS desde FROM avisos_inasistencia WHERE menor_id = ?", [childId]);
+    assert.deepEqual([absenceRow.persona_lugar, absenceRow.medio, absenceRow.observacion, absenceRow.desde],
+        ['tutor1', 'telefono', 'SIGUE CON FIEBRE QA', addDays(today, 1)]);
+    cookie = secondStaffCookie;
+    assert.equal((await request(absenceNoticeUrl, { method: 'POST', fields: absenceFields })).response.status, 403, 'El responsable no registra avisos de la familia');
+    cookie = adminCookie;
+    const leaveSimulation = (extra) => request(`/guarderia/menores/${childId}/simular`, { method: 'POST', fields: {
+        _csrf: leaveToken, fecha_simulada: addDays(today, 1), hora_simulada: '08:30', portador_opcion: 'tutor1', ...BELONGINGS, ...extra
+    } });
+    assert.match((await leaveSimulation({})).html, /para regresar debe presentar el justificante médico o el alta/);
+    assert.doesNotMatch((await leaveSimulation({ justificante_presentado: 'on' })).html, /para regresar debe presentar el justificante/);
+    // Dos semanas de reposo sin aviso suman más de tres faltas: la recepción pide la cita con la familia.
+    await database.execute('UPDATE reposos_enfermedad SET inicio = ? WHERE id = ?', [addDays(today, -14), sickLeave.id]);
+    let leaveProfile = await request(`/guarderia/menores/${childId}`);
+    assert.match(leaveProfile.html, /data-reposo-faltas>/);
+    assert.match(leaveProfile.html, /data-reposo-cita-requerida/);
+    assert.match(leaveProfile.html, /data-chip-cita-faltas/);
+    assert.match(leaveProfile.html, /data-reposo-aviso="[0-9]+"/);
+    assert.match((await leaveSimulation({ justificante_presentado: 'on' })).html, /faltas sin aviso en el ciclo: administración debe registrar la cita/);
+    // En el inicio, el aviso nombra al menor (o cuenta cuántos, si hay más de uno con la cita pendiente).
+    assert.match((await request('/')).html, /(acumula \d+|menores acumulan tres o más) faltas sin aviso: no se reciben? hasta registrar la cita/);
+    const absenceClosing = await request(`/guarderia/cierre?fecha=${previousWeekday}`);
+    assert.match(absenceClosing.html, /data-cierre-seccion="faltas-sin-aviso"/);
+    const meetingUrl = `/guarderia/menores/${childId}/cita-faltas`;
+    const meetingFields = { _csrf: csrf(leaveProfile.html), cita_fecha: today, cita_con_quien: 'Ana López QA', cita_acuerdo: 'Avisará cada falta por teléfono QA' };
+    await database.execute("UPDATE usuarios SET rol = 'operador' WHERE email = ?", [email]);
+    assert.equal((await request(meetingUrl, { method: 'POST', fields: meetingFields })).response.status, 403, 'Sólo administración registra la cita');
+    await database.execute("UPDATE usuarios SET rol = 'administrador' WHERE email = ?", [email]);
+    await request(meetingUrl, { method: 'POST', fields: { ...meetingFields, cita_acuerdo: '' } });
+    assert.equal(await countRows('citas_faltas'), 0, 'La cita exige el acuerdo');
+    assert.equal((await request(meetingUrl, { method: 'POST', fields: meetingFields })).response.status, 302);
+    const [[meetingRow]] = await database.execute('SELECT faltas, ciclo, con_quien, acuerdo FROM citas_faltas WHERE menor_id = ?', [childId]);
+    assert.ok(Number(meetingRow.faltas) >= 3);
+    assert.deepEqual([meetingRow.ciclo, meetingRow.con_quien, meetingRow.acuerdo], [cycleLabel(today), 'ANA LÓPEZ QA', 'AVISARÁ CADA FALTA POR TELÉFONO QA']);
+    leaveProfile = await request(`/guarderia/menores/${childId}`);
+    assert.doesNotMatch(leaveProfile.html, /data-reposo-cita-requerida/);
+    assert.match(leaveProfile.html, /data-reposo-ultima-cita/);
+    assert.doesNotMatch((await leaveSimulation({ justificante_presentado: 'on' })).html, /administración debe registrar la cita/);
+
     // HU 19: al revocarla, la dieta deja de ser instrucción activa y queda en el historial.
     const revokeUrl = `/guarderia/menores/${childId}/dietas/${dietRow.id}/revocar`;
     const revokeToken = csrf(nurseProfile.html);
@@ -1507,8 +1623,49 @@ try {
     // Los avisos de la baja programada ya se revisaron: se quitan para que HU 29 y HU 30 cuenten sólo los suyos.
     await database.execute('DELETE FROM avisos_responsable WHERE menor_id = ? AND id > ?', [childId, noticeMark.id]);
 
+    // Pertenencias semanales (min 27:40–27:55): se devuelven el viernes, o el siguiente día que asiste, desde Mis
+    // grupos; administración ve la trazabilidad de la semana. Las de la semana pasada ya debían devolverse.
+    const pendingBelongings = async () => Number((await database.execute(
+        'SELECT COUNT(*) AS n FROM pertenencias_semana WHERE menor_id = ? AND devuelto_at IS NULL', [childId]))[0][0].n);
+    const lastWeek = addDays(mondayOf(today), -7);
+    const [movedBelongings] = await database.execute(
+        'UPDATE pertenencias_semana SET semana = ? WHERE menor_id = ? AND devuelto_at IS NULL', [lastWeek, childId]);
+    if (!movedBelongings.affectedRows) {
+        await database.execute(`INSERT INTO pertenencias_semana (menor_id, semana, articulos, traido_por, traido_relacion, recibido_por)
+            VALUES (?, ?, 'cobija,sabana,ropa_cambio', 'TUTOR QA', 'MAMÁ', ?)`, [childId, lastWeek, adminUser.id]);
+    }
+    const belongingsOverview = await request(`/guarderia/pertenencias?semana=${today}`);
+    assert.equal(belongingsOverview.response.status, 200);
+    assert.match(belongingsOverview.html, new RegExp(`data-pertenencias-anterior="${childId}"`));
+    assert.match(belongingsOverview.html, new RegExp(`data-pertenencias-menor="${childId}" data-estado="sin-registro"`));
+    assert.match((await request(`/guarderia/pertenencias?semana=${lastWeek}`)).html, new RegExp(`data-pertenencias-menor="${childId}" data-estado="por-devolver"`));
+    assert.match((await request('/guarderia/cierre')).html, /data-cierre-check="pertenencias" data-estado="aviso"/);
+    cookie = secondStaffCookie;
+    assert.equal((await request('/guarderia/pertenencias')).response.status, 403, 'El responsable devuelve desde Mis grupos');
+    const returnPage = await request(`/guarderia/mis-grupos/${secondGroupId}`);
+    assert.match(returnPage.html, new RegExp(`data-devolver-pertenencias="${childId}"`));
+    const returnUrl = `/guarderia/mis-grupos/${secondGroupId}/pertenencias/${childId}/devolver`;
+    await request(returnUrl, { method: 'POST', fields: { _csrf: csrf(returnPage.html), devuelto_persona: 'tutor9' } });
+    assert.equal(await pendingBelongings(), 1, 'La devolución dice a quién se entregaron');
+    const returned = await request(returnUrl, { method: 'POST', fields: {
+        _csrf: csrf(returnPage.html), devuelto_persona: 'tutor1', devolucion_observacion: 'Sábana manchada QA'
+    } });
+    assert.equal(returned.response.status, 302);
+    assert.equal(await pendingBelongings(), 0);
+    const [[returnedRow]] = await database.execute(
+        'SELECT devuelto_en, devuelto_a, devolucion_observacion, devuelto_por FROM pertenencias_semana WHERE menor_id = ? AND semana = ?', [childId, lastWeek]);
+    assert.deepEqual([returnedRow.devuelto_en, returnedRow.devolucion_observacion, Number(returnedRow.devuelto_por)],
+        ['semana', 'SÁBANA MANCHADA QA', Number(secondStaff.id)]);
+    assert.ok(returnedRow.devuelto_a);
+    assert.doesNotMatch((await request(`/guarderia/mis-grupos/${secondGroupId}`)).html, new RegExp(`data-devolver-pertenencias="${childId}"`));
+    cookie = adminCookie;
+    // Las de esta semana siguen en la guardería: la baja exige marcarlas como devueltas al tutor del acuse.
+    await database.execute(`INSERT INTO pertenencias_semana (menor_id, semana, articulos, traido_por, traido_relacion, recibido_por)
+        VALUES (?, ?, 'cobija,sabana,ropa_cambio', 'TUTOR QA', 'MAMÁ', ?)`, [childId, mondayOf(today), adminUser.id]);
+
     // HU 29: baja con motivo y acuse; termina la inscripción, avisa al responsable sin el motivo y bloquea la recepción.
     profile7 = await request(profileUrl);
+    assert.match(profile7.html, /data-baja-pertenencias/);
     const withdrawUrl = `${profileUrl}/baja`;
     const withdrawalCount = async (id = childId) => Number((await database.execute(
         'SELECT COUNT(*) AS total FROM bajas_menor WHERE menor_id = ?', [id]))[0][0].total);
@@ -1516,10 +1673,17 @@ try {
     assert.equal(await withdrawalCount(), 0, 'Sin el acuse no hay baja');
     await request(withdrawUrl, { method: 'POST', fields: { _csrf: csrf(profile7.html), motivo_baja: 'otro', acuse_persona: 'tutor1', acuse_baja: 'on' } });
     assert.equal(await withdrawalCount(), 0, 'Otro motivo exige el detalle');
-    const withdrawn = await request(withdrawUrl, { method: 'POST', fields: {
-        _csrf: csrf(profile7.html), motivo_baja: 'preescolar', detalle_baja: 'Entra al kínder QA', acuse_persona: 'tutor1', acuse_baja: 'on'
-    } });
+    const withdrawalFields = { _csrf: csrf(profile7.html), motivo_baja: 'preescolar', detalle_baja: 'Entra al kínder QA', acuse_persona: 'tutor1', acuse_baja: 'on' };
+    await request(withdrawUrl, { method: 'POST', fields: withdrawalFields });
+    assert.equal(await withdrawalCount(), 0, 'La baja exige devolver las pertenencias que quedaban');
+    const withdrawn = await request(withdrawUrl, { method: 'POST', fields: { ...withdrawalFields, pertenencias_devueltas: 'on' } });
     assert.equal(withdrawn.response.status, 302);
+    assert.equal(await pendingBelongings(), 0);
+    const [[withdrawalBelongings]] = await database.execute(
+        'SELECT devuelto_en FROM pertenencias_semana WHERE menor_id = ? AND semana = ?', [childId, mondayOf(today)]);
+    assert.equal(withdrawalBelongings.devuelto_en, 'baja');
+    const [[leaveAfterWithdrawal]] = await database.execute('SELECT cierre FROM reposos_enfermedad WHERE id = ?', [sickLeave.id]);
+    assert.equal(leaveAfterWithdrawal.cierre, 'baja', 'La baja termina el reposo por enfermedad');
     assert.equal(await activeSchedules(), 0, 'La baja con acuse cierra la baja programada');
     assert.ok((await database.execute('SELECT baja_id FROM bajas_programadas WHERE menor_id = ? AND cancelada_at IS NULL', [childId]))[0][0].baja_id);
     const [[withdrawalRow]] = await database.execute(`
@@ -1709,7 +1873,7 @@ try {
     assert.match(ageProfile.html, /data-egreso-edad="permanencia"/);
     assert.match(ageProfile.html, /data-form-baja="egreso_edad"/);
     const ageSimulation = (date) => request(`${ageUrl}/simular`, { method: 'POST', fields: {
-        _csrf: csrf(ageProfile.html), fecha_simulada: date, hora_simulada: '08:30', portador_opcion: 'tutor1'
+        _csrf: csrf(ageProfile.html), fecha_simulada: date, hora_simulada: '08:30', portador_opcion: 'tutor1', ...BELONGINGS
     } });
     assert.match((await ageSimulation(today)).html, /se aceptaría la recepción/);
     const afterClose = await ageSimulation(addDays(cycleEndFor(today), 1));
@@ -1759,7 +1923,7 @@ try {
     assert.match(cyclePage.html, /Cambió de grupo 1 menor/);
     assert.doesNotMatch(cyclePage.html, new RegExp(`data-ciclo-menor="${babyChildId}"`));
 
-    console.log(`Smoke OK: recepción, fotos, 5 autorizados, grupos, cupo, traslado, permisos del responsable, jornada, materiales, dosis, receta, historial, dietas, alimentación, enfermería, peso y talla, y entrega del menor (${afterHours ? 'después de las 16:00' : earlyPickup ? 'salida anticipada' : 'en horario'}, restricción, aviso del tutor, devolución de medicamento y DIF), y Sprint 7 (cuotas con prórroga, baja con acuse y aviso, lista de espera, reingreso que respeta la fila y egreso por edad), documentos de inscripción, peso y talla en la entrega, baja programada y cambio de ciclo.`);
+    console.log(`Smoke OK: recepción, fotos, 5 autorizados, grupos, cupo, traslado, permisos del responsable, jornada, materiales, dosis, receta, historial, dietas, alimentación, enfermería, peso y talla, y entrega del menor (${afterHours ? 'después de las 16:00' : earlyPickup ? 'salida anticipada' : 'en horario'}, restricción, aviso del tutor, devolución de medicamento y DIF), y Sprint 7 (cuotas con prórroga, baja con acuse y aviso, lista de espera, reingreso que respeta la fila y egreso por edad), documentos de inscripción, peso y talla en la entrega, baja programada, cambio de ciclo, reposo por enfermedad (justificante, avisos, faltas y cita) y pertenencias semanales.`);
 } finally {
     // Sprint 7: lista de espera, bajas, avisos y cuotas de los menores y grupos QA (sin borrado en cascada).
     const qaGroups = [groupId, secondGroupId, babyGroupId, ageGroupId].filter(Boolean);
@@ -1770,7 +1934,8 @@ try {
         await database.execute(`DELETE FROM solicitudes_espera WHERE grupo_id IN (${marks})`, qaGroups);
     }
     for (const id of [childId, secondChildId, babyChildId, waitlistChildId, ageChildId].filter(Boolean)) {
-        for (const table of ['avisos_responsable', 'pagos_cuota', 'prorrogas_cuota', 'bajas_programadas', 'documentos_menor', 'bajas_menor']) {
+        for (const table of ['avisos_responsable', 'pagos_cuota', 'prorrogas_cuota', 'bajas_programadas', 'documentos_menor', 'bajas_menor',
+            'pertenencias_semana', 'citas_faltas', 'avisos_inasistencia', 'reposos_enfermedad']) {
             await database.execute(`DELETE FROM ${table} WHERE menor_id = ?`, [id]);
         }
     }

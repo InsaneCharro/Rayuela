@@ -144,7 +144,8 @@ export default function createRouter(pool) {
         let fechaLarga = '';
         if (usuario) {
             try {
-                const fecha = localOperationTime().date;
+                const operacion = localOperationTime();
+                const fecha = operacion.date;
                 fechaLarga = formatLongDate(fecha);
                 if (usuario.rol === 'enfermeria') {
                     [resumenEnfermeria, tablero] = await Promise.all([loadNursingSummary(pool, fecha), loadNursingOverview(pool, fecha)]);
@@ -153,7 +154,7 @@ export default function createRouter(pool) {
                 } else {
                     const [resumen, pendientes, llegadas, avisos, presencia, admin] = await Promise.all([
                         loadTodaySummary(pool, fecha), loadPendingArrivals(pool, fecha, 7), loadTodayArrivals(pool, fecha, 5),
-                        loadDayAlerts(pool, fecha), loadGroupPresence(pool, fecha),
+                        loadDayAlerts(pool, fecha, operacion.time), loadGroupPresence(pool, fecha),
                         usuario.rol === 'administrador' ? loadAdminOverview(pool, fecha) : null
                     ]);
                     resumenHoy = resumen;

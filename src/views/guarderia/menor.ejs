@@ -44,6 +44,8 @@
             <% if (!autorizados.length) { %><a class="badge aviso text-bg-danger text-decoration-none" href="#autorizados-heading">Sin personas autorizadas</a><% } %>
             <% if (necesarios) { %><a class="badge aviso text-bg-warning text-decoration-none" href="#pendientes-heading"><i class="bi bi-basket2 me-1" aria-hidden="true"></i><%= necesarios %> <%= plural(necesarios, 'pendiente necesario', 'pendientes necesarios') %></a><% } %>
             <% if (egresoEdad && !baja) { %><a class="badge aviso text-bg-<%= egresoEdad.status === 'egreso_pendiente' ? 'danger' : 'info' %> text-decoration-none" href="#continuidad-heading"><i class="bi bi-mortarboard me-1" aria-hidden="true"></i><%= egresoEdad.status === 'permanencia' ? 'Permanencia por edad' : egresoEdad.status === 'egreso_pendiente' ? 'Egreso por edad pendiente' : 'Cumple 4 en este ciclo' %></a><% } %>
+            <% if (reposo.activo) { %><a class="badge aviso text-bg-danger text-decoration-none" href="#reposo-heading" data-chip-reposo><i class="bi bi-bandaid me-1" aria-hidden="true"></i>Reposo por enfermedad desde el <%= fechaLegible(reposo.activo.inicio) %></a><% } %>
+            <% if (reposo.citaRequerida) { %><a class="badge aviso text-bg-danger text-decoration-none" href="#reposo-heading" data-chip-cita-faltas><i class="bi bi-calendar-x me-1" aria-hidden="true"></i>Cita con la familia pendiente</a><% } %>
             <% if (bajaProgramada && !baja) { %><a class="badge aviso text-bg-danger text-decoration-none" href="#continuidad-heading" data-chip-baja-programada><i class="bi bi-calendar-x me-1" aria-hidden="true"></i><%= estadoBajaProgramada.vencida ? 'Baja programada vencida' : `Baja programada: ${bajaProgramada.fecha_efectiva}` %></a><% } %>
             <% const faltanDocsHead = documentos.filter((doc) => !doc.entregado).length; if (faltanDocsHead && !baja) { %><a class="badge aviso text-bg-warning text-decoration-none" href="#documentos-heading"><i class="bi bi-folder2-open me-1" aria-hidden="true"></i>Expediente incompleto: <%= faltanDocsHead %> <%= plural(faltanDocsHead, 'documento', 'documentos') %></a><% } %>
             <% if (cuota && cuota.estado === 'adeudo' && usuarioActual.rol === 'administrador') { %><a class="badge aviso text-bg-warning text-decoration-none" href="#continuidad-heading"><i class="bi bi-cash-coin me-1" aria-hidden="true"></i>Adeudo de cuotas</a><% } %>
@@ -65,6 +67,61 @@
     <div class="alert alert-warning" role="status"><strong>El menor tiene <%= edadDias %> días de nacido.</strong> Su ficha está registrada, pero ninguna recepción puede aceptarse antes de cumplir 30 días.</div>
 <% } else { %>
     <p class="text-secondary small">La ficha registrada no equivale a una recepción aceptada. Cada intento se evalúa por separado.</p>
+<% } %>
+
+<% const esRecepcion = ['administrador', 'operador'].includes(usuarioActual.rol); const nombreUsuario = (n, a) => [n, a].filter(Boolean).join(' '); %>
+<% if (reposo.activo || reposo.citaRequerida || reposo.faltasCiclo) { %>
+    <section class="content-card p-4 mb-4" aria-labelledby="reposo-heading" data-reposo="<%= reposo.activo ? 'activo' : 'sin-reposo' %>">
+        <div class="section-heading mb-2">
+            <div class="d-flex align-items-center gap-2"><span class="dash-icon" data-tono="bad"><i class="bi bi-bandaid" aria-hidden="true"></i></span><h2 class="h5 mb-0" id="reposo-heading">Reposo por enfermedad</h2></div>
+            <span class="badge <%= reposo.faltasCiclo ? 'aviso text-bg-danger' : 'text-bg-light border' %>" data-reposo-faltas-ciclo="<%= reposo.faltasCiclo %>"><%= reposo.faltasCiclo %> <%= plural(reposo.faltasCiclo, 'falta', 'faltas') %> sin aviso en el ciclo <%= reposo.ciclo %></span>
+        </div>
+        <% if (reposo.activo) { %>
+            <p class="small mb-3">Salió por enfermedad el <strong><%= fechaLegible(reposo.activo.inicio) %></strong><%= reposo.activo.atencion_motivo ? ` (${reposo.activo.atencion_motivo.toLowerCase()})` : '' %><%= reposo.activo.familiar_avisado ? `; enfermería avisó a ${reposo.activo.familiar_avisado}` : '' %>. Para regresar debe presentar el justificante médico o el alta. La familia avisa los días que no asistirá; cada día hábil sin aviso cuenta como falta, y a la tercera falta sin aviso del ciclo administración cita a la familia antes de volver a recibirlo.</p>
+            <% if (reposo.avisos.length) { %>
+                <ul class="dash-list mb-3" data-reposo-avisos>
+                    <% for (const aviso of reposo.avisos) { %>
+                        <li class="dash-row" data-reposo-aviso="<%= aviso.id %>">
+                            <span class="dash-icon" data-tono="ok"><i class="bi bi-telephone" aria-hidden="true"></i></span>
+                            <div class="dash-main"><span class="dash-name"><%= aviso.persona_nombre %><%= aviso.persona_relacion ? ` (${aviso.persona_relacion.toLowerCase()})` : '' %> avisó: no asistirá <%= aviso.desde === aviso.hasta ? `el ${fechaLegible(aviso.desde)}` : `del ${fechaLegible(aviso.desde)} al ${fechaLegible(aviso.hasta)}` %></span><small class="d-block text-secondary"><%= mediosAviso[aviso.medio] || aviso.medio %> · registró <%= nombreUsuario(aviso.registrado_nombre, aviso.registrado_apellido) %> el <%= aviso.registrado_at %><%= aviso.observacion ? ` · ${aviso.observacion}` : '' %></small></div>
+                        </li>
+                    <% } %>
+                </ul>
+            <% } else { %><p class="small text-secondary mb-3">La familia todavía no ha avisado qué días no asistirá.</p><% } %>
+            <% if (reposo.faltas.length) { %><p class="small text-danger-emphasis mb-3" data-reposo-faltas><i class="bi bi-exclamation-circle me-1" aria-hidden="true"></i>Faltas sin aviso en este reposo: <%= reposo.faltas.map((dia) => fechaLegible(dia)).join(', ') %>.</p><% } %>
+            <% if (esRecepcion) { const av = borradorAviso || {}; %>
+                <details <%= borradorAviso ? 'open' : '' %>>
+                    <summary class="fw-semibold">Registrar aviso de la familia</summary>
+                    <form class="row g-3 mt-1" action="/guarderia/menores/<%= menor.id %>/avisos-inasistencia" method="post" data-form-aviso-inasistencia>
+                        <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+                        <div class="col-md-6"><label class="form-label" for="aviso_persona">Quién avisó</label><select class="form-select" id="aviso_persona" name="aviso_persona" required><option value="">Selecciona</option><% for (const persona of autorizados) { %><option value="<%= persona.lugar %>" <%= av.persona === persona.lugar ? 'selected' : '' %>><%= persona.etiqueta %> · <%= persona.nombre_completo %></option><% } %></select></div>
+                        <div class="col-md-6"><label class="form-label" for="aviso_medio">Por qué medio</label><select class="form-select" id="aviso_medio" name="aviso_medio" required><option value="">Selecciona</option><% for (const [clave, etiqueta] of Object.entries(mediosAviso)) { %><option value="<%= clave %>" <%= av.medio === clave ? 'selected' : '' %>><%= etiqueta %></option><% } %></select></div>
+                        <div class="col-md-3"><label class="form-label" for="aviso_desde">No asistirá desde</label><input class="form-control" id="aviso_desde" name="aviso_desde" type="date" min="<%= today > reposo.activo.inicio ? today : reposo.activo.inicio %>" value="<%= av.desde || '' %>" required></div>
+                        <div class="col-md-3"><label class="form-label" for="aviso_hasta">Hasta</label><input class="form-control" id="aviso_hasta" name="aviso_hasta" type="date" min="<%= today %>" value="<%= av.hasta || '' %>" required></div>
+                        <div class="col-md-6"><label class="form-label" for="aviso_observacion">Observación <span class="text-secondary">(opcional)</span></label><input class="form-control" id="aviso_observacion" name="aviso_observacion" maxlength="500" value="<%= av.observacion || '' %>"></div>
+                        <div class="col-12"><button class="btn btn-primary" type="submit"><i class="bi bi-telephone-inbound me-2" aria-hidden="true"></i>Registrar aviso</button></div>
+                    </form>
+                </details>
+            <% } %>
+        <% } %>
+        <% if (reposo.citaRequerida) { %>
+            <div class="alert alert-danger mt-3 mb-3" role="alert" data-reposo-cita-requerida><strong>Acumula <%= reposo.citaRequerida.faltas %> faltas sin aviso en el ciclo.</strong> La recepción no lo admite hasta que administración registre la cita con la familia<%= usuarioActual.rol === 'administrador' ? '.' : ': pasa a la familia con administración.' %></div>
+            <% if (usuarioActual.rol === 'administrador') { const ci = borradorCita || {}; %>
+                <form class="row g-3" action="/guarderia/menores/<%= menor.id %>/cita-faltas" method="post" data-form-cita-faltas>
+                    <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+                    <div class="col-md-3"><label class="form-label" for="cita_fecha">Fecha de la cita</label><input class="form-control" id="cita_fecha" name="cita_fecha" type="date" max="<%= today %>" value="<%= ci.fecha || today %>" required></div>
+                    <div class="col-md-9"><label class="form-label" for="cita_con_quien">Con quién de la familia</label><input class="form-control" id="cita_con_quien" name="cita_con_quien" maxlength="160" value="<%= ci.con_quien || '' %>" required></div>
+                    <div class="col-12"><label class="form-label" for="cita_acuerdo">Acuerdo</label><textarea class="form-control" id="cita_acuerdo" name="cita_acuerdo" rows="2" maxlength="1000" required><%= ci.acuerdo || '' %></textarea></div>
+                    <div class="col-12"><button class="btn btn-danger" type="submit"><i class="bi bi-calendar-check me-2" aria-hidden="true"></i>Registrar cita</button><small class="text-secondary ms-2">La baja programada sigue siendo decisión de administración.</small></div>
+                </form>
+            <% } %>
+        <% } else if (reposo.ultimaCita) { %>
+            <p class="small text-secondary mt-3 mb-0" data-reposo-ultima-cita>Última cita con la familia: <%= fechaLegible(reposo.ultimaCita.fecha) %> con <%= reposo.ultimaCita.con_quien %> (por <%= reposo.ultimaCita.faltas %> faltas). Acuerdo: <%= reposo.ultimaCita.acuerdo %></p>
+        <% } %>
+        <% const cerrados = reposo.reposos.filter((r) => r.fin); if (cerrados.length) { %>
+            <p class="small text-secondary mt-3 mb-0">Reposos del ciclo: <% cerrados.forEach((r, i) => { %><%= i ? ' · ' : '' %><%= fechaLegible(r.inicio) %> al <%= fechaLegible(r.fin) %> (<%= r.cierre === 'alta' ? 'regresó con justificante' : 'terminó con la baja' %><% if (r.justificante_mime && usuarioActual.rol === 'administrador') { %>, <a href="/guarderia/menores/<%= menor.id %>/reposos/<%= r.id %>/justificante" target="_blank" rel="noopener">ver justificante</a><% } %>)<% }) %>.</p>
+        <% } %>
+    </section>
 <% } %>
 
 <nav class="nav ficha-tabs" role="tablist" aria-label="Secciones de la ficha">
@@ -260,6 +317,28 @@
                     <p class="text-secondary small mb-0">No hay pendientes activos.</p>
                 <% } %>
             </div>
+        </section>
+        <section class="content-card p-4 mb-4" aria-labelledby="pertenencias-heading" data-pertenencias-ficha="<%= pertenencias.actual ? (pertenencias.actual.devuelto_at ? 'devueltas' : 'recibidas') : 'sin-registro' %>">
+            <h2 class="h5 form-step-title" id="pertenencias-heading"><span class="form-step-title__number"><i class="bi bi-backpack-fill" aria-hidden="true"></i></span>Pertenencias de la semana</h2>
+            <p class="text-secondary small">El primer día que asiste en la semana la familia trae cobija, sábana y ropa de cambio limpias (sin ellas no se recibe). El viernes, o el siguiente día que asista, la persona responsable las devuelve.</p>
+            <% if (pertenencias.historial.length) { %>
+                <ul class="dash-list">
+                    <% for (const p of pertenencias.historial) { %>
+                        <li class="dash-row align-items-start" data-pertenencias-semana-ficha="<%= p.semana %>">
+                            <div class="dash-main">
+                                <span class="dash-name">Semana del <%= fechaLegible(p.semana) %></span>
+                                <small class="d-block text-secondary"><%= etiquetaPertenencias(p.articulos, p.otro) %> · las trajo <%= p.traido_por %> · recibió <%= nombreUsuario(p.recibido_nombre, p.recibido_apellido) %> el <%= p.recibido_at %></small>
+                                <% if (p.devuelto_at) { %><small class="d-block text-secondary">Devueltas a <%= p.devuelto_a %> el <%= p.devuelto_at %><%= p.devuelto_en === 'baja' ? ' con la baja' : '' %> · registró <%= nombreUsuario(p.devuelto_nombre, p.devuelto_apellido) %><%= p.devolucion_observacion ? ` · ${p.devolucion_observacion}` : '' %></small><% } %>
+                            </div>
+                            <% if (p.devuelto_at) { %><span class="badge text-bg-secondary">Devueltas</span>
+                            <% } else if (devolucionPendiente(p)) { %><span class="badge aviso text-bg-danger">Por devolver</span>
+                            <% } else { %><span class="badge text-bg-success">En la guardería</span><% } %>
+                        </li>
+                    <% } %>
+                </ul>
+            <% } else { %>
+                <p class="text-secondary small mb-0">Todavía no hay pertenencias registradas: se registran en la primera recepción aceptada de la semana.</p>
+            <% } %>
         </section>
     </div>
 </div>

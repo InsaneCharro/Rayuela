@@ -3,6 +3,8 @@ import { addDays, ageExit, cycleLabel } from './cycle.js';
 import { loadAuthorized } from './authorized-people.js';
 import { blockedPersonIds, loadDeliveryToday, loadRestrictions } from './delivery.js';
 import { GroupAssignmentError, assertNoWaitingQueue, lockTargetGroup } from './groups.js';
+import { returnBelongings } from './belongings.js';
+import { closeOpenSickLeave } from './sick-leave.js';
 
 // Sprint 7 · HU 29 (baja), HU 30 (reingreso) y HU 33 (egreso por edad).
 // La baja tiene efecto el mismo día, termina la inscripción, bloquea nuevas recepciones y conserva todo el
@@ -38,7 +40,8 @@ export function withdrawalInput(body = {}) {
         motivo: text(body, 'motivo_baja'),
         detalle: upperText(body.detalle_baja, 1000),
         acuse_persona: text(body, 'acuse_persona'),
-        acuse_aceptado: body.acuse_baja === 'on'
+        acuse_aceptado: body.acuse_baja === 'on',
+        pertenencias_devueltas: body.pertenencias_devueltas === 'on'
     };
 }
 
@@ -47,8 +50,9 @@ export function reasonLabel(withdrawal) {
 }
 
 // Devuelve el error o null. `tutors` son los tutores vigentes de la ficha; `blockedIds` las personas con una
-// restricción vigente; `exit` es la situación de edad (HU 33) para el egreso.
-export function validateWithdrawal(data, { type, tutors = [], blockedIds = new Set(), present = false, exit = null }) {
+// restricción vigente; `exit` es la situación de edad (HU 33) para el egreso; `pendingBelongings` las semanas
+// con pertenencias sin devolver, que la baja exige entregar al tutor del acuse.
+export function validateWithdrawal(data, { type, tutors = [], blockedIds = new Set(), present = false, exit = null, pendingBelongings = 0 }) {
     if (present) return 'El menor está en la guardería: registra primero su entrega de hoy y después la baja.';
     if (type === 'baja') {
         if (!Object.hasOwn(WITHDRAWAL_REASONS, data.motivo)) return 'Selecciona el motivo de la baja.';
@@ -63,6 +67,9 @@ export function validateWithdrawal(data, { type, tutors = [], blockedIds = new S
     }
     if (blockedIds.has(Number(person.id))) {
         return `${person.nombre_completo} tiene una restricción vigente: el acuse lo acepta otro tutor.`;
+    }
+    if (pendingBelongings > 0 && !data.pertenencias_devueltas) {
+        return 'Faltan por devolver las pertenencias del menor (cobija, sábana y ropa de cambio): marca que se entregaron al tutor del acuse.';
     }
     if (!data.acuse_aceptado) {
         return 'Falta el acuse: marca la casilla con la que la familia acepta que el menor se entregó en buenas condiciones.';
@@ -140,7 +147,7 @@ export class WithdrawalError extends Error {
 
 // Registra la baja o el egreso por edad en una transacción. Devuelve el grupo que deja (para avisar de la
 // vacante a la lista de espera).
-export async function registerWithdrawal(pool, { childId, type, data, actorId, date }) {
+export async function registerWithdrawal(pool, { childId, type, data, actorId, date, at = null }) {
     const db = await pool.getConnection();
     try {
         await db.beginTransaction();
@@ -151,15 +158,17 @@ export async function registerWithdrawal(pool, { childId, type, data, actorId, d
         if (!child) throw new WithdrawalError('El menor ya no existe.');
         const [[open]] = await db.execute('SELECT id FROM bajas_menor WHERE menor_baja_activa = ? LIMIT 1', [childId]);
         if (open) throw new WithdrawalError('El menor ya está dado de baja.');
-        const [today, tutors, restrictions] = await Promise.all([
+        const [today, tutors, restrictions, [[belongings]]] = await Promise.all([
             loadDeliveryToday(db, childId, date),
             loadAuthorized(db, childId).then((rows) => rows.filter((person) => person.tipo === 'tutor')),
-            loadRestrictions(db, childId, date)
+            loadRestrictions(db, childId, date),
+            db.execute('SELECT COUNT(*) AS total FROM pertenencias_semana WHERE menor_id = ? AND devuelto_at IS NULL', [childId])
         ]);
         const exit = ageExit(child.fecha_nacimiento, date);
+        const pendingBelongings = Number(belongings.total);
         const error = validateWithdrawal(data, {
             type, tutors, blockedIds: blockedPersonIds(restrictions),
-            present: Boolean(today.reception && !today.delivery), exit
+            present: Boolean(today.reception && !today.delivery), exit, pendingBelongings
         });
         if (error) throw new WithdrawalError(error);
         const person = tutors.find((item) => item.lugar === data.acuse_persona);
@@ -189,6 +198,11 @@ export async function registerWithdrawal(pool, { childId, type, data, actorId, d
             UPDATE bajas_programadas SET baja_id = ?
             WHERE menor_id = ? AND cancelada_at IS NULL AND baja_id IS NULL
         `, [inserted.insertId, childId]);
+        // Con la baja se devuelven las pertenencias que quedaban y termina el reposo por enfermedad, si había.
+        if (pendingBelongings) {
+            await returnBelongings(db, { childId, person, observation: null, actorId, via: 'baja', at });
+        }
+        await closeOpenSickLeave(db, { childId, date, actorId, at });
         if (enrollment) {
             await notifyResponsible(db, {
                 responsibleId: enrollment.responsable_id, childId, groupId: enrollment.grupo_id, type,

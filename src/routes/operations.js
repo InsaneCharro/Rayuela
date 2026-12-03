@@ -40,10 +40,11 @@ export default function createOperationsRouter(pool, now = () => new Date()) {
 
     router.get('/cierre', async (req, res) => {
         try {
-            const today = localOperationTime(now()).date;
+            const operation = localOperationTime(now());
+            const today = operation.date;
             const requested = typeof req.query.fecha === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(req.query.fecha) ? req.query.fecha : today;
             const fecha = requested > today ? today : requested;
-            const cierre = await loadDayClosing(pool, fecha);
+            const cierre = await loadDayClosing(pool, fecha, { today, time: operation.time });
             return res.render('guarderia/cierre', {
                 title: 'Cierre del día', activePage: 'cierre', usuarioActual: req.session.usuario,
                 fecha, today, esHoy: fecha === today, fechaLarga: formatLongDate(fecha), cierre

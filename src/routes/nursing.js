@@ -12,6 +12,7 @@ import {
     EvidenceError, normalizeEvidence, receiveFile, uploadNursingEvidence
 } from '../guarderia/uploads.js';
 import { sendJournalEvidence } from './groups.js';
+import { openSickLeave } from '../guarderia/sick-leave.js';
 
 const TIME_PATTERN = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
 
@@ -280,6 +281,13 @@ export default function createNursingRouter(pool, requireCsrf, now = () => new D
                 data.decision, sendsHome ? data.familiar_avisado : null,
                 sendsHome ? `${data.aviso_hora}:00` : null, req.session.usuario.id
             ]);
+            // Reposo por enfermedad (3 dic 2026): si la familia lo recoge, para regresar necesita el justificante
+            // médico o el alta, y la familia avisa los días que no asistirá.
+            if (sendsHome) {
+                await openSickLeave(db, {
+                    childId, attentionId: inserted.insertId, date: operationalTime.date, actorId: req.session.usuario.id
+                });
+            }
             if (evidence) {
                 await db.execute(
                     'INSERT INTO enfermeria_evidencias (atencion_id, contenido, mime) VALUES (?, ?, ?)',
@@ -296,7 +304,7 @@ export default function createNursingRouter(pool, requireCsrf, now = () => new D
             }
             await db.commit();
             flash(req, 'success', sendsHome
-                ? `Atención registrada. Se avisó a ${data.familiar_avisado} para que recoja al menor.`
+                ? `Atención registrada. Se avisó a ${data.familiar_avisado} para que recoja al menor; para regresar debe traer el justificante médico o el alta.`
                 : `Atención registrada; el menor regresa a su grupo${measured ? ' con peso y talla actualizados' : ''}.`);
             return res.redirect(`/guarderia/enfermeria/menores/${childId}`);
         } catch (error) {

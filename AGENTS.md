@@ -4,7 +4,7 @@ Léela completa antes de cambiar algo. El `README.md` describe las funciones par
 
 ## El proyecto en breve
 
-Aplicación web de una guardería, proyecto escolar con entrega final del 30 de noviembre al 7 de diciembre de 2026. Cubre la recepción del menor, sus grupos, la jornada, la alimentación, la enfermería, la entrega a personas autorizadas, las bajas (inmediatas o programadas) y reingresos, la lista de espera, las cuotas, el egreso por edad, el cambio de ciclo, los documentos de inscripción, la lista de emergencia y el cierre del día. Los requisitos salen de dos audios del profesor: `REQUISITOS_RECEPCION_GUARDERIA.md` (primer audio) y `TRANSCRIPCION_GUARDERIA_2DAPARTE.md` (segundo audio, transcripción automática con errores).
+Aplicación web de una guardería, proyecto escolar con entrega final del 30 de noviembre al 7 de diciembre de 2026. Cubre la recepción del menor, sus grupos, la jornada, la alimentación, la enfermería, la entrega a personas autorizadas, las bajas (inmediatas o programadas) y reingresos, la lista de espera, las cuotas, el egreso por edad, el cambio de ciclo, los documentos de inscripción, el reposo por enfermedad (avisos de la familia, faltas sin aviso y cita), las pertenencias semanales, la lista de emergencia y el cierre del día. Los requisitos salen de dos audios del profesor: `REQUISITOS_RECEPCION_GUARDERIA.md` (primer audio) y `TRANSCRIPCION_GUARDERIA_2DAPARTE.md` (segundo audio, transcripción automática con errores).
 
 - **Pila:** Node.js 24, Express 5, MySQL 9, plantillas EJS, Bootstrap 5 servido desde `node_modules` y Docker Compose. Módulos ES (`import`).
 - **Roles:** `administrador`, `operador`, `responsable` y `enfermeria`. Los permisos se validan en el servidor.
@@ -43,11 +43,11 @@ La app de Docker y la base son una sola para todos: los contenedores tienen nomb
 
 | Agente | Tarea | Archivos principales | Docker y base |
 | --- | --- | --- | --- |
-| 1 · Programador | Recepción precargada (pendiente 3, primera parte) | `recepcion-form.ejs` y la parte de recepción de `src/routes/guarderia.js` y `src/guarderia/rules.js` | No |
-| 2 · Programador | Entrega precargada (pendiente 3, segunda parte) | `src/guarderia/delivery.js`, `src/routes/delivery.js`, `entrega.ejs` y `salida.ejs` | No |
-| 3 · Integrador | Juntar las ramas, probar todo y documentar (pendientes 1 y 2) | `scripts/smoke-guarderia.mjs`, `README.md`, `PLAN_GUARDERIA_2026-10-26.md`, el calendario en docx y esta guía | Sí, el único |
+| 1 · Programador | Recepción precargada (pendiente 2, primera parte) | `recepcion-form.ejs` y la parte de recepción de `src/routes/guarderia.js` y `src/guarderia/rules.js` | No |
+| 2 · Programador | Entrega precargada (pendiente 2, segunda parte) | `src/guarderia/delivery.js`, `src/routes/delivery.js`, `entrega.ejs` y `salida.ejs` | No |
+| 3 · Integrador | Juntar las ramas, probar todo y documentar (pendiente 1) | `scripts/smoke-guarderia.mjs`, `README.md`, `PLAN_GUARDERIA_2026-10-26.md`, el calendario en docx y esta guía | Sí, el único |
 
-Los requisitos que antes tenían los agentes 1 y 2 (documentos de inscripción, peso y talla en la entrega, bajas programadas y cambio de ciclo) ya están en `main`, con sus pruebas y su revisión en el smoke.
+Los requisitos que antes tenían los agentes 1 y 2 (documentos de inscripción, peso y talla en la entrega, bajas programadas y cambio de ciclo) ya están en `main`, con sus pruebas y su revisión en el smoke, igual que el reposo por enfermedad y las pertenencias semanales.
 
 ### Agentes 1 y 2 · programadores
 
@@ -107,17 +107,18 @@ Los requisitos que antes tenían los agentes 1 y 2 (documentos de inscripción, 
 | Documentos de inscripción | `src/routes/documents.js`, `src/guarderia/documents.js` (la lista de documentos), la pestaña Familia de `menor.ejs` |
 | Cambio de ciclo | `src/routes/cycle.js`, `src/guarderia/cycle-change.js`, `cambio-ciclo.ejs`; el ciclo y la permanencia en `src/guarderia/cycle.js` |
 | Credencial con QR y lector | `src/routes/credentials.js`, `src/public/js/lector-credencial.js`, `src/views/guarderia/credencial.ejs` |
+| Reposo por enfermedad: avisos de la familia, faltas sin aviso y cita | `src/routes/sick-leave.js`, `src/guarderia/sick-leave.js`; se abre en `src/routes/nursing.js` y se cierra en la recepción o la baja |
+| Pertenencias semanales | `src/routes/belongings.js` (vista de la semana), `src/guarderia/belongings.js`, la devolución en `src/routes/groups.js` y `_pertenencias-devolucion.ejs`, `pertenencias.ejs` |
 | Bajas (inmediatas y programadas), lista de espera y cuotas | `src/routes/withdrawals.js`, `waitlist.js`, `fees.js` y sus módulos en `src/guarderia/`; `_continuidad.ejs`, `bajas.ejs` |
 | Esquema de la base | `src/guarderia/schema.js` |
 
 ## Pendientes para terminar
 
-Por prioridad. Los minutos remiten al segundo audio salvo que se indique otra cosa. Ya están hechos los cuatro requisitos que faltaban de los audios: documentos de inscripción (35:04–35:24), peso y talla en el resumen de la entrega (13:56–14:01), bajas programadas con 15 días de aviso (28:02–28:39) y el asistente de cambio de ciclo (03:45–04:17 y 28:46–29:10).
+Por prioridad. Los minutos remiten al segundo audio salvo que se indique otra cosa. Ya están hechos los requisitos que faltaban de los audios: documentos de inscripción (35:04–35:24), peso y talla en el resumen de la entrega (13:56–14:01), bajas programadas con 15 días de aviso (28:02–28:39), el asistente de cambio de ciclo (03:45–04:17 y 28:46–29:10) y, con las reglas que confirmó el usuario el 3 de diciembre, el reposo por enfermedad con aviso de inasistencia (12:21–12:31) y las pertenencias semanales (27:40–27:55).
 
-1. **Confirmar con el profesor antes de programar** (integrador): el aviso de inasistencia de la familia (12:21–12:31) y las pertenencias semanales que se llevan el lunes y se devuelven el viernes (27:40–27:55, transcripción dudosa).
-2. **Documentos de la entrega** (integrador): `PLAN_GUARDERIA_2026-10-26.md` y el calendario en docx todavía no incluyen la lista de emergencia, el cierre del día, los documentos de inscripción, el peso y la talla en la entrega, las bajas programadas ni el cambio de ciclo.
-3. **Recepción y entrega precargadas** (agentes 1 y 2): proponer a quien suele traer al menor y los materiales de siempre; abrir la entrega con el tutor elegido.
-4. **Después de la entrega:**
+1. **Documentos de la entrega** (integrador): `PLAN_GUARDERIA_2026-10-26.md` y el calendario en docx todavía no incluyen la lista de emergencia, el cierre del día, los documentos de inscripción, el peso y la talla en la entrega, las bajas programadas, el cambio de ciclo, el reposo por enfermedad ni las pertenencias semanales.
+2. **Recepción y entrega precargadas** (agentes 1 y 2): proponer a quien suele traer al menor y los materiales de siempre; abrir la entrega con el tutor elegido.
+3. **Después de la entrega:**
    - un `docker-compose.dev.yml` que monte `src/` para no reconstruir en cada cambio;
    - una imagen reproducible con `npm ci` y el lockfile;
    - dividir `src/routes/guarderia.js`;

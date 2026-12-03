@@ -70,7 +70,11 @@
         <% const avisos = [
             t.avisos.recoger && { icono: 'bandaid', tono: 'bad', texto: `Enfermería pidió que recojan a ${t.avisos.recoger} ${plural(t.avisos.recoger, 'menor', 'menores')}.`, enlace: '/guarderia/salida', accion: 'Ver salida' },
             t.avisos.dietas && { icono: 'egg-fried', tono: 'pend', texto: `${t.avisos.dietas} ${plural(t.avisos.dietas, 'presente tiene', 'presentes tienen')} dieta especial hoy.`, enlace: '/guarderia/dietas', accion: 'Ver dietas' },
-            t.avisos.sinGrupo && { icono: 'person-exclamation', tono: 'off', texto: `${t.avisos.sinGrupo} ${plural(t.avisos.sinGrupo, 'ficha sin grupo no puede', 'fichas sin grupo no pueden')} recibirse.`, enlace: esAdmin ? '/guarderia/grupos' : '/guarderia', accion: esAdmin ? 'Salas y grupos' : 'Ver lista' }
+            t.avisos.sinGrupo && { icono: 'person-exclamation', tono: 'off', texto: `${t.avisos.sinGrupo} ${plural(t.avisos.sinGrupo, 'ficha sin grupo no puede', 'fichas sin grupo no pueden')} recibirse.`, enlace: esAdmin ? '/guarderia/grupos' : '/guarderia', accion: esAdmin ? 'Salas y grupos' : 'Ver lista' },
+            t.avisos.faltasHoy && { icono: 'telephone-x', tono: 'bad', texto: `${t.avisos.faltasHoy} ${plural(t.avisos.faltasHoy, 'menor en reposo faltó', 'menores en reposo faltaron')} hoy sin aviso de la familia.`, enlace: '/guarderia/cierre', accion: 'Ver cierre' },
+            t.avisos.citas.length && { icono: 'calendar-x', tono: 'bad', texto: t.avisos.citas.length === 1 ? `${t.avisos.citas[0].nombre} ${t.avisos.citas[0].apellidos} acumula ${t.avisos.citas[0].faltas} faltas sin aviso: no se recibe hasta registrar la cita con la familia.` : `${t.avisos.citas.length} menores acumulan tres o más faltas sin aviso: no se reciben hasta registrar la cita con la familia.`, enlace: `/guarderia/menores/${t.avisos.citas[0].menor_id}#reposo-heading`, accion: 'Ver ficha' },
+            t.avisos.reposo && { icono: 'bandaid', tono: 'pend', texto: `${t.avisos.reposo} ${plural(t.avisos.reposo, 'menor está', 'menores están')} en reposo por enfermedad: para regresar traen el justificante médico o el alta.`, enlace: '/guarderia', accion: 'Ver lista' },
+            t.avisos.pertenencias && { icono: 'backpack', tono: 'pend', texto: `${t.avisos.pertenencias} ${plural(t.avisos.pertenencias, 'menor tiene', 'menores tienen')} pertenencias por devolver.`, enlace: '/guarderia/pertenencias', accion: 'Ver pertenencias' },
         ].filter(Boolean); %>
         <% if (avisos.length) { %>
             <ul class="dash-list">
