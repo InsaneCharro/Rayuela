@@ -66,6 +66,9 @@ import {
     BELONGING_ITEMS, itemsLabel, loadBelongingsHistory, loadPendingBelongings, loadWeekBelongings,
     missingBelongings, mondayOf, returnDue, saveBelongingsReceipt
 } from '../guarderia/belongings.js';
+import {
+    carrierPreset, loadPreviousBelongings, loadRecentCarriers, usualBelongings, usualCarrier
+} from '../guarderia/preload.js';
 
 const EMPTY_CHILD = {
     nombre: '', apellido_paterno: '', apellido_materno: '', fecha_nacimiento: '',
@@ -236,12 +239,13 @@ async function loadRecentPrescription(db, id, date) {
 async function loadReceptionContext(db, id, date, time = '00:00:00') {
     const semana = mondayOf(date);
     const [pendientes, ultimaLesion, recetaPrevia, inscripcion, suministros, autorizados, baja, cuotas, [[nacimiento]],
-        reposo, registroSemana, pendientesPertenencias] = await Promise.all([
+        reposo, registroSemana, pendientesPertenencias, visitas, semanaAnterior] = await Promise.all([
         loadPending(db, id), loadLastInjury(db, id), loadRecentPrescription(db, id, date),
         loadActiveEnrollment(db, id), loadSupplies(db, id), loadAuthorized(db, id),
         loadBlockingWithdrawal(db, id, date), loadFeeSummaries(db, [id], date),
         db.execute("SELECT DATE_FORMAT(fecha_nacimiento, '%Y-%m-%d') AS fecha FROM menores WHERE id = ?", [id]),
-        loadSickLeaveState(db, id, date, time), loadWeekBelongings(db, id, semana), loadPendingBelongings(db, [id])
+        loadSickLeaveState(db, id, date, time), loadWeekBelongings(db, id, semana), loadPendingBelongings(db, [id]),
+        loadRecentCarriers(db, id), loadPreviousBelongings(db, id, semana)
     ]);
     return {
         pendientes, ultimaLesion, recetaPrevia, inscripcion, suministros, autorizados, baja,
@@ -252,8 +256,16 @@ async function loadReceptionContext(db, id, date, time = '00:00:00') {
             semana, registro: registroSemana,
             anteriores: (pendientesPertenencias.get(String(id)) || []).filter((row) => row.semana < semana)
         },
-        articulosPertenencia: BELONGING_ITEMS
+        articulosPertenencia: BELONGING_ITEMS,
+        // Precarga: quien suele traerlo y, si toca traerlas, las pertenencias de la última semana registrada.
+        propuestaPortador: usualCarrier(visitas, autorizados),
+        pertenenciasHabituales: registroSemana ? null : usualBelongings(semanaAnterior)
     };
+}
+
+// Formulario nuevo de recepción con quien suele traer al menor ya seleccionado.
+function preloadedReceptionForm(context) {
+    return { ...receptionForm(), ...carrierPreset(context.propuestaPortador) };
 }
 
 // Lo que la regla de recepción necesita del reposo y de las pertenencias de la semana.
@@ -1006,7 +1018,7 @@ export default function createGuarderiaRouter(pool, requireCsrf, { now = () => n
             return res.render('guarderia/recepcion-form', {
                 title: 'Nueva recepción', activePage: 'guarderia',
                 usuarioActual: req.session.usuario, menor, ...context,
-                operacion, datos: receptionForm(), error: null,
+                operacion, datos: preloadedReceptionForm(context), error: null,
                 modoSimulacion: false, resultado: null
             });
         } catch (error) {
@@ -1026,7 +1038,7 @@ export default function createGuarderiaRouter(pool, requireCsrf, { now = () => n
             return res.render('guarderia/recepcion-form', {
                 title: 'Simular recepción', activePage: 'guarderia',
                 usuarioActual: req.session.usuario, menor, ...context,
-                operacion, datos: receptionForm(), error: null,
+                operacion, datos: preloadedReceptionForm(context), error: null,
                 modoSimulacion: true, resultado: null
             });
         } catch (error) {

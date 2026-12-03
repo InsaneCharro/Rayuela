@@ -698,6 +698,19 @@ try {
     const validTo = end.toISOString().slice(0, 10);
     const medicalForm = await request(`/guarderia/menores/${childId}/recepciones/nueva`);
     if (firstReceptionAccepted) assert.match(medicalForm.html, /data-recepcion-pertenencias="recibidas"/, 'Las pertenencias se piden una vez por semana');
+    // Recepción precargada: propone (y deja seleccionada) a quien lo trajo en las visitas recientes.
+    assert.match(medicalForm.html, /data-recepcion-propuesta="tutor1"/);
+    assert.match(medicalForm.html, /id="portador_tutor1" value="tutor1" checked/);
+    assert.match(medicalForm.html, /La última vez lo trajo <strong>ANA LÓPEZ GARCÍA<\/strong>/);
+    if (firstReceptionAccepted) {
+        // La semana siguiente ofrece marcar de un clic las pertenencias de siempre, sin marcarlas solas.
+        const nextWeek = await request(`/guarderia/menores/${childId}/simular`, { method: 'POST', fields: {
+            _csrf: csrf(medicalForm.html), fecha_simulada: addDays(today, 7), hora_simulada: '08:30', portador_opcion: 'tutor1'
+        } });
+        assert.match(nextWeek.html, new RegExp(`data-pertenencias-habituales="${mondayOf(today)}"`));
+        assert.match(nextWeek.html, /data-articulos="cobija,sabana,ropa_cambio" data-otro="PELUCHE QA"/);
+        assert.doesNotMatch(nextWeek.html, /id="pertenencia_cobija" name="pertenencias" type="checkbox" value="cobija" checked/);
+    }
     const medicalAttempt = await request(`/guarderia/menores/${childId}/recepciones`, {
         method: 'POST',
         fields: {
@@ -1226,6 +1239,9 @@ try {
     assert.match(exitList.html, new RegExp(`data-salida="${babyChildId}"`));
     assert.match(exitList.html, /Enfermería pidió que lo recojan/);
     assert.match(exitList.html, /Devolver medicamento/);
+    // Entrega precargada: un botón por cada persona que hoy puede recogerlo (un ayudante sólo con aviso del tutor).
+    assert.match(exitList.html, new RegExp(`href="/guarderia/menores/${childId}/entrega\\?receptor=tutor1" data-entregar-a="tutor1"`));
+    assert.doesNotMatch(exitList.html, new RegExp(`/guarderia/menores/${childId}/entrega\\?receptor=ayudante3"`));
     // Lista de emergencia: los presentes con su grupo para todo el personal; cada responsable ve sólo sus grupos.
     const emergencyList = await request('/guarderia/emergencia');
     assert.equal(emergencyList.response.status, 200);
@@ -1291,6 +1307,16 @@ try {
     }
     // Peso y talla medidos hoy, con la diferencia respecto a la medición anterior (segundo audio, min 13:56–14:01).
     assert.match(deliveryPage.html, /Pesó 12\.60 kg y midió 88\.9 cm \(\+0\.20 kg y \+0\.4 cm desde la medición anterior\)/);
+    // Entrega precargada: sin entregas anteriores ni aviso no propone a nadie; la persona elegida en la salida queda
+    // seleccionada, salvo que tenga una restricción vigente.
+    assert.doesNotMatch(deliveryPage.html, /data-entrega-propuesta=/);
+    const chosenPage = await request(`${deliveryUrl}?receptor=tutor1`);
+    assert.match(chosenPage.html, /data-entrega-propuesta="tutor1" data-motivo="salida"/);
+    assert.match(chosenPage.html, /id="receptor_tutor1" value="tutor1" checked/);
+    assert.match(chosenPage.html, /Elegiste en la salida a <strong>ANA LÓPEZ GARCÍA<\/strong>/);
+    const restrictedChoice = await request(`${deliveryUrl}?receptor=tutor2`);
+    assert.doesNotMatch(restrictedChoice.html, /data-entrega-propuesta=/);
+    assert.doesNotMatch(restrictedChoice.html, /id="receptor_tutor2" value="tutor2" checked/);
 
     // HU 28: después de las 16:00 se documenta primero el retraso; avisado y justificado usa 1 de 3 oportunidades.
     if (afterHours) {
@@ -1323,7 +1349,14 @@ try {
     assert.equal(await countRows('avisos_recogida'), 0, 'Un tutor con restricción no autoriza a un ayudante');
     await request(noticeUrl, { method: 'POST', fields: { ...noticeFields, aviso_tutor: 'tutor1' } });
     assert.equal(await countRows('avisos_recogida'), 1);
-    assert.match((await request(deliveryUrl)).html, /Hoy recoge: PEDRO GIL/);
+    const noticedPage = await request(deliveryUrl);
+    assert.match(noticedPage.html, /Hoy recoge: PEDRO GIL/);
+    // Con el aviso del tutor, la entrega abre con ese ayudante y la salida lo ofrece primero.
+    assert.match(noticedPage.html, /data-entrega-propuesta="ayudante3" data-motivo="aviso"/);
+    assert.match(noticedPage.html, /id="receptor_ayudante3" value="ayudante3" checked/);
+    const noticedExit = await request('/guarderia/salida');
+    assert.match(noticedExit.html, new RegExp(`/guarderia/menores/${childId}/entrega\\?receptor=ayudante3" data-entregar-a="ayudante3" data-propuesta`));
+    assert.doesNotMatch(noticedExit.html, new RegExp(`/guarderia/menores/${childId}/entrega\\?receptor=tutor2"`), 'Con restricción vigente no se ofrece');
     assert.match((await deliver({ receptor: 'ayudante2' })).html, /lo recoge PEDRO GIL; a nadie más se le entrega/);
 
     // HU 25 y 26: sin avisos comunicados, devolución de medicamento y acuse no se entrega.
@@ -1923,7 +1956,7 @@ try {
     assert.match(cyclePage.html, /Cambió de grupo 1 menor/);
     assert.doesNotMatch(cyclePage.html, new RegExp(`data-ciclo-menor="${babyChildId}"`));
 
-    console.log(`Smoke OK: recepción, fotos, 5 autorizados, grupos, cupo, traslado, permisos del responsable, jornada, materiales, dosis, receta, historial, dietas, alimentación, enfermería, peso y talla, y entrega del menor (${afterHours ? 'después de las 16:00' : earlyPickup ? 'salida anticipada' : 'en horario'}, restricción, aviso del tutor, devolución de medicamento y DIF), y Sprint 7 (cuotas con prórroga, baja con acuse y aviso, lista de espera, reingreso que respeta la fila y egreso por edad), documentos de inscripción, peso y talla en la entrega, baja programada, cambio de ciclo, reposo por enfermedad (justificante, avisos, faltas y cita) y pertenencias semanales.`);
+    console.log(`Smoke OK: recepción, fotos, 5 autorizados, grupos, cupo, traslado, permisos del responsable, jornada, materiales, dosis, receta, historial, dietas, alimentación, enfermería, peso y talla, y entrega del menor (${afterHours ? 'después de las 16:00' : earlyPickup ? 'salida anticipada' : 'en horario'}, restricción, aviso del tutor, devolución de medicamento y DIF), y Sprint 7 (cuotas con prórroga, baja con acuse y aviso, lista de espera, reingreso que respeta la fila y egreso por edad), documentos de inscripción, peso y talla en la entrega, baja programada, cambio de ciclo, reposo por enfermedad (justificante, avisos, faltas y cita), pertenencias semanales y recepción y entrega precargadas.`);
 } finally {
     // Sprint 7: lista de espera, bajas, avisos y cuotas de los menores y grupos QA (sin borrado en cascada).
     const qaGroups = [groupId, secondGroupId, babyGroupId, ageGroupId].filter(Boolean);

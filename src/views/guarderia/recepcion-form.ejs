@@ -93,6 +93,13 @@
             <p class="small mb-0"><i class="bi bi-check-circle-fill text-success me-1" aria-hidden="true"></i>Ya se recibieron esta semana: <strong><%= etiquetaPertenencias(pertenencias.registro.articulos, pertenencias.registro.otro) %></strong>. Las trajo <%= pertenencias.registro.traido_por %> el <%= pertenencias.registro.recibido_at %>.</p>
         <% } else { %>
             <p class="text-secondary small">Es el primer día que asiste en la semana del <%= fechaLegible(pertenencias.semana) %>: la familia trae cobija, sábana y ropa de cambio limpias. Sin ellas la recepción se rechaza. <%= modoSimulacion ? 'En la simulación no se registran.' : 'Quedan registradas con quien lo lleva si la recepción se acepta.' %></p>
+            <% if (pertenenciasHabituales) { %>
+                <div class="precarga-nota d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3" data-pertenencias-habituales="<%= pertenenciasHabituales.semana %>">
+                    <span class="small"><i class="bi bi-stars me-1" aria-hidden="true"></i>Lo de siempre (semana del <%= fechaLegible(pertenenciasHabituales.semana) %>): <strong><%= etiquetaPertenencias(pertenenciasHabituales.articulos, pertenenciasHabituales.otro) %></strong></span>
+                    <button class="btn btn-sm btn-outline-primary" id="pertenencias-de-siempre" type="button" data-articulos="<%= pertenenciasHabituales.articulos.join(',') %>" data-otro="<%= pertenenciasHabituales.otro %>">Trae lo de siempre</button>
+                    <span class="small text-secondary w-100" id="pertenencias-de-siempre-aviso" role="status"></span>
+                </div>
+            <% } %>
             <div class="material-check-list">
                 <% for (const [clave, etiqueta] of Object.entries(articulosPertenencia)) { %>
                     <label class="material-check-row" for="pertenencia_<%= clave %>">
@@ -112,6 +119,9 @@
     <section class="content-card p-4 mb-4" aria-labelledby="portador-heading">
         <h2 class="h5 form-step-title" id="portador-heading"><span class="form-step-title__number">1</span>Persona que lo lleva</h2>
         <p class="text-secondary small">Elige a quien lo trae. Los tutores y ayudantes registrados en la ficha aparecen aquí; cualquier otra persona también puede llevarlo.</p>
+        <% if (propuestaPortador) { const opcionPropuesta = propuestaPortador.lugar || 'otro'; %>
+            <p class="precarga-nota small" data-recepcion-propuesta="<%= opcionPropuesta %>"><i class="bi bi-stars me-1" aria-hidden="true"></i><%= propuestaPortador.de === 1 ? 'La última vez lo trajo' : 'Suele traerlo' %> <strong><%= propuestaPortador.nombre %></strong><%= propuestaPortador.relacion ? ` (${propuestaPortador.relacion.toLowerCase()})` : '' %><%= propuestaPortador.de > 1 ? `: lo trajo en ${propuestaPortador.veces} de las últimas ${propuestaPortador.de} visitas` : '' %>.<%= datos.portador_opcion === opcionPropuesta ? ' Ya quedó seleccionado; cámbialo si hoy lo trae otra persona.' : '' %></p>
+        <% } %>
         <% const portadoresRegistrados = autorizados.map((persona) => ({
             codigo: persona.lugar,
             etiqueta: `${persona.etiqueta}${persona.relacion ? ` · ${persona.relacion}` : ''}`,

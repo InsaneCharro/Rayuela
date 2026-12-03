@@ -41,8 +41,18 @@
                                 <% if (Number(menor.restriccion_vigente)) { %><span class="badge text-bg-danger"><i class="bi bi-slash-circle me-1" aria-hidden="true"></i>Restricción vigente</span><% } %>
                                 <% if (menor.tardia_id) { %><span class="badge text-bg-danger">Recogida tardía<%= menor.oportunidad_numero ? ` · oportunidad ${menor.oportunidad_numero}` : ' · reporte' %><%= Number(menor.canalizar_dif) ? ' · DIF' : '' %></span><% } %>
                             </div>
+                            <% if (menor.recoger.propuesta?.motivo === 'costumbre') { %><small class="d-block text-secondary mt-1" data-salida-propuesta="<%= menor.recoger.propuesta.lugar %>"><i class="bi bi-stars me-1" aria-hidden="true"></i>Suele recogerlo <%= menor.recoger.propuesta.nombre %></small><% } %>
                         </div>
-                        <div class="d-flex gap-2"><a class="btn btn-sm btn-outline-primary" href="/guarderia/menores/<%= menor.id %>">Ficha</a><a class="btn btn-sm btn-primary" href="/guarderia/menores/<%= menor.id %>/entrega">Entregar <i class="bi bi-arrow-right ms-1" aria-hidden="true"></i></a></div>
+                        <div class="d-flex flex-wrap gap-2 justify-content-end" data-entregar-opciones>
+                            <a class="btn btn-sm btn-outline-primary" href="/guarderia/menores/<%= menor.id %>">Ficha</a>
+                            <% if (menor.recoger.personas.length) { %>
+                                <% for (const persona of menor.recoger.personas) { %>
+                                    <a class="btn btn-sm <%= persona.propuesta ? 'btn-primary' : 'btn-outline-primary' %>" href="/guarderia/menores/<%= menor.id %>/entrega?receptor=<%= persona.lugar %>" data-entregar-a="<%= persona.lugar %>"<%- persona.propuesta ? ' data-propuesta' : '' %>>Entregar a <%= persona.nombre || persona.nombre_completo %><%= persona.relacion ? ` (${persona.relacion.toLowerCase()})` : '' %></a>
+                                <% } %>
+                            <% } else { %>
+                                <a class="btn btn-sm btn-primary" href="/guarderia/menores/<%= menor.id %>/entrega">Entregar <i class="bi bi-arrow-right ms-1" aria-hidden="true"></i></a>
+                            <% } %>
+                        </div>
                     </div>
                 </article>
             <% } %>

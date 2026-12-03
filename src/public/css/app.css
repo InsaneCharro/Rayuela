@@ -1834,3 +1834,7 @@ a.dash-name:hover { text-decoration: underline; text-decoration-color: var(--cha
 .doc-file { max-width: 15rem; }
 /* El nombre del documento ocupa al menos 14rem: en pantallas angostas todos los controles bajan a su propio renglón. */
 .doc-row > .dash-main { flex: 1 1 14rem; }
+
+/* Recepción y entrega precargadas: la propuesta (quien suele traerlo o recogerlo, lo de siempre) se marca con
+   un renglón de gis azul para que el personal sepa que es una sugerencia que debe confirmar. */
+.precarga-nota { border-left: 4px solid var(--chalk-blue); background: var(--surface-2); padding: .5rem .75rem; border-radius: 0 .5rem .5rem 0; }

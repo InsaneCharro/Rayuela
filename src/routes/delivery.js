@@ -8,6 +8,7 @@ import {
     usedLateOpportunities, validateLatePickup, validateNotice, validateRestriction
 } from '../guarderia/delivery.js';
 import { loadActiveEnrollment } from '../guarderia/groups.js';
+import { chosenReceiver, loadPickupOptions, loadRecentReceivers, usualReceiver } from '../guarderia/preload.js';
 import { formatLongDate } from '../guarderia/today.js';
 import {
     EvidenceError, normalizeEvidence, receiveFile, uploadRestrictionDocument
@@ -157,9 +158,12 @@ export default function createDeliveryRouter(pool, requireCsrf, now = () => new 
             `, [date, date, date, date, date, date, date]);
             const message = req.session.flash || null;
             delete req.session.flash;
+            // Precarga: cada menor por entregar abre la entrega con la persona elegida (la propuesta primero).
+            const pending = rows.filter((row) => !row.entrega_id);
+            const pickup = await loadPickupOptions(pool, pending.map((row) => row.id), date);
             return res.render('guarderia/salida', {
                 title: 'Salida de hoy', activePage: 'salida', usuarioActual: req.session.usuario,
-                porEntregar: rows.filter((row) => !row.entrega_id),
+                porEntregar: pending.map((row) => ({ ...row, recoger: pickup.get(String(row.id)) || { personas: [], propuesta: null } })),
                 entregados: rows.filter((row) => row.entrega_id)
                     .sort((a, b) => b.hora_entrega.localeCompare(a.hora_entrega)),
                 ventanaActual: pickupWindow(operation.time),
@@ -172,14 +176,21 @@ export default function createDeliveryRouter(pool, requireCsrf, now = () => new 
         }
     });
 
-    async function renderDelivery(req, res, childId, { status = 200, datos = null, errores = [] } = {}) {
+    // `elegido`: el lugar de la persona elegida en la salida (`?receptor=`). Sin datos enviados, la entrega abre
+    // precargada con esa persona, con el ayudante que avisó el tutor o con quien suele recogerlo.
+    async function renderDelivery(req, res, childId, { status = 200, datos = null, errores = [], elegido = null } = {}) {
         const operation = localOperationTime(now());
         const menor = await loadChildBasics(pool, childId);
         if (!menor) return res.status(404).send('Menor no encontrado.');
-        const [context, inscripcion] = await Promise.all([
+        const [context, inscripcion, recientes] = await Promise.all([
             loadDeliveryContext(pool, childId, operation),
-            loadActiveEnrollment(pool, childId)
+            loadActiveEnrollment(pool, childId),
+            datos ? [] : loadRecentReceivers(pool, childId)
         ]);
+        const pickupContext = { blockedIds: context.bloqueados, notice: context.avisoVigente };
+        const propuestaEntrega = datos || context.salida.delivery ? null
+            : chosenReceiver(elegido, context.autorizados, pickupContext)
+                || usualReceiver(recientes, context.autorizados, pickupContext);
         const borradorTardia = req.session.formTardia?.menorId === childId ? req.session.formTardia.data : null;
         delete req.session.formTardia;
         const message = req.session.flash || null;
@@ -187,7 +198,8 @@ export default function createDeliveryRouter(pool, requireCsrf, now = () => new 
         return res.status(status).render('guarderia/entrega', {
             title: `Entrega · ${menor.nombre} ${menor.apellidos}`, activePage: 'salida',
             usuarioActual: req.session.usuario, menor, inscripcion, ...context,
-            datos: datos || deliveryInput(), errores, borradorTardia,
+            datos: datos || { ...deliveryInput(), receptor: propuestaEntrega?.lugar || '' }, errores, borradorTardia,
+            propuestaEntrega,
             operacion: { date: operation.date, time: operation.time.slice(0, 5) },
             edadTexto: ageLabel(menor.fecha_nacimiento, operation.date), flash: message
         });
@@ -225,7 +237,7 @@ export default function createDeliveryRouter(pool, requireCsrf, now = () => new 
         const childId = positiveId(req.params.id);
         if (!childId) return res.status(404).send('Menor no encontrado.');
         try {
-            return await renderDelivery(req, res, childId);
+            return await renderDelivery(req, res, childId, { elegido: req.query.receptor });
         } catch (error) {
             console.error('Error al preparar la entrega:', error);
             return res.status(500).send('No fue posible preparar la entrega.');

@@ -109,6 +109,9 @@
         <section class="content-card p-4 mb-4" aria-labelledby="receptor-heading">
             <h2 class="h5 form-step-title" id="receptor-heading"><span class="form-step-title__number">1</span>¿Quién lo recoge?</h2>
             <p class="text-secondary small">Sólo se entrega a una persona autorizada de la ficha. Revisa su identificación oficial antes de entregarlo.</p>
+            <% if (propuestaEntrega) { %>
+                <p class="precarga-nota small" data-entrega-propuesta="<%= propuestaEntrega.lugar %>" data-motivo="<%= propuestaEntrega.motivo %>"><i class="bi bi-stars me-1" aria-hidden="true"></i><% if (propuestaEntrega.motivo === 'salida') { %>Elegiste en la salida a <strong><%= propuestaEntrega.nombre %></strong>.<% } else if (propuestaEntrega.motivo === 'aviso') { %>Hoy recoge <strong><%= propuestaEntrega.nombre %></strong>, según el aviso del tutor.<% } else if (propuestaEntrega.de === 1) { %>La última vez lo recogió <strong><%= propuestaEntrega.nombre %></strong>.<% } else { %>Suele recogerlo <strong><%= propuestaEntrega.nombre %></strong>: lo recogió en <%= propuestaEntrega.veces %> de las últimas <%= propuestaEntrega.de %> entregas.<% } %> Ya quedó seleccionado; cámbialo si llega otra persona autorizada.</p>
+            <% } %>
             <% if (!autorizados.length && !tardia?.canalizar_dif) { %><div class="alert alert-warning small">La ficha no tiene personas autorizadas. Agrégalas desde Editar ficha antes de entregar al menor.</div><% } %>
             <fieldset>
                 <legend class="visually-hidden">Persona que recoge</legend>

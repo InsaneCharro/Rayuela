@@ -43,15 +43,15 @@ La app de Docker y la base son una sola para todos: los contenedores tienen nomb
 
 | Agente | Tarea | Archivos principales | Docker y base |
 | --- | --- | --- | --- |
-| 1 · Programador | Recepción precargada (pendiente 2, primera parte) | `recepcion-form.ejs` y la parte de recepción de `src/routes/guarderia.js` y `src/guarderia/rules.js` | No |
-| 2 · Programador | Entrega precargada (pendiente 2, segunda parte) | `src/guarderia/delivery.js`, `src/routes/delivery.js`, `entrega.ejs` y `salida.ejs` | No |
+| 1 · Programador | Sin pieza asignada: tomará una de «Después de la entrega» (pendiente 2) cuando el usuario la pida | Los de esa pieza | No |
+| 2 · Programador | Sin pieza asignada: tomará otra de «Después de la entrega» (pendiente 2), en archivos distintos a los del agente 1 | Los de esa pieza | No |
 | 3 · Integrador | Juntar las ramas, probar todo y documentar (pendiente 1) | `scripts/smoke-guarderia.mjs`, `README.md`, `PLAN_GUARDERIA_2026-10-26.md`, el calendario en docx y esta guía | Sí, el único |
 
-Los requisitos que antes tenían los agentes 1 y 2 (documentos de inscripción, peso y talla en la entrega, bajas programadas y cambio de ciclo) ya están en `main`, con sus pruebas y su revisión en el smoke, igual que el reposo por enfermedad y las pertenencias semanales.
+Los requisitos que antes tenían los agentes 1 y 2 (documentos de inscripción, peso y talla en la entrega, bajas programadas y cambio de ciclo) ya están en `main`, con sus pruebas y su revisión en el smoke, igual que el reposo por enfermedad, las pertenencias semanales y la recepción y entrega precargadas.
 
 ### Agentes 1 y 2 · programadores
 
-- Trabajan en su propia rama a partir de `main`: `feat/recepcion-precargada` y `feat/entrega-precargada`.
+- Trabajan en su propia rama a partir de `main`, con el nombre de su pieza (por ejemplo, `feat/compose-dev`).
 - Sólo corren `npm test` y escriben pruebas en `test/` para cada regla nueva.
 - **Nunca** ejecutan `docker`, `npm run smoke:guarderia`, `npm run respaldo` ni scripts que se conecten a la base. Tampoco copian ni crean `.env`: no lo necesitan.
 - Si su cambio agrega tablas, columnas o índices, lo escriben en `src/guarderia/schema.js` (idempotente) y avisan al integrador; no lo aplican ellos.
@@ -103,6 +103,7 @@ Los requisitos que antes tenían los agentes 1 y 2 (documentos de inscripción, 
 | Grupos, jornada y Mis grupos | `src/routes/groups.js`, `src/guarderia/groups.js`, `journal.js`, `supplies.js` |
 | Alimentación, dietas y enfermería | `src/routes/diets.js`, `src/routes/nursing.js`, `src/guarderia/feeding.js`, `diets.js`, `nursing.js` |
 | Salida, entrega e historial de entregas (con el peso y la talla del día) | `src/routes/delivery.js`, `src/guarderia/delivery.js`, `src/views/guarderia/entrega*.ejs`, `salida.ejs` |
+| Recepción y entrega precargadas: quién suele traerlo o recogerlo y las pertenencias de siempre | `src/guarderia/preload.js`; se usa en `loadReceptionContext` (`src/routes/guarderia.js`), en `src/routes/delivery.js` y en `src/public/js/guarderia-recepcion.js` |
 | Lista de emergencia y cierre del día | `src/routes/operations.js`, `src/guarderia/operations.js`, `emergencia.ejs`, `cierre.ejs` |
 | Documentos de inscripción | `src/routes/documents.js`, `src/guarderia/documents.js` (la lista de documentos), la pestaña Familia de `menor.ejs` |
 | Cambio de ciclo | `src/routes/cycle.js`, `src/guarderia/cycle-change.js`, `cambio-ciclo.ejs`; el ciclo y la permanencia en `src/guarderia/cycle.js` |
@@ -114,11 +115,10 @@ Los requisitos que antes tenían los agentes 1 y 2 (documentos de inscripción, 
 
 ## Pendientes para terminar
 
-Por prioridad. Los minutos remiten al segundo audio salvo que se indique otra cosa. Ya están hechos los requisitos que faltaban de los audios: documentos de inscripción (35:04–35:24), peso y talla en el resumen de la entrega (13:56–14:01), bajas programadas con 15 días de aviso (28:02–28:39), el asistente de cambio de ciclo (03:45–04:17 y 28:46–29:10) y, con las reglas que confirmó el usuario el 3 de diciembre, el reposo por enfermedad con aviso de inasistencia (12:21–12:31) y las pertenencias semanales (27:40–27:55).
+Por prioridad. Los minutos remiten al segundo audio salvo que se indique otra cosa. Ya están hechos los requisitos que faltaban de los audios: documentos de inscripción (35:04–35:24), peso y talla en el resumen de la entrega (13:56–14:01), bajas programadas con 15 días de aviso (28:02–28:39), el asistente de cambio de ciclo (03:45–04:17 y 28:46–29:10) y, con las reglas que confirmó el usuario el 3 de diciembre, el reposo por enfermedad con aviso de inasistencia (12:21–12:31) y las pertenencias semanales (27:40–27:55). También están la recepción y la entrega precargadas (quién suele traerlo o recogerlo, lo de siempre y la persona elegida en la salida).
 
 1. **Documentos de la entrega** (integrador): `PLAN_GUARDERIA_2026-10-26.md` y el calendario en docx todavía no incluyen la lista de emergencia, el cierre del día, los documentos de inscripción, el peso y la talla en la entrega, las bajas programadas, el cambio de ciclo, el reposo por enfermedad ni las pertenencias semanales.
-2. **Recepción y entrega precargadas** (agentes 1 y 2): proponer a quien suele traer al menor y los materiales de siempre; abrir la entrega con el tutor elegido.
-3. **Después de la entrega:**
+2. **Después de la entrega:**
    - un `docker-compose.dev.yml` que monte `src/` para no reconstruir en cada cambio;
    - una imagen reproducible con `npm ci` y el lockfile;
    - dividir `src/routes/guarderia.js`;

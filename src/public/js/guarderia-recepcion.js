@@ -108,4 +108,18 @@ if (receptionForm) {
             document.getElementById('receta-copiada').textContent = 'Datos copiados. Verifica la receta, autorización y materiales entregados hoy.';
         });
     }
+
+    // Precarga: marca de un clic las pertenencias de la última semana; el personal verifica que las traiga.
+    const usualBelongings = document.getElementById('pertenencias-de-siempre');
+    if (usualBelongings) {
+        usualBelongings.addEventListener('click', () => {
+            const items = usualBelongings.dataset.articulos.split(',').filter(Boolean);
+            receptionForm.querySelectorAll('input[name="pertenencias"]').forEach((box) => {
+                if (items.includes(box.value)) box.checked = true;
+            });
+            const other = document.getElementById('pertenencias_otro');
+            if (other && !other.value && usualBelongings.dataset.otro) other.value = usualBelongings.dataset.otro;
+            document.getElementById('pertenencias-de-siempre-aviso').textContent = 'Marcadas. Verifica que las traiga limpias antes de registrar.';
+        });
+    }
 }
