@@ -90,6 +90,7 @@ Los requisitos que antes tenían los agentes 1 y 2 (documentos de inscripción, 
   - colores de estado: amarillo es por recibir, verde recibido, azul entregado y rojo rechazado; un aviso (adeudo, enfermería, egreso) lleva `badge aviso`;
   - los rangos de edad son las casillas 1 a 4: `casilla(banda)` en las vistas;
   - los avatares sin foto usan `iniciales(nombre, apellidos)`;
+  - fuentes: `--font-display` (Shantell Sans) para títulos, cifras y casillas y `--font-body` (Atkinson Hyperlegible Next) para el texto, servidas desde `src/public/fonts/`; el rebote `--font-bounce` va sólo en la marca y en los números de la rayuela, nunca en títulos ni en datos;
   - el nombre de la guardería está en `BRAND` (`src/guarderia/ui.js`).
 - **Commits** en español sin acentos, estilo `feat: …` o `fix: …`, con un resumen en viñetas.
 

@@ -12,7 +12,7 @@ Aplicación web para registrar menores, organizarlos en grupos, documentar su re
 
 ## Identidad visual
 
-La guardería se presenta como **Rayuela**: cada menor recorre el día como una rayuela pintada con gis (por recibir, en la guardería, entregado). La interfaz usa un fondo de cuadrícula de cuaderno, colores de gis con contornos de tinta y dos fuentes con licencia OFL: Unbounded para títulos y cifras e Instrument Sans para el texto.
+La guardería se presenta como **Rayuela**: cada menor recorre el día como una rayuela pintada con gis (por recibir, en la guardería, entregado). La interfaz usa un fondo de cuadrícula de cuaderno, colores de gis con contornos de tinta y dos fuentes con licencia OFL: Shantell Sans, una letra de marcador, para títulos, cifras y casillas (con un leve rebote sólo en la marca y en los números de la rayuela), y Atkinson Hyperlegible Next, hecha para leerse sin confundir letras y números, para el texto.
 
 - Los colores de estado significan lo mismo en todas las pantallas: amarillo es por recibir, verde es recibido, azul es entregado y rojo es rechazado. Un aviso (adeudo, enfermería, egreso por edad) lleva contorno punteado para no confundirse con un estado.
 - Los cuatro rangos de edad son las casillas 1 a 4 de la rayuela; el número y el color acompañan al grupo y al avatar del menor, que muestra sus iniciales cuando no tiene foto.
