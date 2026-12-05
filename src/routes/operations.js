@@ -18,7 +18,7 @@ export default function createOperationsRouter(pool, now = () => new Date()) {
 
     router.get('/emergencia', async (req, res) => {
         try {
-            const usuario = req.session.usuario;
+            const usuario = req.usuario;
             const operation = localOperationTime(now());
             const grupos = await loadEmergencyRoster(pool, operation.date, {
                 responsibleId: usuario.rol === 'responsable' ? usuario.id : null
@@ -46,7 +46,7 @@ export default function createOperationsRouter(pool, now = () => new Date()) {
             const fecha = requested > today ? today : requested;
             const cierre = await loadDayClosing(pool, fecha, { today, time: operation.time });
             return res.render('guarderia/cierre', {
-                title: 'Cierre del día', activePage: 'cierre', usuarioActual: req.session.usuario,
+                title: 'Cierre del día', activePage: 'cierre', usuarioActual: req.usuario,
                 fecha, today, esHoy: fecha === today, fechaLarga: formatLongDate(fecha), cierre
             });
         } catch (error) {

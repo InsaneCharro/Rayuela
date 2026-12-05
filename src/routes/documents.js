@@ -10,7 +10,7 @@ function positiveId(value) {
 }
 
 function adminOnly(req, res, next) {
-    return req.session.usuario?.rol === 'administrador'
+    return req.usuario?.rol === 'administrador'
         ? next() : res.status(403).send('Sólo administración maneja los documentos de inscripción.');
 }
 
@@ -41,7 +41,7 @@ export default function createDocumentsRouter(pool, requireCsrf, now = () => new
             if (!child) return res.status(404).send('Menor no encontrado.');
             await saveChildDocument(pool, {
                 childId, tipo, content: file.content, mime: file.mime,
-                date: localOperationTime(now()).date, actorId: req.session.usuario.id
+                date: localOperationTime(now()).date, actorId: req.usuario.id
             });
             flash(req, 'success', `«${label}» quedó en el expediente.`);
             return res.redirect(back(childId));

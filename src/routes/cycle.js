@@ -6,7 +6,7 @@ import { GroupAssignmentError, assignChildToGroup } from '../guarderia/groups.js
 import { cycleReference, loadCycleChange, nextCycleStart, selectedMoves } from '../guarderia/cycle-change.js';
 
 function adminOnly(req, res, next) {
-    return req.session.usuario?.rol === 'administrador'
+    return req.usuario?.rol === 'administrador'
         ? next() : res.status(403).send('Sólo administración cambia a los menores de grupo.');
 }
 
@@ -21,7 +21,7 @@ export default function createCycleRouter(pool, requireCsrf, now = () => new Dat
             const message = req.session.flash || null;
             delete req.session.flash;
             return res.render('guarderia/cambio-ciclo', {
-                title: 'Cambio de ciclo', activePage: 'cambio-ciclo', usuarioActual: req.session.usuario,
+                title: 'Cambio de ciclo', activePage: 'cambio-ciclo', usuarioActual: req.usuario,
                 referencia, propuesta, today, cicloActual: cycleLabel(today), cicloProximo: cycleLabel(nextCycleStart(today)),
                 cierreCiclo: cycleEndFor(today),
                 flash: message
@@ -53,7 +53,7 @@ export default function createCycleRouter(pool, requireCsrf, now = () => new Dat
                 }
                 try {
                     await assignChildToGroup(pool, {
-                        childId: move.id, groupId: group.id, actorId: req.session.usuario.id, reason, date: today
+                        childId: move.id, groupId: group.id, actorId: req.usuario.id, reason, date: today
                     });
                     done.push(`${name} → ${group.nombre}`);
                 } catch (error) {

@@ -22,7 +22,7 @@ function flash(req, type, message) {
 }
 
 function adminOnly(req, res, next) {
-    return req.session.usuario?.rol === 'administrador'
+    return req.usuario?.rol === 'administrador'
         ? next() : res.status(403).send('Se requiere permiso de administrador.');
 }
 
@@ -107,7 +107,7 @@ export default function createWaitlistRouter(pool, requireCsrf, now = () => new 
             const message = req.session.flash || null;
             delete req.session.flash;
             return res.render('guarderia/lista-espera', {
-                title: 'Lista de espera', activePage: 'lista-espera', usuarioActual: req.session.usuario,
+                title: 'Lista de espera', activePage: 'lista-espera', usuarioActual: req.usuario,
                 queues, groups, bandas: AGE_BANDS, cerradas: requests.filter((request) => !REQUEST_STATUS[request.estado].open).reverse(),
                 sinGrupoActivo: open.filter((request) => !groups.some((group) => Number(group.id) === Number(request.grupo_id))),
                 borrador, today, reservaDesde: earliestReservationDate, flash: message
@@ -138,7 +138,7 @@ export default function createWaitlistRouter(pool, requireCsrf, now = () => new 
             `, [data.grupo_id, data.turno, data.nacido, data.fecha_nacimiento, data.menor_nombre || null,
                 data.menor_apellido_paterno || null, data.menor_apellido_materno || null, data.contacto_nombre,
                 data.contacto_apellido_paterno, data.contacto_apellido_materno || null, data.contacto_relacion,
-                data.contacto_telefono, data.observaciones || null, req.session.usuario.id]);
+                data.contacto_telefono, data.observaciones || null, req.usuario.id]);
             const group = groups.find((item) => Number(item.id) === data.grupo_id);
             flash(req, 'success', `Solicitud registrada en la fila de ${group.nombre}. Se le ofrecerá una vacante en orden de solicitud cuando pueda ocuparla.`);
             return res.redirect('/guarderia/lista-espera');
@@ -177,7 +177,7 @@ export default function createWaitlistRouter(pool, requireCsrf, now = () => new 
             const deadline = offerDeadline(today);
             await db.execute(`
                 INSERT INTO ofertas_vacante (solicitud_id, grupo_id, vence_el, ofrecida_por) VALUES (?, ?, ?, ?)
-            `, [candidate.id, groupId, deadline, req.session.usuario.id]);
+            `, [candidate.id, groupId, deadline, req.usuario.id]);
             await db.execute(`
                 UPDATE solicitudes_espera SET estado = 'vacante_ofrecida' WHERE id = ? AND estado = 'en_espera'
             `, [candidate.id]);
@@ -211,11 +211,11 @@ export default function createWaitlistRouter(pool, requireCsrf, now = () => new 
                 UPDATE ofertas_vacante SET resultado = 'rechazada', cerrada_at = CURRENT_TIMESTAMP, cerrada_por = ?,
                     observacion = ?
                 WHERE solicitud_id = ? AND resultado = 'pendiente'
-            `, [req.session.usuario.id, offerNote, requestId]);
+            `, [req.usuario.id, offerNote, requestId]);
             await db.execute(`
                 UPDATE solicitudes_espera SET estado = ?, cerrada_at = CURRENT_TIMESTAMP, cerrada_por = ?, motivo_cierre = ?
                 WHERE id = ?
-            `, [status, req.session.usuario.id, reason.slice(0, 255), requestId]);
+            `, [status, req.usuario.id, reason.slice(0, 255), requestId]);
             await db.commit();
             flash(req, 'success', status === 'rechazada'
                 ? 'Vacante rechazada: la solicitud perdió su turno y el lugar puede ofrecerse al siguiente de la fila.'

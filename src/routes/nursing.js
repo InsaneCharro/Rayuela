@@ -21,7 +21,7 @@ function positiveId(value) {
 }
 
 function nurseOnly(req, res, next) {
-    return req.session.usuario?.rol === 'enfermeria'
+    return req.usuario?.rol === 'enfermeria'
         ? next() : res.status(403).send('Se requiere una cuenta de enfermería.');
 }
 
@@ -105,7 +105,7 @@ export default function createNursingRouter(pool, requireCsrf, now = () => new D
             const message = req.session.flash || null;
             delete req.session.flash;
             return res.render('guarderia/enfermeria', {
-                title: 'Enfermería', activePage: 'enfermeria', usuarioActual: req.session.usuario,
+                title: 'Enfermería', activePage: 'enfermeria', usuarioActual: req.usuario,
                 pendientes, atencionesHoy, resumen, restricciones, today: date, flash: message,
                 presentes: presentes.map((child) => ({
                     ...child, estadoMensual: monthlyStatus(child.ultima_medicion, date)
@@ -186,7 +186,7 @@ export default function createNursingRouter(pool, requireCsrf, now = () => new D
             delete req.session.flash;
             return res.render('guarderia/enfermeria-menor', {
                 title: `Enfermería · ${menor.nombre} ${menor.apellidos}`, activePage: 'enfermeria',
-                usuarioActual: req.session.usuario, menor, presente, inscripcion, ultima,
+                usuarioActual: req.usuario, menor, presente, inscripcion, ultima,
                 autorizados, bloqueados: blockedPersonIds(restriccionesAutorizados),
                 restricciones: restricciones.get(String(childId)) || [],
                 reportesHoy, reporteSeleccionado, atenciones, borrador,
@@ -279,13 +279,13 @@ export default function createNursingRouter(pool, requireCsrf, now = () => new D
                 data.motivo_tipo, data.motivo, data.atencion,
                 data.medicamento_nombre || null, data.medicamento_via || null, data.medicamento_dosis || null,
                 data.decision, sendsHome ? data.familiar_avisado : null,
-                sendsHome ? `${data.aviso_hora}:00` : null, req.session.usuario.id
+                sendsHome ? `${data.aviso_hora}:00` : null, req.usuario.id
             ]);
             // Reposo por enfermedad (3 dic 2026): si la familia lo recoge, para regresar necesita el justificante
             // médico o el alta, y la familia avisa los días que no asistirá.
             if (sendsHome) {
                 await openSickLeave(db, {
-                    childId, attentionId: inserted.insertId, date: operationalTime.date, actorId: req.session.usuario.id
+                    childId, attentionId: inserted.insertId, date: operationalTime.date, actorId: req.usuario.id
                 });
             }
             if (evidence) {
@@ -300,7 +300,7 @@ export default function createNursingRouter(pool, requireCsrf, now = () => new D
                     INSERT INTO mediciones_crecimiento (menor_id, medido_at, peso_kg, talla_cm, atencion_id, registrado_por)
                     VALUES (?, ?, ?, ?, ?, ?)
                 `, [childId, `${operationalTime.date} ${time}:00`, data.medicion.peso, data.medicion.talla,
-                    inserted.insertId, req.session.usuario.id]);
+                    inserted.insertId, req.usuario.id]);
             }
             await db.commit();
             flash(req, 'success', sendsHome
@@ -347,7 +347,7 @@ export default function createNursingRouter(pool, requireCsrf, now = () => new D
             await db.execute(`
                 INSERT INTO mediciones_crecimiento (menor_id, medido_at, peso_kg, talla_cm, registrado_por)
                 VALUES (?, ?, ?, ?, ?)
-            `, [childId, `${operationalTime.date} ${operationalTime.time}`, data.peso, data.talla, req.session.usuario.id]);
+            `, [childId, `${operationalTime.date} ${operationalTime.time}`, data.peso, data.talla, req.usuario.id]);
             await db.commit();
             flash(req, 'success', 'Peso y talla registrados.');
         } catch (error) {

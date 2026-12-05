@@ -14,6 +14,9 @@ import { formatMoney } from '../guarderia/fees.js';
 import { NOTICE_TYPES } from '../guarderia/withdrawals.js';
 import { bandLabel } from '../guarderia/age-bands.js';
 import { createLoginLimiter, waitMessage } from '../guarderia/login-limiter.js';
+import {
+    TOKEN_COOKIE, needsRenewal, readCookie, signAccessToken, tokenCookieOptions, tokenSecret, verifyAccessToken
+} from '../guarderia/auth-token.js';
 import sharp from 'sharp';
 import { photoMime, receiveFile, uploadPhoto } from '../guarderia/uploads.js';
 
@@ -66,7 +69,7 @@ function requireCsrf(req, res, next) {
 }
 
 function requireAdmin(req, res, next) {
-    return req.session.usuario?.rol === 'administrador'
+    return req.usuario?.rol === 'administrador'
         ? next() : res.status(403).send('Se requiere permiso de administrador.');
 }
 
@@ -110,32 +113,58 @@ function parseUserId(value) {
 export default function createRouter(pool) {
     const router = Router();
     const loginLimiter = createLoginLimiter();
+    const secret = tokenSecret();
 
-    async function requireAuth(req, res, next) {
-        if (!req.session.usuario) return res.redirect('/login');
+    function issueAccessToken(res, usuario) {
+        res.cookie(TOKEN_COOKIE, signAccessToken(usuario, secret), tokenCookieOptions());
+    }
+
+    function clearAccessToken(res) {
+        const { maxAge, ...options } = tokenCookieOptions();
+        res.clearCookie(TOKEN_COOKIE, options);
+    }
+
+    // La identidad sale sólo del JWT de la cookie: sin token válido no hay cuenta, aunque exista la sesión.
+    // La cuenta se vuelve a leer de la base en cada petición, así que una baja o un cambio de rol aplican de
+    // inmediato; si el rol cambió o el token ya pasó la mitad de su vida, se firma uno nuevo.
+    async function identifyUser(req, res, next) {
+        req.usuario = null;
+        const token = readCookie(req.headers.cookie, TOKEN_COOKIE);
+        if (!token) return next();
+        const payload = verifyAccessToken(token, secret);
+        if (!payload) {
+            clearAccessToken(res);
+            return next();
+        }
         try {
             const [rows] = await pool.execute(
                 'SELECT id, nombre, apellido, email, rol FROM usuarios WHERE id = ? LIMIT 1',
-                [req.session.usuario.id]
+                [payload.id]
             );
             if (!rows.length) {
-                delete req.session.usuario;
-                return res.redirect('/login');
+                clearAccessToken(res);
+                return next();
             }
-            req.session.usuario = rows[0];
+            req.usuario = rows[0];
             res.locals.usuarioActual = rows[0];
+            if (rows[0].rol !== payload.rol || needsRenewal(payload)) issueAccessToken(res, rows[0]);
             return next();
         } catch (error) {
             return next(error);
         }
     }
 
+    function requireAuth(req, res, next) {
+        return req.usuario ? next() : res.redirect('/login');
+    }
+
+    router.use(identifyUser);
     router.use(attachCsrfToken);
 
     router.get('/', async (req, res) => {
         const loginExitoso = req.session.loginExitoso === true;
         delete req.session.loginExitoso;
-        const usuario = req.session.usuario || null;
+        const usuario = req.usuario || null;
         // Cada rol ve su tablero: recepción y administración el día y la ocupación; enfermería sus pendientes;
         // la persona responsable sus grupos y avisos.
         let resumenHoy = null;
@@ -182,7 +211,7 @@ export default function createRouter(pool) {
     });
 
     router.get('/login', (req, res) => {
-        if (req.session.usuario) {
+        if (req.usuario) {
             return res.redirect('/');
         }
 
@@ -254,13 +283,8 @@ export default function createRouter(pool) {
             sessionRegenerada = true;
             setCsrfToken(req, res);
 
-            req.session.usuario = {
-                id: usuario.id,
-                nombre: usuario.nombre,
-                apellido: usuario.apellido,
-                email: usuario.email,
-                rol: usuario.rol
-            };
+            // El acceso queda en el JWT; la sesión nueva sólo guarda el aviso de bienvenida y el token CSRF.
+            issueAccessToken(res, usuario);
             req.session.loginExitoso = true;
 
             await new Promise((resolve, reject) => {
@@ -271,7 +295,7 @@ export default function createRouter(pool) {
         } catch (error) {
             console.error('Error al validar las credenciales:', error);
             if (sessionRegenerada) {
-                delete req.session.usuario;
+                clearAccessToken(res);
                 delete req.session.loginExitoso;
             }
             return res.status(500).render('login', {
@@ -289,6 +313,7 @@ export default function createRouter(pool) {
             req.session.destroy((error) => error ? reject(error) : resolve());
         });
         res.clearCookie('mysql_node_session');
+        clearAccessToken(res);
         return res.redirect('/login');
     });
 
@@ -306,7 +331,7 @@ export default function createRouter(pool) {
 
             return res.render('usuarios', {
                 title: 'Usuarios',
-                usuarioActual: req.session.usuario,
+                usuarioActual: req.usuario,
                 usuarios,
                 flash,
                 formatearFecha: (fecha) => new Intl.DateTimeFormat('es-MX', {
@@ -318,7 +343,7 @@ export default function createRouter(pool) {
             console.error('Error al consultar los usuarios:', error);
             return res.status(500).render('usuarios', {
                 title: 'Usuarios',
-                usuarioActual: req.session.usuario,
+                usuarioActual: req.usuario,
                 usuarios: [],
                 flash: { type: 'danger', message: 'No fue posible consultar los usuarios.' },
                 formatearFecha: () => ''
@@ -481,15 +506,8 @@ export default function createRouter(pool) {
                 return res.status(404).send('Usuario no encontrado.');
             }
 
-            if (Number(req.session.usuario.id) === id) {
-                req.session.usuario = {
-                    ...req.session.usuario,
-                    nombre: datos.nombre,
-                    apellido: datos.apellido,
-                    email: datos.email,
-                    rol: datos.rol
-                };
-            }
+            // Si la cuenta editada es la propia, su JWT se firma de nuevo con el rol que quedó.
+            if (Number(req.usuario.id) === id) issueAccessToken(res, { id, rol: datos.rol });
 
             req.session.flash = { type: 'success', message: 'Usuario actualizado correctamente.' };
             return res.redirect('/usuarios');
@@ -517,7 +535,7 @@ export default function createRouter(pool) {
     router.get('/usuarios/:id/foto', requireAuth, async (req, res) => {
         const id = parseUserId(req.params.id);
         if (!id) return res.status(404).send('Usuario no encontrado.');
-        if (req.session.usuario.rol !== 'administrador' && Number(req.session.usuario.id) !== id) {
+        if (req.usuario.rol !== 'administrador' && Number(req.usuario.id) !== id) {
             return res.status(403).send('No tienes permiso para ver esta foto.');
         }
         try {
@@ -597,11 +615,12 @@ export default function createRouter(pool) {
                 return res.redirect('/usuarios');
             }
 
-            if (Number(req.session.usuario.id) === id) {
+            if (Number(req.usuario.id) === id) {
                 await new Promise((resolve, reject) => {
                     req.session.destroy((error) => error ? reject(error) : resolve());
                 });
                 res.clearCookie('mysql_node_session');
+                clearAccessToken(res);
                 return res.redirect('/login?cuenta=eliminada');
             }
 

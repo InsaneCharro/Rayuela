@@ -11,7 +11,7 @@ function positiveId(value) {
 }
 
 function adminOnly(req, res, next) {
-    return req.session.usuario?.rol === 'administrador'
+    return req.usuario?.rol === 'administrador'
         ? next() : res.status(403).send('Se requiere permiso de administrador.');
 }
 
@@ -82,7 +82,7 @@ export default function createDietsRouter(pool, requireCsrf, now = () => new Dat
             const message = req.session.flash || null;
             delete req.session.flash;
             return res.render('guarderia/dietas', {
-                title: 'Dietas especiales', activePage: 'dietas', usuarioActual: req.session.usuario,
+                title: 'Dietas especiales', activePage: 'dietas', usuarioActual: req.usuario,
                 activas, today, flash: message,
                 programadas: withStatus.filter((diet) => diet.estado === 'programada'),
                 historial: withStatus.filter((diet) => diet.estado === 'vencida' || diet.estado === 'revocada').slice(0, 50)
@@ -128,7 +128,7 @@ export default function createDietsRouter(pool, requireCsrf, now = () => new Dat
                      fecha_inicio, fecha_fin, autorizada_por)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             `, [childId, data.categoria, data.restriccion, data.indicacion, data.medico_nombre,
-                data.medico_cedula, data.fecha_inicio, data.fecha_fin || null, req.session.usuario.id]);
+                data.medico_cedula, data.fecha_inicio, data.fecha_fin || null, req.usuario.id]);
             await db.execute('INSERT INTO dietas_evidencias (dieta_id, contenido, mime) VALUES (?, ?, ?)',
                 [inserted.insertId, evidence.content, evidence.mime]);
             await db.commit();
@@ -160,7 +160,7 @@ export default function createDietsRouter(pool, requireCsrf, now = () => new Dat
                 UPDATE dietas_especiales
                 SET revocada_at = ?, revocada_por = ?, motivo_revocacion = ?
                 WHERE id = ? AND menor_id = ? AND revocada_at IS NULL
-            `, [`${date} ${time}`, req.session.usuario.id, reason, dietId, childId]);
+            `, [`${date} ${time}`, req.usuario.id, reason, dietId, childId]);
             flash(req, result.affectedRows ? 'success' : 'warning', result.affectedRows
                 ? 'Dieta revocada: ya no se muestra como instrucción activa.'
                 : 'La dieta ya estaba revocada.');

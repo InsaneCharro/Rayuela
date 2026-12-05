@@ -309,7 +309,7 @@ export default function createGuarderiaRouter(pool, requireCsrf, { now = () => n
         res.locals.estadosMedicion = MONTHLY_STATUS;
         res.locals.formatearDiferencia = formatDelta;
         res.locals.puedeEntradaTardiaPrueba = testLateEntryEnabled
-            && req.session.usuario?.rol === 'administrador';
+            && req.usuario?.rol === 'administrador';
         res.locals.fechaLegible = formatDate;
         res.locals.estadosCuota = FEE_STATUS;
         res.locals.moneda = formatMoney;
@@ -318,13 +318,13 @@ export default function createGuarderiaRouter(pool, requireCsrf, { now = () => n
     });
 
     function requireAdmin(req, res, next) {
-        return req.session.usuario?.rol === 'administrador'
+        return req.usuario?.rol === 'administrador'
             ? next() : res.status(403).send('Se requiere permiso de administrador.');
     }
 
     // Cada rol operativo queda limitado a su módulo: el responsable a sus grupos y enfermería a su panel.
     router.use((req, res, next) => {
-        const rol = req.session.usuario?.rol;
+        const rol = req.usuario?.rol;
         // La lista de emergencia es para todo el personal; la ruta filtra lo que ve cada rol.
         if (req.path === '/emergencia') return next();
         if (rol === 'responsable') {
@@ -409,7 +409,7 @@ export default function createGuarderiaRouter(pool, requireCsrf, { now = () => n
                 }))),
                 dadosDeBaja: Number(bajas.total),
                 estadosHoy: TODAY_STATUS, resumenHoy, fechaLarga: formatLongDate(fechaActual),
-                recientes, flash, usuarioActual: req.session.usuario, fechaActual
+                recientes, flash, usuarioActual: req.usuario, fechaActual
             });
         } catch (error) {
             console.error('Error al cargar guardería:', error);
@@ -460,7 +460,7 @@ export default function createGuarderiaRouter(pool, requireCsrf, { now = () => n
         let datos = EMPTY_CHILD;
         let solicitud = null;
         if (requestId) {
-            if (req.session.usuario.rol !== 'administrador') return res.status(403).send('Se requiere permiso de administrador.');
+            if (req.usuario.rol !== 'administrador') return res.status(403).send('Se requiere permiso de administrador.');
             try {
                 const { request } = await loadAcceptedRequest(pool, requestId, fechaActual);
                 datos = { ...EMPTY_CHILD, ...childDraftFromRequest(request) };
@@ -476,7 +476,7 @@ export default function createGuarderiaRouter(pool, requireCsrf, { now = () => n
         }
         return res.render('guarderia/menor-form', {
             title: 'Registrar menor', activePage: 'guarderia',
-            usuarioActual: req.session.usuario, datos, error: null, solicitud,
+            usuarioActual: req.usuario, datos, error: null, solicitud,
             modoEdicion: false, menor: null, fechaActual, ...childFormLocals()
         });
     });
@@ -485,7 +485,7 @@ export default function createGuarderiaRouter(pool, requireCsrf, { now = () => n
         const datos = childForm(req.body);
         const today = localOperationTime(now()).date;
         const requestId = parseId(req.body.solicitud_id);
-        if (requestId && req.session.usuario.rol !== 'administrador') {
+        if (requestId && req.usuario.rol !== 'administrador') {
             return res.status(403).send('Se requiere permiso de administrador.');
         }
         const renderError = async (status, message) => {
@@ -493,7 +493,7 @@ export default function createGuarderiaRouter(pool, requireCsrf, { now = () => n
             if (requestId) solicitud = await waitlistFormContext(pool, requestId, today).catch(() => null);
             return res.status(status).render('guarderia/menor-form', {
                 title: 'Registrar menor', activePage: 'guarderia',
-                usuarioActual: req.session.usuario, datos, error: message, solicitud,
+                usuarioActual: req.usuario, datos, error: message, solicitud,
                 modoEdicion: false, menor: null, fechaActual: today, ...childFormLocals()
             });
         };
@@ -511,10 +511,10 @@ export default function createGuarderiaRouter(pool, requireCsrf, { now = () => n
                 ...addressValues(datos)
             ]);
             await applyAuthorizedChanges(connection, result.insertId,
-                planAuthorizedChanges(datos, []), req.session.usuario.id);
+                planAuthorizedChanges(datos, []), req.usuario.id);
             const grupoEspera = requestId ? await enrollFromWaitlist(connection, {
                 requestId, childId: result.insertId, birthDate: datos.fecha_nacimiento,
-                actorId: req.session.usuario.id, date: today
+                actorId: req.usuario.id, date: today
             }) : null;
             await connection.commit();
             req.session.flash = { type: 'success', message: grupoEspera
@@ -540,7 +540,7 @@ export default function createGuarderiaRouter(pool, requireCsrf, { now = () => n
             const autorizados = await loadAuthorized(pool, id);
             return res.render('guarderia/menor-form', {
                 title: 'Editar ficha', activePage: 'guarderia',
-                usuarioActual: req.session.usuario, datos: { ...menor, ...authorizedFormData(autorizados) }, menor,
+                usuarioActual: req.usuario, datos: { ...menor, ...authorizedFormData(autorizados) }, menor,
                 error: null, modoEdicion: true, fechaActual: localOperationTime(now()).date,
                 ...childFormLocals(autorizados)
             });
@@ -573,7 +573,7 @@ export default function createGuarderiaRouter(pool, requireCsrf, { now = () => n
                 await connection.rollback();
                 return res.status(400).render('guarderia/menor-form', {
                     title: 'Editar ficha', activePage: 'guarderia',
-                    usuarioActual: req.session.usuario, datos, menor,
+                    usuarioActual: req.usuario, datos, menor,
                     error: validationError, modoEdicion: true, fechaActual, ...childFormLocals(autorizados)
                 });
             }
@@ -586,7 +586,7 @@ export default function createGuarderiaRouter(pool, requireCsrf, { now = () => n
                 ...addressValues(datos), id
             ]);
             // Quien deja la ficha o es reemplazado queda dado de baja y su identificación se elimina.
-            await applyAuthorizedChanges(connection, id, planAuthorizedChanges(datos, autorizados), req.session.usuario.id);
+            await applyAuthorizedChanges(connection, id, planAuthorizedChanges(datos, autorizados), req.usuario.id);
             await connection.commit();
             req.session.flash = { type: 'success', message: 'Ficha del menor actualizada.' };
             return res.redirect(`/guarderia/menores/${id}`);
@@ -698,7 +698,7 @@ export default function createGuarderiaRouter(pool, requireCsrf, { now = () => n
                     VALUES (?, ?, ?)
                     ON DUPLICATE KEY UPDATE contenido = VALUES(contenido),
                         registrado_por = VALUES(registrado_por), updated_at = CURRENT_TIMESTAMP
-                `, [person.id, req.file.buffer, req.session.usuario.id]);
+                `, [person.id, req.file.buffer, req.usuario.id]);
                 req.session.flash = { type: 'success', message: 'Identificación oficial guardada.' };
                 return res.redirect(`/guarderia/menores/${id}#autorizados-heading`);
             } catch (error) {
@@ -824,7 +824,7 @@ export default function createGuarderiaRouter(pool, requireCsrf, { now = () => n
                 loadDeliveryToday(pool, id, today),
                 loadActiveEnrollment(pool, id),
                 // Un traslado admite la permanencia por edad; una inscripción nueva o un reingreso, no (HU 33).
-                req.session.usuario.rol === 'administrador'
+                req.usuario.rol === 'administrador'
                     ? loadActiveEnrollment(pool, id).then((current) => loadGroupOptions(pool, menor.fecha_nacimiento, today,
                         { permanence: Boolean(current) }))
                     : Promise.resolve([]),
@@ -938,7 +938,7 @@ export default function createGuarderiaRouter(pool, requireCsrf, { now = () => n
             delete req.session.flash;
             return res.render('guarderia/menor', {
                 title: `${menor.nombre} ${menor.apellidos}`, activePage: 'guarderia',
-                usuarioActual: req.session.usuario, menor, pendientes, inscripcion, gruposDisponibles,
+                usuarioActual: req.usuario, menor, pendientes, inscripcion, gruposDisponibles,
                 historialGrupos, jornadaHoy, suministros, administracionesHoy,
                 dietas: dietas.map((dieta) => ({ ...dieta, estado: dietStatus(dieta, today) })),
                 restricciones: restricciones.get(String(id)) || [], borradorDieta, today,
@@ -1017,7 +1017,7 @@ export default function createGuarderiaRouter(pool, requireCsrf, { now = () => n
             const context = await loadReceptionContext(pool, id, operacion.date, operacion.time);
             return res.render('guarderia/recepcion-form', {
                 title: 'Nueva recepción', activePage: 'guarderia',
-                usuarioActual: req.session.usuario, menor, ...context,
+                usuarioActual: req.usuario, menor, ...context,
                 operacion, datos: preloadedReceptionForm(context), error: null,
                 modoSimulacion: false, resultado: null
             });
@@ -1037,7 +1037,7 @@ export default function createGuarderiaRouter(pool, requireCsrf, { now = () => n
             const context = await loadReceptionContext(pool, id, operacion.date, operacion.time);
             return res.render('guarderia/recepcion-form', {
                 title: 'Simular recepción', activePage: 'guarderia',
-                usuarioActual: req.session.usuario, menor, ...context,
+                usuarioActual: req.usuario, menor, ...context,
                 operacion, datos: preloadedReceptionForm(context), error: null,
                 modoSimulacion: true, resultado: null
             });
@@ -1094,7 +1094,7 @@ export default function createGuarderiaRouter(pool, requireCsrf, { now = () => n
             }
             return res.status(error ? 400 : 200).render('guarderia/recepcion-form', {
                 title: 'Simular recepción', activePage: 'guarderia',
-                usuarioActual: req.session.usuario, menor, ...context,
+                usuarioActual: req.usuario, menor, ...context,
                 operacion, datos, error, modoSimulacion: true, resultado
             });
         } catch (dbError) {
@@ -1134,7 +1134,7 @@ export default function createGuarderiaRouter(pool, requireCsrf, { now = () => n
                 return res.status(400).send(`El justificante médico ${error.message}`);
             }
         }
-        if (submitted.permitir_tarde_prueba && (!testLateEntryEnabled || req.session.usuario.rol !== 'administrador')) {
+        if (submitted.permitir_tarde_prueba && (!testLateEntryEnabled || req.usuario.rol !== 'administrador')) {
             return res.status(403).send('El ingreso tardío de prueba requiere permiso de administrador.');
         }
         const connection = await pool.getConnection();
@@ -1165,7 +1165,7 @@ export default function createGuarderiaRouter(pool, requireCsrf, { now = () => n
                 const context = await loadReceptionContext(pool, id, operacion.date, operacion.time);
                 return res.status(400).render('guarderia/recepcion-form', {
                     title: 'Nueva recepción', activePage: 'guarderia',
-                    usuarioActual: req.session.usuario, menor, ...context,
+                    usuarioActual: req.usuario, menor, ...context,
                     operacion, datos, error: formError,
                     modoSimulacion: false, resultado: null
                 });
@@ -1241,7 +1241,7 @@ export default function createGuarderiaRouter(pool, requireCsrf, { now = () => n
                 datos.medicamento_entregado, datos.dosificador_entregado,
                 emptyToNull(datos.restriccion_alimenticia),
                 emptyToNull(datos.restriccion_inicio), emptyToNull(datos.restriccion_fin),
-                JSON.stringify(decision.reasons.map((reason) => upperText(reason))), req.session.usuario.id,
+                JSON.stringify(decision.reasons.map((reason) => upperText(reason))), req.usuario.id,
                 llegadaTardia, llegadaTardia ? datos.motivo_atraso : null
             ]);
             if (prescriptionFile) {
@@ -1269,7 +1269,7 @@ export default function createGuarderiaRouter(pool, requireCsrf, { now = () => n
             if (decision.accepted && reposo.activo) {
                 await closeSickLeave(connection, {
                     leaveId: reposo.activo.id, date: operacion.date, closure: 'alta',
-                    receptionId: inserted.insertId, certificate, actorId: req.session.usuario.id,
+                    receptionId: inserted.insertId, certificate, actorId: req.usuario.id,
                     at: `${operacion.date} ${operacion.time}`
                 });
             }
@@ -1277,7 +1277,7 @@ export default function createGuarderiaRouter(pool, requireCsrf, { now = () => n
                 await saveBelongingsReceipt(connection, {
                     childId: id, week: semana, receptionId: inserted.insertId, input: datos.pertenencias,
                     carrier: { nombre: datos.portador_nombre, relacion: datos.portador_relacion },
-                    actorId: req.session.usuario.id, at: `${operacion.date} ${operacion.time}`
+                    actorId: req.usuario.id, at: `${operacion.date} ${operacion.time}`
                 });
             }
             if (decision.accepted) {

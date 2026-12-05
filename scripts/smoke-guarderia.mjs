@@ -40,6 +40,18 @@ function formEntries(fields) {
     return pairs.flatMap(([key, value]) => (Array.isArray(value) ? value.map((item) => [key, item]) : [[key, value]]));
 }
 
+// Guarda todas las cookies que manda el servidor (la sesión y el JWT) y quita las que el servidor borra.
+function mergeCookies(current, response) {
+    const jar = new Map((current ? current.split('; ') : []).map((pair) => [pair.slice(0, pair.indexOf('=')), pair]));
+    for (const header of response.headers.getSetCookie()) {
+        const pair = header.split(';')[0];
+        const name = pair.slice(0, pair.indexOf('='));
+        if (pair.endsWith('=') || /expires=Thu, 01 Jan 1970/i.test(header)) jar.delete(name);
+        else jar.set(name, pair);
+    }
+    return [...jar.values()].join('; ');
+}
+
 async function request(path, { method = 'GET', fields, files } = {}) {
     const headers = cookie ? { Cookie: cookie } : {};
     let body;
@@ -55,8 +67,7 @@ async function request(path, { method = 'GET', fields, files } = {}) {
         method, headers, redirect: 'manual',
         body
     });
-    const sessionCookie = response.headers.get('set-cookie');
-    if (sessionCookie) cookie = sessionCookie.split(';')[0];
+    cookie = mergeCookies(cookie, response);
     return { response, html: await response.text() };
 }
 
@@ -100,6 +111,27 @@ try {
         fields: { _csrf: csrf(login.html), email, password }
     });
     assert.equal(signedIn.response.status, 302);
+    // Acceso con JWT: el inicio de sesión entrega un token httpOnly firmado con HS256 que sólo lleva el id y el rol.
+    const tokenHeader = signedIn.response.headers.getSetCookie().find((header) => header.startsWith('rayuela_token='));
+    assert.ok(tokenHeader, 'El inicio de sesión debe entregar el JWT');
+    assert.match(tokenHeader, /HttpOnly/i);
+    assert.match(tokenHeader, /SameSite=Lax/i);
+    const accessToken = tokenHeader.split(';')[0].slice('rayuela_token='.length);
+    const [tokenHead, tokenBody] = accessToken.split('.').slice(0, 2).map((part) => JSON.parse(Buffer.from(part, 'base64url').toString()));
+    assert.equal(tokenHead.alg, 'HS256');
+    assert.equal(tokenBody.rol, 'operador');
+    assert.equal(tokenBody.email, undefined, 'El JWT no lleva datos personales');
+    // La sesión sola ya no da acceso: sin el JWT, o con uno alterado para subir de rol, se vuelve al inicio de sesión.
+    const sessionOnly = cookie.split('; ').filter((pair) => !pair.startsWith('rayuela_token=')).join('; ');
+    assert.ok(sessionOnly.includes('mysql_node_session='), 'La sesión sigue guardando avisos y el token CSRF');
+    const withoutToken = await fetch(`${base}/guarderia`, { headers: { Cookie: sessionOnly }, redirect: 'manual' });
+    assert.equal(withoutToken.status, 302);
+    assert.equal(withoutToken.headers.get('location'), '/login');
+    const forgedBody = Buffer.from(JSON.stringify({ ...tokenBody, rol: 'administrador' })).toString('base64url');
+    const forgedToken = accessToken.split('.').map((part, index) => (index === 1 ? forgedBody : part)).join('.');
+    const forgedAccess = await fetch(`${base}/usuarios`, { headers: { Cookie: `${sessionOnly}; rayuela_token=${forgedToken}` }, redirect: 'manual' });
+    assert.equal(forgedAccess.status, 302);
+    assert.equal(forgedAccess.headers.get('location'), '/login');
 
     assert.equal((await request('/usuarios')).response.status, 403);
     assert.equal((await request('/usuarios/nuevo')).response.status, 403);
@@ -1956,7 +1988,14 @@ try {
     assert.match(cyclePage.html, /Cambió de grupo 1 menor/);
     assert.doesNotMatch(cyclePage.html, new RegExp(`data-ciclo-menor="${babyChildId}"`));
 
-    console.log(`Smoke OK: recepción, fotos, 5 autorizados, grupos, cupo, traslado, permisos del responsable, jornada, materiales, dosis, receta, historial, dietas, alimentación, enfermería, peso y talla, y entrega del menor (${afterHours ? 'después de las 16:00' : earlyPickup ? 'salida anticipada' : 'en horario'}, restricción, aviso del tutor, devolución de medicamento y DIF), y Sprint 7 (cuotas con prórroga, baja con acuse y aviso, lista de espera, reingreso que respeta la fila y egreso por edad), documentos de inscripción, peso y talla en la entrega, baja programada, cambio de ciclo, reposo por enfermedad (justificante, avisos, faltas y cita), pertenencias semanales y recepción y entrega precargadas.`);
+    // Cerrar sesión borra el JWT: después ya no se entra.
+    const loggedOut = await request('/logout', { method: 'POST', fields: { _csrf: csrf(cyclePage.html) } });
+    assert.equal(loggedOut.response.status, 302);
+    assert.ok(loggedOut.response.headers.getSetCookie().some((header) => /^rayuela_token=;/.test(header)), 'Cerrar sesión borra el JWT');
+    assert.ok(!cookie.includes('rayuela_token='));
+    assert.equal((await request('/guarderia')).response.headers.get('location'), '/login');
+
+    console.log(`Smoke OK: acceso con JWT, recepción, fotos, 5 autorizados, grupos, cupo, traslado, permisos del responsable, jornada, materiales, dosis, receta, historial, dietas, alimentación, enfermería, peso y talla, y entrega del menor (${afterHours ? 'después de las 16:00' : earlyPickup ? 'salida anticipada' : 'en horario'}, restricción, aviso del tutor, devolución de medicamento y DIF), y Sprint 7 (cuotas con prórroga, baja con acuse y aviso, lista de espera, reingreso que respeta la fila y egreso por edad), documentos de inscripción, peso y talla en la entrega, baja programada, cambio de ciclo, reposo por enfermedad (justificante, avisos, faltas y cita), pertenencias semanales y recepción y entrega precargadas.`);
 } finally {
     // Sprint 7: lista de espera, bajas, avisos y cuotas de los menores y grupos QA (sin borrado en cascada).
     const qaGroups = [groupId, secondGroupId, babyGroupId, ageGroupId].filter(Boolean);

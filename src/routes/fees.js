@@ -18,7 +18,7 @@ function flash(req, type, message) {
 }
 
 function adminOnly(req, res, next) {
-    return req.session.usuario?.rol === 'administrador'
+    return req.usuario?.rol === 'administrador'
         ? next() : res.status(403).send('Se requiere permiso de administrador.');
 }
 
@@ -65,7 +65,7 @@ export default function createFeesRouter(pool, requireCsrf, now = () => new Date
             const message = req.session.flash || null;
             delete req.session.flash;
             return res.render('guarderia/cuotas', {
-                title: 'Cuotas', activePage: 'cuotas', usuarioActual: req.session.usuario,
+                title: 'Cuotas', activePage: 'cuotas', usuarioActual: req.usuario,
                 filas: filter ? rows.filter((row) => row.cuota.estado === filter) : rows, filtro: filter,
                 conteos: Object.fromEntries(Object.keys(FEE_STATUS).map((key) => [key, rows.filter((row) => row.cuota.estado === key).length])),
                 adeudoTotal: rows.reduce((sum, row) => sum + Math.max(0, row.cuota.saldo), 0),
@@ -111,7 +111,7 @@ export default function createFeesRouter(pool, requireCsrf, now = () => new Date
             delete req.session.flash;
             return res.render('guarderia/cuotas-menor', {
                 title: `Cuotas · ${child.nombre} ${child.apellidos}`, activePage: 'cuotas',
-                usuarioActual: req.session.usuario, menor: child, cuota: summaries.get(String(childId)) || null,
+                usuarioActual: req.usuario, menor: child, cuota: summaries.get(String(childId)) || null,
                 pagos: payments, prorrogas: extensions, borrador, today, flash: message
             });
         } catch (error) {
@@ -138,7 +138,7 @@ export default function createFeesRouter(pool, requireCsrf, now = () => new Date
             await pool.execute(`
                 INSERT INTO pagos_cuota (menor_id, fecha_pago, importe, referencia, observacion, registrado_por)
                 VALUES (?, ?, ?, ?, ?, ?)
-            `, [childId, data.fecha_pago, data.importe, data.referencia || null, data.observacion || null, req.session.usuario.id]);
+            `, [childId, data.fecha_pago, data.importe, data.referencia || null, data.observacion || null, req.usuario.id]);
             const summary = (await loadFeeSummaries(pool, [childId], today)).get(String(childId));
             flash(req, 'success', `Pago de ${formatMoney(data.importe)} registrado. ${summary
                 ? (summary.saldo > 0 ? `Saldo pendiente: ${formatMoney(summary.saldo)}.` : 'La familia está al corriente.') : ''}`);
@@ -163,7 +163,7 @@ export default function createFeesRouter(pool, requireCsrf, now = () => new Date
             const [result] = await pool.execute(`
                 UPDATE pagos_cuota SET anulado_at = CURRENT_TIMESTAMP, anulado_por = ?, motivo_anulacion = ?
                 WHERE id = ? AND menor_id = ? AND anulado_at IS NULL
-            `, [req.session.usuario.id, reason, paymentId, childId]);
+            `, [req.usuario.id, reason, paymentId, childId]);
             flash(req, result.affectedRows ? 'success' : 'warning', result.affectedRows
                 ? 'Pago anulado; queda en el historial y ya no cuenta para el saldo.' : 'El pago ya estaba anulado.');
             return res.redirect(back);
@@ -199,7 +199,7 @@ export default function createFeesRouter(pool, requireCsrf, now = () => new Date
             await db.execute(`
                 INSERT INTO prorrogas_cuota (menor_id, importe_adeudado, semanas_adeudadas, plazo, motivo, aprobada_por)
                 VALUES (?, ?, ?, ?, ?, ?)
-            `, [childId, summary.saldo, summary.semanasAdeudadas, data.plazo, data.motivo, req.session.usuario.id]);
+            `, [childId, summary.saldo, summary.semanasAdeudadas, data.plazo, data.motivo, req.usuario.id]);
             await db.commit();
             flash(req, 'success', `Prórroga autorizada hasta el ${formatDate(data.plazo)} para pagar ${formatMoney(summary.saldo)}.`);
             return res.redirect(back);

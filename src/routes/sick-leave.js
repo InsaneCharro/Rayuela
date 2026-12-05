@@ -14,12 +14,12 @@ function positiveId(value) {
 }
 
 function receptionStaff(req, res, next) {
-    return ['administrador', 'operador'].includes(req.session.usuario?.rol)
+    return ['administrador', 'operador'].includes(req.usuario?.rol)
         ? next() : res.status(403).send('Sólo recepción y administración registran los avisos de la familia.');
 }
 
 function adminOnly(req, res, next) {
-    return req.session.usuario?.rol === 'administrador'
+    return req.usuario?.rol === 'administrador'
         ? next() : res.status(403).send('Sólo administración registra la cita con la familia.');
 }
 
@@ -65,7 +65,7 @@ export default function createSickLeaveRouter(pool, requireCsrf, now = () => new
                     medio, desde, hasta, observacion, registrado_por, registrado_at)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             `, [state.activo.id, childId, person.lugar, person.nombre_completo, person.relacion || null,
-                data.medio, data.desde, data.hasta, data.observacion || null, req.session.usuario.id,
+                data.medio, data.desde, data.hasta, data.observacion || null, req.usuario.id,
                 `${operation.date} ${operation.time}`]);
             await connection.commit();
             const range = data.desde === data.hasta
@@ -105,7 +105,7 @@ export default function createSickLeaveRouter(pool, requireCsrf, now = () => new
             await connection.execute(`
                 INSERT INTO citas_faltas (menor_id, ciclo, faltas, fecha, con_quien, acuerdo, registrada_por, registrada_at)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-            `, [childId, state.ciclo, state.faltasCiclo, data.fecha, data.con_quien, data.acuerdo, req.session.usuario.id,
+            `, [childId, state.ciclo, state.faltasCiclo, data.fecha, data.con_quien, data.acuerdo, req.usuario.id,
                 `${operation.date} ${operation.time}`]);
             await connection.commit();
             flash(req, 'success', `${child.nombre}: quedó la cita con la familia por ${state.faltasCiclo} ${plural(state.faltasCiclo, 'falta', 'faltas')} sin aviso; la recepción ya puede recibirlo.`);

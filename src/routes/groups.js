@@ -33,12 +33,12 @@ function positiveId(value) {
 }
 
 function adminOnly(req, res, next) {
-    return req.session.usuario?.rol === 'administrador'
+    return req.usuario?.rol === 'administrador'
         ? next() : res.status(403).send('Se requiere permiso de administrador.');
 }
 
 function responsibleOnly(req, res, next) {
-    return req.session.usuario?.rol === 'responsable'
+    return req.usuario?.rol === 'responsable'
         ? next() : res.status(403).send('Se requiere una cuenta responsable de grupo.');
 }
 
@@ -103,7 +103,7 @@ export default function createGroupsRouter(pool, requireCsrf, now = () => new Da
             const message = req.session.flash || null;
             delete req.session.flash;
             return res.render('guarderia/grupos', {
-                title: 'Salas y grupos', activePage: 'grupos', usuarioActual: req.session.usuario,
+                title: 'Salas y grupos', activePage: 'grupos', usuarioActual: req.usuario,
                 salas, grupos, responsables, roster, bandas: AGE_BANDS, flash: message
             });
         } catch (error) {
@@ -121,7 +121,7 @@ export default function createGroupsRouter(pool, requireCsrf, now = () => new Da
         }
         try {
             await pool.execute('INSERT INTO salas (nombre, cupo, creada_por) VALUES (?, ?, ?)',
-                [data.nombre, data.cupo, req.session.usuario.id]);
+                [data.nombre, data.cupo, req.usuario.id]);
             flash(req, 'success', 'Sala creada. Ahora puedes formar un grupo en ella.');
         } catch (dbError) {
             flash(req, 'warning', dbError.code === 'ER_DUP_ENTRY'
@@ -191,7 +191,7 @@ export default function createGroupsRouter(pool, requireCsrf, now = () => new Da
             await db.execute(`
                 INSERT INTO grupos (nombre, banda_edad, sala_id, responsable_id, creado_por)
                 VALUES (?, ?, ?, ?, ?)
-            `, [data.nombre, data.banda_edad, data.sala_id, data.responsable_id, req.session.usuario.id]);
+            `, [data.nombre, data.banda_edad, data.sala_id, data.responsable_id, req.usuario.id]);
             await db.commit();
             flash(req, 'success', 'Grupo creado y responsable asignado.');
         } catch (dbError) {
@@ -225,7 +225,7 @@ export default function createGroupsRouter(pool, requireCsrf, now = () => new Da
                     INSERT INTO cambios_responsable_grupo
                     (grupo_id, responsable_anterior_id, responsable_nuevo_id, cambiado_por)
                     VALUES (?, ?, ?, ?)
-                `, [groupId, group.responsable_id, staffId, req.session.usuario.id]);
+                `, [groupId, group.responsable_id, staffId, req.usuario.id]);
             }
             await db.commit();
             flash(req, 'success', 'Responsable actualizado.');
@@ -270,7 +270,7 @@ export default function createGroupsRouter(pool, requireCsrf, now = () => new Da
         if (!childId || !groupId) return res.status(400).send('Selecciona un menor y un grupo válidos.');
         try {
             const result = await assignChildToGroup(pool, {
-                childId, groupId, actorId: req.session.usuario.id,
+                childId, groupId, actorId: req.usuario.id,
                 reason: upperText(req.body.motivo, 255), date: localOperationTime(now()).date
             });
             flash(req, 'success', result.transferred ? 'Cambio de grupo registrado.' : 'Menor inscrito en el grupo.');
@@ -291,16 +291,16 @@ export default function createGroupsRouter(pool, requireCsrf, now = () => new Da
                 LEFT JOIN inscripciones_grupo i ON i.grupo_id = g.id AND i.fin_at IS NULL
                 WHERE g.responsable_id = ? AND g.activo = TRUE
                 GROUP BY g.id ORDER BY g.nombre
-            `, [req.session.usuario.id]);
+            `, [req.usuario.id]);
             // Sprint 7 · HU 29: avisos automáticos de baja, egreso o reingreso de menores de sus grupos.
             const [notices] = await pool.execute(`
                 SELECT a.id, a.tipo, a.mensaje, DATE_FORMAT(a.created_at, '%Y-%m-%d %H:%i') AS creado
                 FROM avisos_responsable a
                 WHERE a.responsable_id = ? AND a.leido_at IS NULL
                 ORDER BY a.id DESC
-            `, [req.session.usuario.id]);
+            `, [req.usuario.id]);
             return res.render('guarderia/mis-grupos', {
-                title: 'Mis grupos', activePage: 'mis-grupos', usuarioActual: req.session.usuario,
+                title: 'Mis grupos', activePage: 'mis-grupos', usuarioActual: req.usuario,
                 groups, bandLabels: Object.fromEntries(AGE_BANDS.map((item) => [item.key, item.label])),
                 avisos: notices, tiposAviso: NOTICE_TYPES
             });
@@ -318,7 +318,7 @@ export default function createGroupsRouter(pool, requireCsrf, now = () => new Da
                 SELECT g.id, g.nombre, g.banda_edad, s.nombre AS sala_nombre, s.cupo
                 FROM grupos g JOIN salas s ON s.id = g.sala_id
                 WHERE g.id = ? AND g.responsable_id = ? AND g.activo = TRUE AND s.activa = TRUE LIMIT 1
-            `, [groupId, req.session.usuario.id]);
+            `, [groupId, req.usuario.id]);
             if (!group) return res.status(404).send('Grupo no encontrado entre tus asignaciones.');
             const operationalTime = localOperationTime(now());
             // Un menor está presente cuando tiene una recepción aceptada hoy y todavía no se entrega (Sprint 6).
@@ -449,7 +449,7 @@ export default function createGroupsRouter(pool, requireCsrf, now = () => new Da
             const message = req.session.flash || null;
             delete req.session.flash;
             return res.render('guarderia/mi-grupo', {
-                title: group.nombre, activePage: 'mis-grupos', usuarioActual: req.session.usuario,
+                title: group.nombre, activePage: 'mis-grupos', usuarioActual: req.usuario,
                 group, children, entriesByChild, suppliesByChild, schedulesByChild, dosesToday,
                 restrictionsByChild, feedingByChild, attentionsByChild, belongingsByChild, itemsLabel,
                 estadosDosis: DOSE_STATUS,
@@ -479,7 +479,7 @@ export default function createGroupsRouter(pool, requireCsrf, now = () => new Da
                 JOIN grupos g ON g.id = i.grupo_id
                 WHERE m.id = ? AND g.id = ? AND g.responsable_id = ? AND g.activo = TRUE
                 FOR UPDATE
-            `, [childId, groupId, req.session.usuario.id]);
+            `, [childId, groupId, req.usuario.id]);
             if (!child) {
                 await connection.rollback();
                 return res.status(404).send('Menor no encontrado entre tus grupos.');
@@ -498,7 +498,7 @@ export default function createGroupsRouter(pool, requireCsrf, now = () => new Da
             }
             const person = authorized.find((item) => item.lugar === data.persona);
             await returnBelongings(connection, {
-                childId, person, observation: data.observacion, actorId: req.session.usuario.id, via: 'semana', today,
+                childId, person, observation: data.observacion, actorId: req.usuario.id, via: 'semana', today,
                 at: `${operation.date} ${operation.time}`
             });
             await connection.commit();
@@ -552,7 +552,7 @@ export default function createGroupsRouter(pool, requireCsrf, now = () => new Da
                 JOIN inscripciones_grupo i ON i.grupo_id = g.id AND i.menor_id = ? AND i.fin_at IS NULL
                 WHERE g.id = ? AND g.responsable_id = ? AND g.activo = TRUE AND s.activa = TRUE
                 FOR UPDATE
-            `, [childId, groupId, req.session.usuario.id]);
+            `, [childId, groupId, req.usuario.id]);
             if (!assignment) {
                 await db.rollback();
                 return res.status(404).send('El menor ya no pertenece a uno de tus grupos activos.');
@@ -573,7 +573,7 @@ export default function createGroupsRouter(pool, requireCsrf, now = () => new Da
                      enfermeria_informada, registrado_por)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             `, [groupId, childId, entry.type, `${date} ${time}:00`, entry.description, entry.actionTaken,
-                entry.nurseInformed, req.session.usuario.id]);
+                entry.nurseInformed, req.usuario.id]);
             if (evidence) {
                 await db.execute(
                     'INSERT INTO jornada_evidencias (registro_id, contenido, mime) VALUES (?, ?, ?)',
@@ -627,7 +627,7 @@ export default function createGroupsRouter(pool, requireCsrf, now = () => new Da
                 SELECT g.id FROM grupos g JOIN salas s ON s.id = g.sala_id
                 WHERE g.id = ? AND g.responsable_id = ? AND g.activo = TRUE AND s.activa = TRUE
                 FOR UPDATE
-            `, [groupId, req.session.usuario.id]);
+            `, [groupId, req.usuario.id]);
             if (!group) {
                 await db.rollback();
                 return res.status(404).send('Grupo no encontrado entre tus asignaciones.');
@@ -652,7 +652,7 @@ export default function createGroupsRouter(pool, requireCsrf, now = () => new Da
                      enfermeria_informada, registro_grupal, registrado_por)
                 VALUES ${childIds.map(() => '(?, ?, ?, ?, ?, ?, NULL, TRUE, ?)').join(', ')}
             `, childIds.flatMap((childId) => [
-                groupId, childId, 'actividad', occurredAt, entry.description, entry.actionTaken, req.session.usuario.id
+                groupId, childId, 'actividad', occurredAt, entry.description, entry.actionTaken, req.usuario.id
             ]));
             await db.commit();
             flash(req, 'success', `Actividad grupal registrada para ${childIds.length} ${childIds.length === 1 ? 'menor' : 'menores'}.`);
@@ -690,7 +690,7 @@ export default function createGroupsRouter(pool, requireCsrf, now = () => new Da
                 SELECT g.id FROM grupos g JOIN salas s ON s.id = g.sala_id
                 WHERE g.id = ? AND g.responsable_id = ? AND g.activo = TRUE AND s.activa = TRUE
                 FOR UPDATE
-            `, [groupId, req.session.usuario.id]);
+            `, [groupId, req.usuario.id]);
             if (!group) {
                 await db.rollback();
                 return res.status(404).send('Grupo no encontrado entre tus asignaciones.');
@@ -717,7 +717,7 @@ export default function createGroupsRouter(pool, requireCsrf, now = () => new Da
                 VALUES ${batch.entries.map(() => '(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').join(', ')}
             `, batch.entries.flatMap((item) => [
                 groupId, item.childId, occurredAt, batch.type, batch.food, item.consumption, item.ml,
-                item.askedMore, feedingPlace(birthDates.get(item.childId), date), item.note, req.session.usuario.id
+                item.askedMore, feedingPlace(birthDates.get(item.childId), date), item.note, req.usuario.id
             ]));
             await db.commit();
             flash(req, 'success', `Alimentación registrada para ${childIds.length} ${childIds.length === 1 ? 'menor' : 'menores'}.`);
@@ -744,7 +744,7 @@ export default function createGroupsRouter(pool, requireCsrf, now = () => new Da
                 JOIN grupos g ON g.id = i.grupo_id
                 WHERE m.id = ? AND g.id = ? AND g.responsable_id = ? AND g.activo = TRUE
                 LIMIT 1
-            `, [childId, groupId, req.session.usuario.id]);
+            `, [childId, groupId, req.usuario.id]);
             if (!photo?.foto_contenido) return res.status(404).send('Foto no encontrada.');
             res.set('X-Content-Type-Options', 'nosniff');
             res.set('Cache-Control', 'private, max-age=120, must-revalidate');
@@ -767,7 +767,7 @@ export default function createGroupsRouter(pool, requireCsrf, now = () => new Da
                 JOIN grupos g ON g.id = j.grupo_id
                 WHERE e.registro_id = ? AND j.grupo_id = ? AND g.responsable_id = ? AND g.activo = TRUE
                 LIMIT 1
-            `, [entryId, groupId, req.session.usuario.id]);
+            `, [entryId, groupId, req.usuario.id]);
             if (!file) return res.status(404).send('Evidencia no encontrada entre tus grupos.');
             return sendJournalEvidence(res, file, entryId);
         } catch (error) {
@@ -800,7 +800,7 @@ export default function createGroupsRouter(pool, requireCsrf, now = () => new Da
                 JOIN inscripciones_grupo i ON i.grupo_id = g.id AND i.menor_id = ? AND i.fin_at IS NULL
                 WHERE g.id = ? AND g.responsable_id = ? AND g.activo = TRUE AND s.activa = TRUE
                 FOR UPDATE
-            `, [childId, groupId, req.session.usuario.id]);
+            `, [childId, groupId, req.usuario.id]);
             if (!assignment) {
                 await db.rollback();
                 return res.status(404).send('El menor ya no pertenece a uno de tus grupos activos.');
@@ -810,7 +810,7 @@ export default function createGroupsRouter(pool, requireCsrf, now = () => new Da
                 VALUES (?, ?, ?, ?, ?)
                 ON DUPLICATE KEY UPDATE dias_restantes = VALUES(dias_restantes),
                     activo = VALUES(activo), actualizado_por = VALUES(actualizado_por)
-            `, [childId, type, Number(remaining), active, req.session.usuario.id]);
+            `, [childId, type, Number(remaining), active, req.usuario.id]);
             await db.commit();
             flash(req, 'success', active
                 ? 'Existencia estimada de material actualizada.' : 'Se desactivó el seguimiento de ese material.');
@@ -859,7 +859,7 @@ export default function createGroupsRouter(pool, requireCsrf, now = () => new Da
                   AND r.medicamento_nombre IS NOT NULL AND r.medicamento_entregado = TRUE
                   AND r.dosificador_entregado = TRUE AND r.medicamento_inicio <= ? AND r.medicamento_fin >= ?
                 FOR UPDATE
-            `, [groupId, req.session.usuario.id, receptionId,
+            `, [groupId, req.usuario.id, receptionId,
                 operationalTime.date, operationalTime.date, operationalTime.date]);
             if (!prescription) {
                 await db.rollback();
@@ -883,7 +883,7 @@ export default function createGroupsRouter(pool, requireCsrf, now = () => new Da
                      hora_administracion, observacion, registrado_por)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             `, [receptionId, groupId, prescription.menor_id, `${scheduledTime}:00`, administered,
-                `${operationalTime.date} ${administrationTime}:00`, observation, req.session.usuario.id]);
+                `${operationalTime.date} ${administrationTime}:00`, observation, req.usuario.id]);
             await db.commit();
             flash(req, 'success', administered
                 ? 'Dosis administrada registrada.' : 'Dosis no administrada registrada con observación.');

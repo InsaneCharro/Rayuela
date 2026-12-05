@@ -115,12 +115,12 @@ export default function createDeliveryRouter(pool, requireCsrf, now = () => new 
         res.locals.estadosRestriccion = RESTRICTION_STATUS;
         res.locals.oportunidadesPorAnio = LATE_OPPORTUNITIES_PER_YEAR;
         res.locals.horarioSalida = { inicio: PICKUP_START.slice(0, 5), fin: PICKUP_END.slice(0, 5) };
-        res.locals.puedeRecogidaTardiaPrueba = testLateEnabled && req.session.usuario?.rol === 'administrador';
+        res.locals.puedeRecogidaTardiaPrueba = testLateEnabled && req.usuario?.rol === 'administrador';
         next();
     });
 
     function requireAdmin(req, res, next) {
-        return req.session.usuario?.rol === 'administrador'
+        return req.usuario?.rol === 'administrador'
             ? next() : res.status(403).send('Se requiere permiso de administrador.');
     }
 
@@ -162,7 +162,7 @@ export default function createDeliveryRouter(pool, requireCsrf, now = () => new 
             const pending = rows.filter((row) => !row.entrega_id);
             const pickup = await loadPickupOptions(pool, pending.map((row) => row.id), date);
             return res.render('guarderia/salida', {
-                title: 'Salida de hoy', activePage: 'salida', usuarioActual: req.session.usuario,
+                title: 'Salida de hoy', activePage: 'salida', usuarioActual: req.usuario,
                 porEntregar: pending.map((row) => ({ ...row, recoger: pickup.get(String(row.id)) || { personas: [], propuesta: null } })),
                 entregados: rows.filter((row) => row.entrega_id)
                     .sort((a, b) => b.hora_entrega.localeCompare(a.hora_entrega)),
@@ -197,7 +197,7 @@ export default function createDeliveryRouter(pool, requireCsrf, now = () => new 
         delete req.session.flash;
         return res.status(status).render('guarderia/entrega', {
             title: `Entrega · ${menor.nombre} ${menor.apellidos}`, activePage: 'salida',
-            usuarioActual: req.session.usuario, menor, inscripcion, ...context,
+            usuarioActual: req.usuario, menor, inscripcion, ...context,
             datos: datos || { ...deliveryInput(), receptor: propuestaEntrega?.lugar || '' }, errores, borradorTardia,
             propuestaEntrega,
             operacion: { date: operation.date, time: operation.time.slice(0, 5) },
@@ -223,7 +223,7 @@ export default function createDeliveryRouter(pool, requireCsrf, now = () => new 
             const resumen = buildDaySummary(datosDia).filter((categoria) => categoria.key !== 'materiales');
             return res.render('guarderia/entrega-dia', {
                 title: `Entrega del ${fecha} · ${child.nombre} ${child.apellidos}`, activePage: 'guarderia',
-                usuarioActual: req.session.usuario, menor: child, fecha, fechaLarga: formatLongDate(fecha),
+                usuarioActual: req.usuario, menor: child, fecha, fechaLarga: formatLongDate(fecha),
                 salida, resumen, comunicados: new Set(salida.delivery.avisos.map((aviso) => aviso.clave)),
                 oportunidadesPorAnio: LATE_OPPORTUNITIES_PER_YEAR
             });
@@ -269,7 +269,7 @@ export default function createDeliveryRouter(pool, requireCsrf, now = () => new 
             await pool.execute(`
                 INSERT INTO avisos_recogida (menor_id, fecha, ayudante_id, tutor_id, medio, hora_aviso, registrado_por)
                 VALUES (?, ?, ?, ?, ?, ?, ?)
-            `, [childId, operation.date, helper.id, tutor.id, data.medio, `${data.hora}:00`, req.session.usuario.id]);
+            `, [childId, operation.date, helper.id, tutor.id, data.medio, `${data.hora}:00`, req.usuario.id]);
             flash(req, 'success', `Aviso registrado: ${tutor.nombre_completo} indicó que hoy recoge ${helper.nombre_completo}. A nadie más se le entrega.`);
             return res.redirect(back);
         } catch (error) {
@@ -284,7 +284,7 @@ export default function createDeliveryRouter(pool, requireCsrf, now = () => new 
         if (!childId) return res.status(404).send('Menor no encontrado.');
         const back = `/guarderia/menores/${childId}/entrega#tardia-heading`;
         const data = lateInput(req.body);
-        if (data.prueba && !(testLateEnabled && req.session.usuario.rol === 'administrador')) {
+        if (data.prueba && !(testLateEnabled && req.usuario.rol === 'administrador')) {
             return res.status(403).send('La recogida tardía de prueba requiere permiso de administrador.');
         }
         const connection = await pool.getConnection();
@@ -323,7 +323,7 @@ export default function createDeliveryRouter(pool, requireCsrf, now = () => new 
                 data.aviso_hora ? `${data.aviso_hora}:00` : null, data.justificacion || null,
                 data.aviso_familia && data.justificada, opportunity, data.reporte_descripcion || null,
                 data.reporte_hora ? `${data.reporte_hora}:00` : null, !opportunity && data.canalizar_dif,
-                data.prueba, req.session.usuario.id
+                data.prueba, req.usuario.id
             ]);
             await connection.commit();
             const year = operation.date.slice(0, 4);
@@ -394,7 +394,7 @@ export default function createDeliveryRouter(pool, requireCsrf, now = () => new 
                 }))),
                 medication.medicamento_entregado ? data.medicamento_devuelto : null,
                 medication.dosificador_entregado ? data.dosificador_devuelto : null,
-                data.devolucion_observacion || null, data.acuse_recibido, req.session.usuario.id
+                data.devolucion_observacion || null, data.acuse_recibido, req.usuario.id
             ]);
             await connection.commit();
             const receptor = toDif ? `${data.dif_funcionario} (DIF)` : person.nombre_completo;
@@ -449,7 +449,7 @@ export default function createDeliveryRouter(pool, requireCsrf, now = () => new 
                             fecha_inicio, fecha_fin, registrada_por)
                         VALUES (?, ?, ?, ?, ?, ?, ?)
                     `, [childId, Number(data.autorizado_id), data.motivo, data.documento, data.fecha_inicio,
-                        data.fecha_fin || null, req.session.usuario.id]);
+                        data.fecha_fin || null, req.usuario.id]);
                     await connection.execute(
                         'INSERT INTO restricciones_documentos (restriccion_id, contenido, mime) VALUES (?, ?, ?)',
                         [inserted.insertId, document.content, document.mime]
@@ -486,7 +486,7 @@ export default function createDeliveryRouter(pool, requireCsrf, now = () => new 
                 UPDATE restricciones_autorizado
                 SET revocada_at = CURRENT_TIMESTAMP, revocada_por = ?, motivo_revocacion = ?
                 WHERE id = ? AND menor_id = ? AND revocada_at IS NULL
-            `, [req.session.usuario.id, reason, restrictionId, childId]);
+            `, [req.usuario.id, reason, restrictionId, childId]);
             flash(req, result.affectedRows ? 'success' : 'warning',
                 result.affectedRows ? 'Restricción revocada; queda en el historial.' : 'La restricción ya no estaba activa.');
             return res.redirect(back);

@@ -20,12 +20,12 @@ function flash(req, type, message) {
 }
 
 function adminOnly(req, res, next) {
-    return req.session.usuario?.rol === 'administrador'
+    return req.usuario?.rol === 'administrador'
         ? next() : res.status(403).send('Se requiere permiso de administrador.');
 }
 
 function responsibleOnly(req, res, next) {
-    return req.session.usuario?.rol === 'responsable'
+    return req.usuario?.rol === 'responsable'
         ? next() : res.status(403).send('Se requiere una cuenta responsable de grupo.');
 }
 
@@ -77,7 +77,7 @@ export default function createWithdrawalsRouter(pool, requireCsrf, now = () => n
             const message = req.session.flash || null;
             delete req.session.flash;
             return res.render('guarderia/bajas', {
-                title: 'Bajas y egresos', activePage: 'bajas', usuarioActual: req.session.usuario,
+                title: 'Bajas y egresos', activePage: 'bajas', usuarioActual: req.usuario,
                 egresos: candidates.map((child) => ({ ...child, egreso: ageExit(child.fecha_nacimiento, today) }))
                     .filter((child) => child.egreso),
                 abiertas: withdrawals.filter((row) => !row.reingreso_at),
@@ -100,7 +100,7 @@ export default function createWithdrawalsRouter(pool, requireCsrf, now = () => n
         const date = operation.date;
         try {
             const { child, group } = await registerWithdrawal(pool, {
-                childId, type, data, actorId: req.session.usuario.id, date, at: `${date} ${operation.time}`
+                childId, type, data, actorId: req.usuario.id, date, at: `${date} ${operation.time}`
             });
             let vacancy = '';
             if (group) {
@@ -131,7 +131,7 @@ export default function createWithdrawalsRouter(pool, requireCsrf, now = () => n
         const data = scheduleInput(req.body);
         try {
             const { child, fecha } = await scheduleWithdrawal(pool, {
-                childId, data, actorId: req.session.usuario.id, date: localOperationTime(now()).date
+                childId, data, actorId: req.usuario.id, date: localOperationTime(now()).date
             });
             flash(req, 'success', `Baja programada: ${child.nombre} ${child.apellidos} asistirá hasta el día anterior al ${fecha}. Se avisó a su responsable.`);
         } catch (error) {
@@ -150,7 +150,7 @@ export default function createWithdrawalsRouter(pool, requireCsrf, now = () => n
         if (!childId) return res.status(404).send('Menor no encontrado.');
         try {
             const { child, fecha } = await cancelScheduledWithdrawal(pool, {
-                childId, reason: req.body.motivo_cancelacion, actorId: req.session.usuario.id
+                childId, reason: req.body.motivo_cancelacion, actorId: req.usuario.id
             });
             flash(req, 'success', `Se canceló la baja programada del ${fecha}: ${child.nombre} ${child.apellidos} sigue asistiendo. Se avisó a su responsable.`);
         } catch (error) {
@@ -169,7 +169,7 @@ export default function createWithdrawalsRouter(pool, requireCsrf, now = () => n
         const data = reentryInput(req.body);
         try {
             const { child, group } = await reenterChild(pool, {
-                childId, data, actorId: req.session.usuario.id, date: localOperationTime(now()).date
+                childId, data, actorId: req.usuario.id, date: localOperationTime(now()).date
             });
             flash(req, 'success', `${child.nombre} ${child.apellidos} se reinscribió en ${group.nombre}. Su expediente anterior se conserva y se avisó a su responsable.`);
         } catch (error) {
@@ -191,7 +191,7 @@ export default function createWithdrawalsRouter(pool, requireCsrf, now = () => n
             await pool.execute(`
                 UPDATE avisos_responsable SET leido_at = CURRENT_TIMESTAMP
                 WHERE id = ? AND responsable_id = ? AND leido_at IS NULL
-            `, [noticeId, req.session.usuario.id]);
+            `, [noticeId, req.usuario.id]);
             return res.redirect('/guarderia/mis-grupos');
         } catch (error) {
             console.error('Error al marcar el aviso:', error);

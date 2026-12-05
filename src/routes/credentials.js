@@ -72,7 +72,7 @@ export default function createCredentialsRouter(pool, now = () => new Date()) {
             ]);
             return res.render('guarderia/credencial', {
                 title: `Credencial · ${menor.nombre} ${menor.apellidos}`, activePage: 'guarderia',
-                usuarioActual: req.session.usuario, menor, inscripcion, codigo, qr
+                usuarioActual: req.usuario, menor, inscripcion, codigo, qr
             });
         } catch (error) {
             console.error('Error al preparar la credencial:', error);

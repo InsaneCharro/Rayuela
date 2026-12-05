@@ -99,6 +99,7 @@ Los requisitos que antes tenían los agentes 1 y 2 (documentos de inscripción, 
 | Área | Archivos |
 | --- | --- |
 | Servidor, sesiones y encabezados de seguridad | `src/index.js`, `src/guarderia/session-store.js` |
+| Acceso con JWT: el token se firma al iniciar sesión y `identifyUser` lo verifica en cada petición; `req.usuario` es la cuenta del token, la sesión sólo guarda avisos, borradores y el CSRF | `src/guarderia/auth-token.js`, `src/routes/router.js` |
 | Inicio de sesión, usuarios e inicio por rol | `src/routes/router.js`, `src/guarderia/dashboard.js`, `src/views/partials/inicio-*.ejs` |
 | Lista del día, ficha y recepción | `src/routes/guarderia.js`, `src/guarderia/rules.js`, `src/views/guarderia/index.ejs`, `menor.ejs`, `recepcion-form.ejs` |
 | Grupos, jornada y Mis grupos | `src/routes/groups.js`, `src/guarderia/groups.js`, `journal.js`, `supplies.js` |

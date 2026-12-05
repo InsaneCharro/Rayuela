@@ -6,7 +6,7 @@ import { fridayOf, itemsLabel, loadBelongingsOverview, mondayOf, returnDue } fro
 import { addDays } from '../guarderia/cycle.js';
 
 function receptionStaff(req, res, next) {
-    return ['administrador', 'operador'].includes(req.session.usuario?.rol)
+    return ['administrador', 'operador'].includes(req.usuario?.rol)
         ? next() : res.status(403).send('Sólo recepción y administración consultan las pertenencias de todos los grupos.');
 }
 
@@ -36,7 +36,7 @@ export default function createBelongingsRouter(pool, now = () => new Date()) {
             const menores = overview.menores.map((child) => ({ ...child, estado: belongingsStatus(child.registro, today) }));
             const count = (status) => menores.filter((child) => child.estado === status).length;
             return res.render('guarderia/pertenencias', {
-                title: 'Pertenencias de la semana', activePage: 'pertenencias', usuarioActual: req.session.usuario,
+                title: 'Pertenencias de la semana', activePage: 'pertenencias', usuarioActual: req.usuario,
                 semana, viernes: fridayOf(semana), esSemanaActual: semana === currentWeek,
                 anterior: addDays(semana, -7), siguiente: semana < currentWeek ? addDays(semana, 7) : null,
                 menores, anteriores: overview.anteriores, etiquetaPertenencias: itemsLabel,
