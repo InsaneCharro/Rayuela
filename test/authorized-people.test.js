@@ -31,7 +31,8 @@ test('la ficha admite 5 autorizados: 2 tutores con relación y 3 ayudantes con p
     const changes = planAuthorizedChanges(data, []);
     assert.equal(changes.length, 5);
     assert.ok(changes.every((change) => change.action === 'insert'));
-    assert.equal(changes[0].values.nombre_completo, 'ANA LÓPEZ GARCÍA');
+    assert.equal('nombre_completo' in changes[0].values, false, 'El nombre completo se calcula en la base (3FN)');
+    assert.equal(changes[0].values.nombre, 'ANA');
     assert.equal(changes[1].values.apellido_materno, null);
 });
 
@@ -100,6 +101,7 @@ test('un nombre anterior sin apellidos separados se conserva hasta capturar los 
     const [change] = planAuthorizedChanges(split, legacy);
     assert.equal(change.action, 'update', 'Separar el mismo nombre conserva la fila y su identificación');
     assert.equal(change.values.apellido_paterno, 'PÉREZ');
+    assert.equal(change.values.nombre_anterior, null, 'Al separar el nombre, el texto anterior se borra');
 });
 
 test('la migración lleva a mamá, papá y tercero a tutor 1, tutor 2 y ayudante 1', () => {

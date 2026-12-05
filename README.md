@@ -213,11 +213,17 @@ npm run smoke:guarderia
 Cada dato se guarda una sola vez, en la tabla de la que depende, y lo que se puede calcular no se guarda.
 
 - **Domicilio:** `menores` guarda la calle, los números y `colonia_id`. La colonia pertenece a un código postal, el código postal a un municipio y el municipio a un estado (`colonias`, `codigos_postales`, `municipios` y `estados`), así que el código postal, el municipio y el estado se leen por esas llaves y no se repiten en cada ficha.
-- **Apellidos:** se guardan el paterno y el materno; `apellidos` es una columna calculada que sirve para ordenar y buscar.
+- **Nombres:** se guardan el nombre, el apellido paterno y el materno. `menores.apellidos` y `autorizados_menor.nombre_completo` son columnas calculadas que sirven para ordenar, buscar y mostrar. Las personas que venían de la ficha anterior sin nombre separado conservan ese texto en `nombre_anterior`, el único lugar donde existe, hasta que se capturan sus datos.
 - **Listas en tablas hijas, una fila por valor:** los motivos de cada intento de recepción (`recepcion_motivos`), los horarios del medicamento (`recepcion_medicamento_horarios`), las pertenencias de la semana (`pertenencias_articulos`), los avisos comunicados en la entrega (`entrega_avisos`) y las calles de INEGI (`vialidades`).
 - **Dosis y cantidad del medicamento:** se guardan el número y la unidad; el texto «5 ML» o «1 FRASCO» es una columna calculada.
 - **Personas autorizadas:** las 5 de cada menor viven en `autorizados_menor`; la ficha anterior de madre, padre y tercero se retiró de `menores`.
-- **Copias que se conservan a propósito:** el nombre y la relación de quien trajo al menor (`recepciones.portador_*`) o lo recogió (`entregas.receptor_*`) registran a la persona de ese momento, aunque después cambie la ficha; los datos del menor y del contacto de una solicitud de la lista de espera (`solicitudes_espera`) existen antes de que el menor tenga ficha; y `sesiones` guarda el contenido de la sesión como un solo valor que sólo lee `express-session`.
+- **Copias que se conservan a propósito:** son registros de un momento y no deben cambiar si después cambia la ficha:
+  - el nombre y la relación de quien trajo al menor (`recepciones.portador_*`), lo recogió (`entregas.receptor_*`), avisó una inasistencia (`avisos_inasistencia.persona_*`), dejó o recibió las pertenencias (`pertenencias_semana.traido_*` y `devuelto_*`) o firmó el acuse de una baja (`bajas_menor.acuse_*`);
+  - el médico de una receta o de una dieta tal como viene escrito en el documento (`medico_nombre`, `medico_cedula`);
+  - el adeudo al aprobar una prórroga (`prorrogas_cuota.importe_adeudado`) y las faltas al registrar una cita (`citas_faltas.faltas`);
+  - los datos del menor y del contacto de una solicitud de la lista de espera (`solicitudes_espera`), que existen antes de que el menor tenga ficha;
+  - y `sesiones`, que guarda el contenido de la sesión como un solo valor que sólo lee `express-session`.
+- **Llaves repetidas a propósito:** algunas tablas guardan `menor_id` junto a otra llave que ya lleva al menor (por ejemplo, `entregas` con `recepcion_id`). Es una redundancia aceptada a propósito: permite bloquear la fila del menor en las escrituras concurrentes y consultar por menor y por día con un índice, y las rutas toman las dos llaves dentro de la misma transacción.
 
 Las migraciones de `src/guarderia/schema.js` convierten los datos anteriores al arrancar la aplicación: cada una deja su marca en `schema_migraciones` en la misma transacción y no se repite.
 

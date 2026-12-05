@@ -621,6 +621,7 @@ export async function initializeGuarderiaTables(pool) {
     `);
 
     await initializeAuthorizedPeopleTables(pool);
+    await normalizeAuthorizedNames(pool);
     await migrateAuthorizedPeople(pool);
     await initializeDeliveryTables(pool);
     await initializeContinuityTables(pool);
@@ -828,7 +829,9 @@ async function initializeAuthorizedPeopleTables(pool) {
             nombre VARCHAR(60) NULL,
             apellido_paterno VARCHAR(48) NULL,
             apellido_materno VARCHAR(48) NULL,
-            nombre_completo VARCHAR(160) NOT NULL,
+            -- Sólo personas anteriores sin nombre separado; las demás lo dejan vacío.
+            nombre_anterior VARCHAR(160) NULL,
+            nombre_completo VARCHAR(160) GENERATED ALWAYS AS (${FULL_NAME_SQL}) VIRTUAL,
             relacion VARCHAR(100) NULL,
             telefono VARCHAR(30) NULL,
             alta_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -885,9 +888,9 @@ export async function migrateAuthorizedPeople(pool) {
         for (const { legacy, slot, displayColumn, relation, relationColumn } of LEGACY_SLOTS) {
             const [inserted] = await connection.query(`
                 INSERT INTO autorizados_menor (menor_id, lugar, nombre, apellido_paterno, apellido_materno,
-                    nombre_completo, relacion, telefono, alta_at, origen)
+                    nombre_anterior, relacion, telefono, alta_at, origen)
                 SELECT m.id, ?, m.${legacy}_nombre, m.${legacy}_apellido_paterno, m.${legacy}_apellido_materno,
-                       TRIM(m.${displayColumn}), ${relationColumn ? `m.${relationColumn}` : '?'}, m.${legacy}_telefono,
+                       CASE WHEN NULLIF(TRIM(m.${legacy}_nombre), '') IS NULL THEN TRIM(m.${displayColumn}) END, ${relationColumn ? `m.${relationColumn}` : '?'}, m.${legacy}_telefono,
                        m.created_at, ?
                 FROM menores m
                 WHERE m.${displayColumn} IS NOT NULL AND TRIM(m.${displayColumn}) <> ''
@@ -1273,6 +1276,8 @@ const LEGACY_CHILD_COLUMNS = [
     'tercero_nombre', 'tercero_apellido_paterno', 'tercero_apellido_materno', 'tercero_telefono', 'tercero_parentesco'
 ];
 const SURNAMES_SQL = "CONCAT_WS(' ', apellido_paterno, NULLIF(apellido_materno, ''))";
+// Nombre completo de un autorizado: de sus campos separados o, en una persona anterior, del texto que se capturó.
+const FULL_NAME_SQL = "COALESCE(NULLIF(CONCAT_WS(' ', NULLIF(nombre, ''), NULLIF(apellido_paterno, ''), NULLIF(apellido_materno, '')), ''), nombre_anterior)";
 // Dosis y cantidad en texto («5 ML», «1 FRASCO») calculadas del número y la unidad. El número convertido a texto
 // lleva la intercalación de la tabla de forma explícita: sin ella MySQL rechaza la mezcla con la de la columna.
 const derivedAmountSql = (number, unit) => `NULLIF(CONCAT_WS(' ', CAST(TRIM(TRAILING '.' FROM TRIM(TRAILING '0' FROM ${number})) AS CHAR(20)) COLLATE utf8mb4_unicode_ci, NULLIF(${unit}, '')), '')`;
@@ -1335,6 +1340,33 @@ async function legacyColonia(db, { codigo_postal: code, colonia, municipio, esta
         'INSERT INTO colonias (codigo_postal, nombre) VALUES (?, ?) ON DUPLICATE KEY UPDATE id = LAST_INSERT_ID(id)',
         [code, colonia]);
     return row.insertId;
+}
+
+// `autorizados_menor`: `nombre_completo` deja de guardarse y se calcula. El texto de las personas anteriores
+// sin nombre separado pasa a `nombre_anterior`, el único lugar donde existe.
+async function normalizeAuthorizedNames(pool) {
+    let columns = await tableColumns(pool, 'autorizados_menor');
+    if (!columns.has('nombre_anterior')) {
+        await pool.query('ALTER TABLE autorizados_menor ADD COLUMN nombre_anterior VARCHAR(160) NULL AFTER apellido_materno');
+    }
+    const fullName = columns.get('nombre_completo');
+    if (fullName && !/GENERATED/i.test(fullName.extra)) {
+        await runDataMigration(pool, 'autorizados_nombre_3fn', async (db) => {
+            const [result] = await db.query(`
+                UPDATE autorizados_menor SET nombre_anterior = nombre_completo
+                WHERE (nombre IS NULL OR nombre = '') AND nombre_anterior IS NULL
+            `);
+            return `${result.affectedRows} nombres anteriores conservados en nombre_anterior`;
+        });
+        await pool.query('ALTER TABLE autorizados_menor DROP COLUMN nombre_completo');
+    }
+    columns = await tableColumns(pool, 'autorizados_menor');
+    if (!columns.has('nombre_completo')) {
+        await pool.query(`
+            ALTER TABLE autorizados_menor
+            ADD COLUMN nombre_completo VARCHAR(160) GENERATED ALWAYS AS (${FULL_NAME_SQL}) VIRTUAL AFTER nombre_anterior
+        `);
+    }
 }
 
 // `menores`: sin la ficha de 3 personas, con `apellidos` calculado y con el domicilio como llave a la colonia.

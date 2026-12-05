@@ -1559,7 +1559,7 @@ try {
 
     // Una ficha migrada con el nombre anterior sin separar lo conserva al guardar sin capturar datos nuevos.
     await database.execute(`
-        INSERT INTO autorizados_menor (menor_id, lugar, nombre_completo, relacion, origen)
+        INSERT INTO autorizados_menor (menor_id, lugar, nombre_anterior, relacion, origen)
         VALUES (?, 'tutor1', 'NOMBRE ANTERIOR QA', 'MAMÁ', 'madre')
     `, [secondChildId]);
     const legacyEdit = await request(`/guarderia/menores/${secondChildId}/editar`);
@@ -1952,8 +1952,8 @@ try {
     `, [addMonths(cycleStart, -48)]);
     ageChildId = ageChild.insertId;
     await database.execute(`
-        INSERT INTO autorizados_menor (menor_id, lugar, nombre, apellido_paterno, nombre_completo, relacion, telefono)
-        VALUES (?, 'tutor1', 'TUTORA', 'EGRESO', 'TUTORA EGRESO QA', 'MAMÁ', '4779990005')
+        INSERT INTO autorizados_menor (menor_id, lugar, nombre, apellido_paterno, apellido_materno, relacion, telefono)
+        VALUES (?, 'tutor1', 'TUTORA', 'EGRESO', 'QA', 'MAMÁ', '4779990005')
     `, [ageChildId]);
     const ageUrl = `/guarderia/menores/${ageChildId}`;
     let ageProfile = await request(ageUrl);

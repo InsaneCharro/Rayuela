@@ -1840,3 +1840,7 @@ a.dash-name:hover { text-decoration: underline; text-decoration-color: var(--cha
 /* Recepción y entrega precargadas: la propuesta (quien suele traerlo o recogerlo, lo de siempre) se marca con
    un renglón de gis azul para que el personal sepa que es una sugerencia que debe confirmar. */
 .precarga-nota { border-left: 4px solid var(--chalk-blue); background: var(--surface-2); padding: .5rem .75rem; border-radius: 0 .5rem .5rem 0; }
+
+/* Avisos de la ficha en pantallas angostas: un aviso largo («Expediente incompleto: 5 documentos») baja de
+   renglón dentro de la tarjeta en vez de salirse de ella. */
+.ficha-head__chips .badge { max-width: 100%; white-space: normal; text-align: left; }

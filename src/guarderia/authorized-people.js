@@ -145,7 +145,8 @@ export function planAuthorizedChanges(data, currentRows = []) {
                 nombre: data[`${key}_nombre`],
                 apellido_paterno: data[`${key}_apellido_paterno`],
                 apellido_materno: data[`${key}_apellido_materno`] || null,
-                nombre_completo: name,
+                // `nombre_completo` se calcula en la base; al separar un nombre anterior, su texto ya no hace falta.
+                nombre_anterior: null,
                 relacion: data[`${key}_relacion`],
                 telefono: data[`${key}_telefono`]
             };
@@ -176,7 +177,7 @@ export function decorateAuthorized(row) {
 
 export async function loadAuthorized(db, childId, { lock = false } = {}) {
     const [rows] = await db.execute(`
-        SELECT a.id, a.lugar, a.nombre, a.apellido_paterno, a.apellido_materno, a.nombre_completo,
+        SELECT a.id, a.lugar, a.nombre, a.apellido_paterno, a.apellido_materno, a.nombre_anterior, a.nombre_completo,
                a.relacion, a.telefono, DATE_FORMAT(a.alta_at, '%Y-%m-%d') AS alta,
                EXISTS(SELECT 1 FROM autorizados_identificaciones i WHERE i.autorizado_id = a.id) AS tiene_identificacion
         FROM autorizados_menor a
@@ -199,9 +200,9 @@ export async function applyAuthorizedChanges(connection, childId, changes, userI
             const v = change.values;
             await connection.execute(`
                 INSERT INTO autorizados_menor (menor_id, lugar, nombre, apellido_paterno, apellido_materno,
-                    nombre_completo, relacion, telefono, registrado_por)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-            `, [childId, change.slot, v.nombre, v.apellido_paterno, v.apellido_materno, v.nombre_completo,
+                    relacion, telefono, registrado_por)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            `, [childId, change.slot, v.nombre, v.apellido_paterno, v.apellido_materno,
                 v.relacion, v.telefono, userId]);
         }
         if (change.action === 'update') {
