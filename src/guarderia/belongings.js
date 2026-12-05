@@ -4,6 +4,7 @@
 // asista, si faltó) la persona responsable las devuelve y registra a quién. La baja exige la devolución.
 import { upperText } from './text.js';
 import { addDays } from './cycle.js';
+import { belongingItemsSql, saveBelongingItems } from './normalization.js';
 
 export const BELONGING_ITEMS = Object.freeze({
     cobija: 'Cobija',
@@ -69,7 +70,7 @@ export function validateReturn(data, { authorized = [], pending = [] }) {
 }
 
 const COLUMNS = `
-    p.id, p.menor_id, DATE_FORMAT(p.semana, '%Y-%m-%d') AS semana, p.articulos, p.otro,
+    p.id, p.menor_id, DATE_FORMAT(p.semana, '%Y-%m-%d') AS semana, ${belongingItemsSql('p')}, p.otro,
     p.traido_por, p.traido_relacion, DATE_FORMAT(p.recibido_at, '%Y-%m-%d %H:%i') AS recibido_at,
     DATE_FORMAT(p.devuelto_at, '%Y-%m-%d %H:%i') AS devuelto_at, p.devuelto_a, p.devuelto_relacion,
     p.devuelto_en, p.devolucion_observacion,
@@ -126,11 +127,11 @@ export async function loadBelongingsOverview(db, week) {
 
 // `at`: fecha y hora de la guardería (como la recepción), para que la bitácora no muestre la hora del servidor.
 export async function saveBelongingsReceipt(db, { childId, week, receptionId, input, carrier, actorId, at = null }) {
-    await db.execute(`
-        INSERT INTO pertenencias_semana (menor_id, semana, recepcion_id, articulos, otro, traido_por, traido_relacion, recibido_por, recibido_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, CURRENT_TIMESTAMP))
-    `, [childId, week, receptionId, input.articulos.join(','), input.otro || null,
-        carrier.nombre, carrier.relacion, actorId, at]);
+    const [inserted] = await db.execute(`
+        INSERT INTO pertenencias_semana (menor_id, semana, recepcion_id, otro, traido_por, traido_relacion, recibido_por, recibido_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, COALESCE(?, CURRENT_TIMESTAMP))
+    `, [childId, week, receptionId, input.otro || null, carrier.nombre, carrier.relacion, actorId, at]);
+    await saveBelongingItems(db, inserted.insertId, input.articulos);
 }
 
 // Última semana cuya devolución ya toca en la fecha (la del viernes ya pasado o de hoy).
@@ -156,7 +157,7 @@ export async function returnBelongings(db, { childId, person, observation, actor
 // guardería. Para un día pasado cuenta lo que se devolvió después de ese día.
 export async function loadDueBelongings(db, date) {
     const [rows] = await db.execute(`
-        SELECT p.menor_id, DATE_FORMAT(p.semana, '%Y-%m-%d') AS semana, p.articulos, p.otro,
+        SELECT p.menor_id, DATE_FORMAT(p.semana, '%Y-%m-%d') AS semana, ${belongingItemsSql('p')}, p.otro,
                m.nombre, m.apellidos, g.nombre AS grupo_nombre
         FROM pertenencias_semana p
         JOIN menores m ON m.id = p.menor_id

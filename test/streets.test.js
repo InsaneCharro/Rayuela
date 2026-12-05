@@ -24,12 +24,19 @@ test('deduplica vialidades y sugiere por nombre sin exigir el tipo', () => {
 test('consulta INEGI una sola vez y conserva el catálogo en MySQL', async () => {
     const calls = [];
     const queries = [];
-    const pool = {
-        async execute(sql, params) {
-            queries.push({ sql, params });
-            return [[], []];
-        }
+    const record = async (sql, params) => {
+        queries.push({ sql, params });
+        return [[], []];
     };
+    const connection = {
+        execute: record,
+        query: record,
+        async beginTransaction() { queries.push({ sql: 'BEGIN' }); },
+        async commit() { queries.push({ sql: 'COMMIT' }); },
+        async rollback() { queries.push({ sql: 'ROLLBACK' }); },
+        release() {}
+    };
+    const pool = { execute: record, async getConnection() { return connection; } };
     const request = async (url) => {
         calls.push(url);
         return {
@@ -46,5 +53,8 @@ test('consulta INEGI una sola vez y conserva el catálogo en MySQL', async () =>
     assert.deepEqual(await catalog.suggest('GUANAJUATO', 'LEÓN', 'alam'), ['CALLE ÁLAMOS']);
     assert.equal(calls.length, 2);
     assert.match(calls[1], /vialidades\/11\/020$/);
-    assert.ok(queries.some(({ sql }) => sql.includes('INSERT INTO vialidades_cache')));
+    assert.ok(queries.some(({ sql }) => sql.includes('INTO vialidades_municipios')), 'Marca el municipio como consultado');
+    const streets = queries.find(({ sql }) => sql.includes('INTO vialidades (cve_ent, cve_mun, nombre)'));
+    assert.deepEqual(streets.params, [[['11', '020', 'CALLE ÁLAMOS']]], 'Una fila por calle');
+    assert.deepEqual(queries.filter(({ sql }) => ['BEGIN', 'COMMIT', 'ROLLBACK'].includes(sql)).map(({ sql }) => sql), ['BEGIN', 'COMMIT']);
 });

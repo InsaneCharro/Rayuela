@@ -4,6 +4,7 @@
 // confirma a la persona, revisa su identificación y verifica lo que trae.
 import { decorateAuthorized, SLOT_KEYS } from './authorized-people.js';
 import { upperText } from './text.js';
+import { belongingItemsSql } from './normalization.js';
 
 // Cuántas visitas (días con recepción) o entregas recientes se miran para decidir quién «suele» venir.
 export const PRELOAD_WINDOW = 10;
@@ -101,9 +102,9 @@ export async function loadRecentCarriers(db, childId, limit = PRELOAD_WINDOW) {
 
 export async function loadPreviousBelongings(db, childId, week) {
     const [[row]] = await db.execute(`
-        SELECT DATE_FORMAT(semana, '%Y-%m-%d') AS semana, articulos, otro
-        FROM pertenencias_semana WHERE menor_id = ? AND semana < ?
-        ORDER BY semana DESC LIMIT 1
+        SELECT DATE_FORMAT(p.semana, '%Y-%m-%d') AS semana, ${belongingItemsSql('p')}, p.otro
+        FROM pertenencias_semana p WHERE p.menor_id = ? AND p.semana < ?
+        ORDER BY p.semana DESC LIMIT 1
     `, [childId, week]);
     return row || null;
 }

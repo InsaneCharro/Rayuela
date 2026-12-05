@@ -1,7 +1,7 @@
 import 'dotenv/config';
 import { readFile } from 'node:fs/promises';
 import mysql from 'mysql2/promise';
-import { initializePostalCatalogTable } from '../src/guarderia/schema.js';
+import { copyPostalCatalog, initializePostalCatalogTable } from '../src/guarderia/schema.js';
 import { upperText } from '../src/guarderia/text.js';
 
 const inputPath = process.argv[2];
@@ -36,20 +36,26 @@ const db = await mysql.createConnection({
     database: process.env.DB_NAME || process.env.MYSQL_DATABASE || 'ug'
 });
 
+// El catálogo está en 3FN (estados, municipios, códigos postales y colonias). El archivo se carga primero en
+// una tabla temporal y de ahí se agregan los datos que falten; no se borra nada porque las fichas de los
+// menores apuntan a sus colonias.
 try {
     await initializePostalCatalogTable(db);
-    await db.beginTransaction();
-    await db.query('DELETE FROM codigos_postales');
+    await db.query(`
+        CREATE TEMPORARY TABLE codigos_postales_carga (
+            codigo_postal CHAR(5) NOT NULL, colonia VARCHAR(160) NOT NULL,
+            municipio VARCHAR(160) NOT NULL, estado VARCHAR(100) NOT NULL
+        ) DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    `);
     const rows = [...unique.values()];
     for (let offset = 0; offset < rows.length; offset += 500) {
-        const batch = rows.slice(offset, offset + 500);
-        await db.execute(`
-            INSERT INTO codigos_postales (codigo_postal, colonia, municipio, estado)
-            VALUES ${batch.map(() => '(?, ?, ?, ?)').join(', ')}
-        `, batch.flat());
+        await db.query('INSERT INTO codigos_postales_carga (codigo_postal, colonia, municipio, estado) VALUES ?',
+            [rows.slice(offset, offset + 500)]);
     }
+    await db.beginTransaction();
+    const added = await copyPostalCatalog(db, 'codigos_postales_carga');
     await db.commit();
-    console.log(`Catálogo postal cargado: ${rows.length} asentamientos.`);
+    console.log(`Catálogo postal cargado: ${rows.length} asentamientos en el archivo, ${added} colonias nuevas.`);
 } catch (error) {
     await db.rollback();
     throw error;

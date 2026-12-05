@@ -5,6 +5,7 @@ import { CONSUMPTION, FEEDING_TYPES } from './feeding.js';
 import { JOURNAL_TYPES } from './journal.js';
 import { ATTENTION_DECISIONS, formatDelta } from './nursing.js';
 import { supplyAlert } from './supplies.js';
+import { attachDeliveryNotices } from './normalization.js';
 
 // Sprint 6 · entrega del menor (HU 23 a HU 28).
 
@@ -337,7 +338,7 @@ export async function loadDeliveryToday(db, childId, date) {
     const [[delivery]] = await db.execute(`
         SELECT e.id, TIME_FORMAT(e.hora_entrega, '%H:%i') AS hora_entrega, e.horario, e.motivo_anticipada,
                e.receptor_tipo, e.receptor_nombre, e.receptor_relacion, e.identidad_verificada,
-               e.identificacion_en_expediente, e.dif_folio, e.avisos_json, e.medicamento_devuelto,
+               e.identificacion_en_expediente, e.dif_folio, e.medicamento_devuelto,
                e.dosificador_devuelto, e.devolucion_observacion, e.acuse_recibido,
                u.nombre AS entregado_nombre, u.apellido AS entregado_apellido
         FROM entregas e LEFT JOIN usuarios u ON u.id = e.entregado_por
@@ -349,7 +350,7 @@ export async function loadDeliveryToday(db, childId, date) {
                canalizar_dif, prueba
         FROM recogidas_tardias WHERE menor_id = ? AND fecha = ? LIMIT 1
     `, [childId, date]);
-    return { reception, delivery: delivery ? { ...delivery, avisos: parseNotices(delivery.avisos_json) } : null, late: late || null };
+    return { reception, delivery: delivery ? (await attachDeliveryNotices(db, [delivery]))[0] : null, late: late || null };
 }
 
 // Historial de entregas de un menor, de la más reciente a la más antigua: quién lo recogió cada día y qué
@@ -361,7 +362,7 @@ export async function loadDeliveryHistory(db, childId, requestedPage = 1, pageSi
     const [rows] = await db.query(`
         SELECT e.id, DATE_FORMAT(e.fecha_operativa, '%Y-%m-%d') AS fecha, TIME_FORMAT(e.hora_entrega, '%H:%i') AS hora,
                e.horario, e.motivo_anticipada, e.receptor_tipo, e.receptor_nombre, e.receptor_relacion,
-               e.identidad_verificada, e.dif_folio, e.avisos_json, e.medicamento_devuelto, e.dosificador_devuelto,
+               e.identidad_verificada, e.dif_folio, e.medicamento_devuelto, e.dosificador_devuelto,
                e.acuse_recibido, u.nombre AS entregado_nombre, u.apellido AS entregado_apellido,
                t.oportunidad_numero, t.canalizar_dif
         FROM entregas e
@@ -372,19 +373,9 @@ export async function loadDeliveryHistory(db, childId, requestedPage = 1, pageSi
         LIMIT ? OFFSET ?
     `, [childId, pageSize, (page - 1) * pageSize]);
     return {
-        items: rows.map((row) => ({ ...row, avisos: parseNotices(row.avisos_json) })),
+        items: await attachDeliveryNotices(db, rows),
         page, totalPages, total: Number(total)
     };
-}
-
-function parseNotices(value) {
-    if (Array.isArray(value)) return value;
-    try {
-        const parsed = JSON.parse(value || '[]');
-        return Array.isArray(parsed) ? parsed : [];
-    } catch {
-        return [];
-    }
 }
 
 // Avisos del tutor registrados hoy; el primero es el último (el que vale).

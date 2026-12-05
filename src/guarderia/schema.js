@@ -1,128 +1,168 @@
 import { LEGACY_SLOTS } from './authorized-people.js';
+import { medicationTimesFromText, parseLegacyAmount, splitLegacySurnames } from './normalization.js';
 
+// Catálogo postal en 3FN: el código postal determina el municipio y éste el estado, así que cada dato vive
+// en su tabla y la colonia sólo guarda su nombre y su código postal. Si existe la tabla anterior (una fila
+// por asentamiento con los nombres repetidos), se renombra, se copia aquí y se borra.
 export async function initializePostalCatalogTable(pool) {
+    const [oldShape] = await pool.query(`
+        SELECT 1 FROM information_schema.COLUMNS
+        WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'codigos_postales' AND COLUMN_NAME = 'colonia'
+    `);
+    if (oldShape.length && !(await tableExists(pool, 'codigos_postales_anterior'))) {
+        await pool.query('RENAME TABLE codigos_postales TO codigos_postales_anterior');
+    }
     await pool.query(`
-        CREATE TABLE IF NOT EXISTS codigos_postales (
-            id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
-            codigo_postal CHAR(5) NOT NULL,
-            colonia VARCHAR(160) NOT NULL,
-            municipio VARCHAR(160) NOT NULL,
-            estado VARCHAR(100) NOT NULL,
+        CREATE TABLE IF NOT EXISTS estados (
+            id SMALLINT UNSIGNED NOT NULL AUTO_INCREMENT,
+            nombre VARCHAR(100) NOT NULL,
             PRIMARY KEY (id),
-            KEY codigos_postales_codigo_idx (codigo_postal)
+            UNIQUE KEY estados_nombre_unico (nombre)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
     `);
+    await pool.query(`
+        CREATE TABLE IF NOT EXISTS municipios (
+            id INT UNSIGNED NOT NULL AUTO_INCREMENT,
+            estado_id SMALLINT UNSIGNED NOT NULL,
+            nombre VARCHAR(160) NOT NULL,
+            PRIMARY KEY (id),
+            UNIQUE KEY municipios_estado_nombre_unico (estado_id, nombre),
+            CONSTRAINT municipios_estado_fk FOREIGN KEY (estado_id) REFERENCES estados(id)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    `);
+    await pool.query(`
+        CREATE TABLE IF NOT EXISTS codigos_postales (
+            codigo_postal CHAR(5) NOT NULL,
+            municipio_id INT UNSIGNED NOT NULL,
+            PRIMARY KEY (codigo_postal),
+            KEY codigos_postales_municipio_idx (municipio_id),
+            CONSTRAINT codigos_postales_municipio_fk FOREIGN KEY (municipio_id) REFERENCES municipios(id)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    `);
+    await pool.query(`
+        CREATE TABLE IF NOT EXISTS colonias (
+            id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+            codigo_postal CHAR(5) NOT NULL,
+            nombre VARCHAR(160) NOT NULL,
+            PRIMARY KEY (id),
+            UNIQUE KEY colonias_codigo_nombre_unica (codigo_postal, nombre),
+            CONSTRAINT colonias_codigo_postal_fk FOREIGN KEY (codigo_postal) REFERENCES codigos_postales(codigo_postal)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    `);
+    if (await tableExists(pool, 'codigos_postales_anterior')) {
+        const connection = await pool.getConnection();
+        try {
+            await connection.beginTransaction();
+            const rows = await copyPostalCatalog(connection, 'codigos_postales_anterior');
+            await connection.commit();
+            console.log(`Catálogo postal en 3FN: ${rows} colonias copiadas.`);
+        } catch (error) {
+            await connection.rollback();
+            throw error;
+        } finally {
+            connection.release();
+        }
+        await pool.query('DROP TABLE codigos_postales_anterior');
+    }
+}
+
+// Copia una tabla con columnas codigo_postal, colonia, municipio y estado al catálogo (sin borrar nada).
+// La usan la migración y la importación del catálogo de Correos de México.
+export async function copyPostalCatalog(db, source) {
+    await db.query(`INSERT IGNORE INTO estados (nombre) SELECT DISTINCT estado FROM ${source}`);
+    await db.query(`
+        INSERT IGNORE INTO municipios (estado_id, nombre)
+        SELECT DISTINCT e.id, s.municipio FROM ${source} s JOIN estados e ON e.nombre = s.estado
+    `);
+    await db.query(`
+        INSERT IGNORE INTO codigos_postales (codigo_postal, municipio_id)
+        SELECT s.codigo_postal, MIN(m.id)
+        FROM ${source} s
+        JOIN estados e ON e.nombre = s.estado
+        JOIN municipios m ON m.estado_id = e.id AND m.nombre = s.municipio
+        GROUP BY s.codigo_postal
+    `);
+    const [colonies] = await db.query(`
+        INSERT IGNORE INTO colonias (codigo_postal, nombre)
+        SELECT DISTINCT s.codigo_postal, s.colonia FROM ${source} s
+        JOIN codigos_postales cp ON cp.codigo_postal = s.codigo_postal
+    `);
+    return colonies.affectedRows;
+}
+
+async function tableExists(db, table) {
+    const [rows] = await db.query(
+        'SELECT 1 FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?', [table]);
+    return rows.length > 0;
+}
+
+async function tableColumns(db, table) {
+    const [rows] = await db.query(`
+        SELECT COLUMN_NAME AS nombre, EXTRA AS extra FROM information_schema.COLUMNS
+        WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?
+    `, [table]);
+    return new Map(rows.map((row) => [row.nombre, row]));
 }
 
 export async function initializeGuarderiaTables(pool) {
+    await initializePostalCatalogTable(pool);
+
+    // `apellidos` se calcula de paterno y materno (no se guarda dos veces) y el domicilio apunta a su colonia:
+    // el código postal, el municipio y el estado salen del catálogo.
     await pool.query(`
         CREATE TABLE IF NOT EXISTS menores (
             id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
             nombre VARCHAR(120) NOT NULL,
-            apellidos VARCHAR(255) NOT NULL,
-            apellido_paterno VARCHAR(100) NULL,
+            apellido_paterno VARCHAR(100) NOT NULL,
             apellido_materno VARCHAR(100) NULL,
+            apellidos VARCHAR(201) GENERATED ALWAYS AS (CONCAT_WS(' ', apellido_paterno, NULLIF(apellido_materno, ''))) VIRTUAL,
             fecha_nacimiento DATE NOT NULL,
-            madre_autorizada VARCHAR(160) NULL,
-            padre_autorizado VARCHAR(160) NULL,
-            tercero_autorizado VARCHAR(160) NULL,
-            madre_nombre VARCHAR(60) NULL,
-            madre_apellido_paterno VARCHAR(48) NULL,
-            madre_apellido_materno VARCHAR(48) NULL,
-            madre_telefono VARCHAR(30) NULL,
-            padre_nombre VARCHAR(60) NULL,
-            padre_apellido_paterno VARCHAR(48) NULL,
-            padre_apellido_materno VARCHAR(48) NULL,
-            padre_telefono VARCHAR(30) NULL,
-            tercero_nombre VARCHAR(60) NULL,
-            tercero_apellido_paterno VARCHAR(48) NULL,
-            tercero_apellido_materno VARCHAR(48) NULL,
-            tercero_telefono VARCHAR(30) NULL,
-            tercero_parentesco VARCHAR(100) NULL,
             calle VARCHAR(160) NULL,
             numero_exterior VARCHAR(20) NULL,
             numero_interior VARCHAR(20) NULL,
-            codigo_postal CHAR(5) NULL,
-            colonia VARCHAR(160) NULL,
-            municipio VARCHAR(160) NULL,
-            estado VARCHAR(100) NULL,
+            colonia_id BIGINT UNSIGNED NULL,
             foto_contenido MEDIUMBLOB NULL,
             foto_mime VARCHAR(20) NULL,
             created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
             PRIMARY KEY (id),
-            KEY menores_nombre_idx (apellidos, nombre)
+            KEY menores_nombre_idx (apellidos, nombre),
+            KEY menores_colonia_idx (colonia_id),
+            CONSTRAINT menores_colonia_fk FOREIGN KEY (colonia_id) REFERENCES colonias(id)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
     `);
 
-    // Las fichas anteriores conservan el texto completo en `apellidos`.
-    // No se separa automáticamente porque un apellido puede contener varias palabras.
-    const [surnameColumns] = await pool.execute(`
-        SELECT COLUMN_NAME, CHARACTER_MAXIMUM_LENGTH FROM information_schema.COLUMNS
-        WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'menores'
-          AND COLUMN_NAME IN ('apellidos', 'apellido_paterno', 'apellido_materno')
-    `);
-    const existingSurnameColumns = new Set(surnameColumns.map((row) => row.COLUMN_NAME));
-    if (!existingSurnameColumns.has('apellido_paterno')) {
-        await pool.query('ALTER TABLE menores ADD COLUMN apellido_paterno VARCHAR(100) NULL AFTER apellidos');
-    }
-    if (!existingSurnameColumns.has('apellido_materno')) {
-        await pool.query('ALTER TABLE menores ADD COLUMN apellido_materno VARCHAR(100) NULL AFTER apellido_paterno');
-    }
-    if (Number(surnameColumns.find((row) => row.COLUMN_NAME === 'apellidos')?.CHARACTER_MAXIMUM_LENGTH) < 255) {
-        await pool.query('ALTER TABLE menores MODIFY COLUMN apellidos VARCHAR(255) NOT NULL');
-    }
-
-    // Columnas de la ficha de 3 personas (mamá, papá y tercero). Desde el Sprint 6 los autorizados viven en
-    // `autorizados_menor`; estas columnas sólo se conservan como respaldo y origen de la migración.
-    const [personColumns] = await pool.execute(`
-        SELECT COLUMN_NAME FROM information_schema.COLUMNS
-        WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'menores'
-    `);
-    const existingPersonColumns = new Set(personColumns.map((row) => row.COLUMN_NAME));
-    const personDefinitions = {
-        madre_nombre: 'VARCHAR(60)', madre_apellido_paterno: 'VARCHAR(48)',
-        madre_apellido_materno: 'VARCHAR(48)', madre_telefono: 'VARCHAR(30)',
-        padre_nombre: 'VARCHAR(60)', padre_apellido_paterno: 'VARCHAR(48)',
-        padre_apellido_materno: 'VARCHAR(48)', padre_telefono: 'VARCHAR(30)',
-        tercero_nombre: 'VARCHAR(60)', tercero_apellido_paterno: 'VARCHAR(48)',
-        tercero_apellido_materno: 'VARCHAR(48)', tercero_telefono: 'VARCHAR(30)',
-        tercero_parentesco: 'VARCHAR(100)'
+    // Bases muy anteriores: la calle, los números y la foto se agregan si faltan. Las columnas que ya no
+    // cumplen la 3FN (apellidos guardados, domicilio con nombres, ficha de 3 personas) las convierte
+    // `normalizeChildrenTable` al final del arranque.
+    const existingChildColumns = await tableColumns(pool, 'menores');
+    const childDefinitions = {
+        calle: 'VARCHAR(160) NULL', numero_exterior: 'VARCHAR(20) NULL', numero_interior: 'VARCHAR(20) NULL',
+        foto_contenido: 'MEDIUMBLOB NULL', foto_mime: 'VARCHAR(20) NULL'
     };
-    const missingPersonColumns = Object.keys(personDefinitions)
-        .filter((column) => !existingPersonColumns.has(column));
-    if (missingPersonColumns.length) {
-        await pool.query(`ALTER TABLE menores ${missingPersonColumns
-            .map((column) => `ADD COLUMN ${column} ${personDefinitions[column]} NULL`).join(', ')}`);
+    const missingChildColumns = Object.keys(childDefinitions).filter((column) => !existingChildColumns.has(column));
+    if (missingChildColumns.length) {
+        await pool.query(`ALTER TABLE menores ${missingChildColumns
+            .map((column) => `ADD COLUMN ${column} ${childDefinitions[column]}`).join(', ')}`);
     }
 
-    const addressDefinitions = {
-        calle: 'VARCHAR(160)', numero_exterior: 'VARCHAR(20)',
-        numero_interior: 'VARCHAR(20)', codigo_postal: 'CHAR(5)',
-        colonia: 'VARCHAR(160)', municipio: 'VARCHAR(160)', estado: 'VARCHAR(100)'
-    };
-    const missingAddressColumns = Object.keys(addressDefinitions)
-        .filter((column) => !existingPersonColumns.has(column));
-    if (missingAddressColumns.length) {
-        await pool.query(`ALTER TABLE menores ${missingAddressColumns
-            .map((column) => `ADD COLUMN ${column} ${addressDefinitions[column]} NULL`).join(', ')}`);
-    }
-    const missingPhotoColumns = ['foto_contenido', 'foto_mime']
-        .filter((column) => !existingPersonColumns.has(column));
-    if (missingPhotoColumns.length) {
-        const definitions = { foto_contenido: 'MEDIUMBLOB', foto_mime: 'VARCHAR(20)' };
-        await pool.query(`ALTER TABLE menores ${missingPhotoColumns
-            .map((column) => `ADD COLUMN ${column} ${definitions[column]} NULL`).join(', ')}`);
-    }
-
-    await initializePostalCatalogTable(pool);
-
+    // Calles sugeridas de INEGI: una fila por calle de cada municipio consultado.
     await pool.query(`
-        CREATE TABLE IF NOT EXISTS vialidades_cache (
+        CREATE TABLE IF NOT EXISTS vialidades_municipios (
             cve_ent CHAR(2) NOT NULL,
             cve_mun CHAR(3) NOT NULL,
-            nombres_json MEDIUMTEXT NOT NULL,
-            updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            consultado_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
             PRIMARY KEY (cve_ent, cve_mun)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    `);
+    await pool.query(`
+        CREATE TABLE IF NOT EXISTS vialidades (
+            cve_ent CHAR(2) NOT NULL,
+            cve_mun CHAR(3) NOT NULL,
+            -- Binaria: INEGI registra calles que sólo difieren en acentos o mayúsculas y se conservan todas.
+            nombre VARCHAR(255) COLLATE utf8mb4_bin NOT NULL,
+            PRIMARY KEY (cve_ent, cve_mun, nombre),
+            CONSTRAINT vialidades_municipio_fk FOREIGN KEY (cve_ent, cve_mun)
+                REFERENCES vialidades_municipios(cve_ent, cve_mun) ON DELETE CASCADE
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
     `);
 
@@ -164,13 +204,12 @@ export async function initializeGuarderiaTables(pool) {
             tratamiento TEXT NULL,
             medicamento_nombre VARCHAR(160) NULL,
             medicamento_via ENUM('ORAL', 'TÓPICA') NULL,
-            medicamento_dosis VARCHAR(100) NULL,
             medicamento_dosis_cantidad DECIMAL(10,3) NULL,
             medicamento_dosis_unidad VARCHAR(20) NULL,
-            medicamento_horario VARCHAR(160) NULL,
-            medicamento_cantidad VARCHAR(100) NULL,
+            medicamento_dosis VARCHAR(100) GENERATED ALWAYS AS (${DOSE_SQL}) VIRTUAL,
             medicamento_cantidad_numero DECIMAL(10,3) NULL,
             medicamento_presentacion VARCHAR(30) NULL,
+            medicamento_cantidad VARCHAR(100) GENERATED ALWAYS AS (${AMOUNT_SQL}) VIRTUAL,
             medicamento_inicio DATE NULL,
             medicamento_fin DATE NULL,
             medicamento_entregado BOOLEAN NOT NULL DEFAULT FALSE,
@@ -178,7 +217,6 @@ export async function initializeGuarderiaTables(pool) {
             restriccion_alimenticia TEXT NULL,
             restriccion_inicio DATE NULL,
             restriccion_fin DATE NULL,
-            motivos_json JSON NOT NULL,
             llegada_tardia BOOLEAN NOT NULL DEFAULT FALSE,
             motivo_atraso VARCHAR(500) NULL,
             registrado_por INT UNSIGNED NULL,
@@ -222,6 +260,25 @@ export async function initializeGuarderiaTables(pool) {
             .map((column) => `ADD COLUMN ${column} ${receptionDefinitions[column]}`).join(', ')}`);
     }
 
+    // Una recepción puede tener varios motivos de rechazo y varias horas de medicamento: una fila por valor.
+    await pool.query(`
+        CREATE TABLE IF NOT EXISTS recepcion_motivos (
+            recepcion_id BIGINT UNSIGNED NOT NULL,
+            orden TINYINT UNSIGNED NOT NULL,
+            motivo VARCHAR(1000) NOT NULL,
+            PRIMARY KEY (recepcion_id, orden),
+            CONSTRAINT recepcion_motivos_fk FOREIGN KEY (recepcion_id) REFERENCES recepciones(id) ON DELETE CASCADE
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    `);
+    await pool.query(`
+        CREATE TABLE IF NOT EXISTS recepcion_medicamento_horarios (
+            recepcion_id BIGINT UNSIGNED NOT NULL,
+            hora TIME NOT NULL,
+            PRIMARY KEY (recepcion_id, hora),
+            CONSTRAINT recepcion_horarios_fk FOREIGN KEY (recepcion_id) REFERENCES recepciones(id) ON DELETE CASCADE
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    `);
+
     await pool.query(`
         CREATE TABLE IF NOT EXISTS recepcion_recetas_pdf (
             recepcion_id BIGINT UNSIGNED NOT NULL,
@@ -242,21 +299,6 @@ export async function initializeGuarderiaTables(pool) {
             PRIMARY KEY (recepcion_id),
             CONSTRAINT recepcion_lesiones_archivos_fk FOREIGN KEY (recepcion_id)
                 REFERENCES recepciones(id) ON DELETE CASCADE
-        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
-    `);
-
-    await pool.query(`
-        CREATE TABLE IF NOT EXISTS identificaciones_autorizados (
-            menor_id BIGINT UNSIGNED NOT NULL,
-            persona ENUM('madre', 'padre', 'tercero') NOT NULL,
-            contenido MEDIUMBLOB NOT NULL,
-            registrado_por INT UNSIGNED NULL,
-            updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-            PRIMARY KEY (menor_id, persona),
-            CONSTRAINT identificaciones_menor_fk FOREIGN KEY (menor_id)
-                REFERENCES menores(id) ON DELETE CASCADE,
-            CONSTRAINT identificaciones_usuario_fk FOREIGN KEY (registrado_por)
-                REFERENCES usuarios(id) ON DELETE SET NULL
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
     `);
 
@@ -586,6 +628,8 @@ export async function initializeGuarderiaTables(pool) {
     await initializeEnrollmentDocuments(pool);
     await initializeScheduledWithdrawals(pool);
     await initializeSickLeaveAndBelongings(pool);
+    await normalizeChildrenTable(pool);
+    await normalizeListColumns(pool);
 }
 
 // Bajas programadas con aviso previo (expulsión con 15 días). Tabla nueva; no modifica datos existentes.
@@ -657,7 +701,6 @@ async function initializeSickLeaveAndBelongings(pool) {
             menor_id BIGINT UNSIGNED NOT NULL,
             semana DATE NOT NULL,
             recepcion_id BIGINT UNSIGNED NULL,
-            articulos VARCHAR(200) NOT NULL,
             otro VARCHAR(200) NULL,
             traido_por VARCHAR(160) NOT NULL,
             traido_relacion VARCHAR(100) NULL,
@@ -674,6 +717,16 @@ async function initializeSickLeaveAndBelongings(pool) {
             KEY pertenencias_semana_idx (semana),
             KEY pertenencias_pendientes_idx (devuelto_at, menor_id),
             CONSTRAINT pertenencias_menor_fk FOREIGN KEY (menor_id) REFERENCES menores(id) ON DELETE CASCADE
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    `);
+    // Un artículo por fila: cobija, sábana y ropa de cambio.
+    await pool.query(`
+        CREATE TABLE IF NOT EXISTS pertenencias_articulos (
+            pertenencia_id BIGINT UNSIGNED NOT NULL,
+            articulo ENUM('cobija', 'sabana', 'ropa_cambio') NOT NULL,
+            PRIMARY KEY (pertenencia_id, articulo),
+            CONSTRAINT pertenencias_articulos_fk FOREIGN KEY (pertenencia_id)
+                REFERENCES pertenencias_semana(id) ON DELETE CASCADE
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
     `);
 }
@@ -815,8 +868,9 @@ async function initializeAuthorizedPeopleTables(pool) {
 // Copia, una sola vez y en una transacción, a mamá, papá y tercer familiar de cada ficha a tutor 1,
 // tutor 2 y ayudante 1, incluidos los nombres anteriores sin apellidos separados, y sus identificaciones.
 // La marca en `schema_migraciones` se inserta en la misma transacción: si algo falla no queda aplicada.
-// Las columnas originales de `menores` no se modifican.
+// Sólo aplica a bases que todavía tienen esas columnas; `normalizeChildrenTable` las quita después.
 export async function migrateAuthorizedPeople(pool) {
+    if (!(await tableColumns(pool, 'menores')).has('madre_autorizada')) return { applied: false };
     const connection = await pool.getConnection();
     try {
         await connection.beginTransaction();
@@ -980,7 +1034,6 @@ async function initializeDeliveryTables(pool) {
             aviso_recogida_id BIGINT UNSIGNED NULL,
             recogida_tardia_id BIGINT UNSIGNED NULL,
             dif_folio VARCHAR(80) NULL,
-            avisos_json JSON NOT NULL,
             medicamento_devuelto BOOLEAN NULL,
             dosificador_devuelto BOOLEAN NULL,
             devolucion_observacion VARCHAR(500) NULL,
@@ -1001,6 +1054,18 @@ async function initializeDeliveryTables(pool) {
                 REFERENCES recogidas_tardias(id) ON DELETE SET NULL,
             CONSTRAINT entregas_usuario_fk FOREIGN KEY (entregado_por)
                 REFERENCES usuarios(id) ON DELETE SET NULL
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    `);
+    // Avisos del día que se comunicaron a quien recogió: uno por fila.
+    await pool.query(`
+        CREATE TABLE IF NOT EXISTS entrega_avisos (
+            entrega_id BIGINT UNSIGNED NOT NULL,
+            orden TINYINT UNSIGNED NOT NULL,
+            clave VARCHAR(40) NOT NULL,
+            titulo VARCHAR(120) NOT NULL,
+            elementos SMALLINT UNSIGNED NOT NULL DEFAULT 0,
+            PRIMARY KEY (entrega_id, orden),
+            CONSTRAINT entrega_avisos_fk FOREIGN KEY (entrega_id) REFERENCES entregas(id) ON DELETE CASCADE
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
     `);
 
@@ -1192,4 +1257,276 @@ async function initializeContinuityTables(pool) {
             CONSTRAINT prorrogas_aprobada_fk FOREIGN KEY (aprobada_por) REFERENCES usuarios(id) ON DELETE SET NULL
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
     `);
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// Tercera forma normal. Cada conversión copia los datos dentro de una transacción con su marca en
+// `schema_migraciones` y, ya confirmada, quita la columna anterior (MySQL no permite DDL en la transacción).
+// Si el arranque se interrumpe entre los dos pasos, la marca evita copiar dos veces y la columna se quita
+// en el siguiente arranque.
+// ---------------------------------------------------------------------------------------------------------
+
+const LEGACY_CHILD_COLUMNS = [
+    'madre_autorizada', 'padre_autorizado', 'tercero_autorizado',
+    'madre_nombre', 'madre_apellido_paterno', 'madre_apellido_materno', 'madre_telefono',
+    'padre_nombre', 'padre_apellido_paterno', 'padre_apellido_materno', 'padre_telefono',
+    'tercero_nombre', 'tercero_apellido_paterno', 'tercero_apellido_materno', 'tercero_telefono', 'tercero_parentesco'
+];
+const SURNAMES_SQL = "CONCAT_WS(' ', apellido_paterno, NULLIF(apellido_materno, ''))";
+// Dosis y cantidad en texto («5 ML», «1 FRASCO») calculadas del número y la unidad. El número convertido a texto
+// lleva la intercalación de la tabla de forma explícita: sin ella MySQL rechaza la mezcla con la de la columna.
+const derivedAmountSql = (number, unit) => `NULLIF(CONCAT_WS(' ', CAST(TRIM(TRAILING '.' FROM TRIM(TRAILING '0' FROM ${number})) AS CHAR(20)) COLLATE utf8mb4_unicode_ci, NULLIF(${unit}, '')), '')`;
+const DOSE_SQL = derivedAmountSql('medicamento_dosis_cantidad', 'medicamento_dosis_unidad');
+const AMOUNT_SQL = derivedAmountSql('medicamento_cantidad_numero', 'medicamento_presentacion');
+
+async function runDataMigration(pool, name, migrate) {
+    const connection = await pool.getConnection();
+    try {
+        await connection.beginTransaction();
+        const [marker] = await connection.execute('INSERT IGNORE INTO schema_migraciones (nombre) VALUES (?)', [name]);
+        if (!marker.affectedRows) {
+            await connection.rollback();
+            return false;
+        }
+        const detail = await migrate(connection);
+        await connection.execute('UPDATE schema_migraciones SET detalle = ? WHERE nombre = ?', [detail, name]);
+        await connection.commit();
+        console.log(`Migración ${name}: ${detail}.`);
+        return true;
+    } catch (error) {
+        await connection.rollback();
+        throw error;
+    } finally {
+        connection.release();
+    }
+}
+
+async function indexExists(db, table, index) {
+    const [rows] = await db.query(`
+        SELECT 1 FROM information_schema.STATISTICS
+        WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND INDEX_NAME = ? LIMIT 1
+    `, [table, index]);
+    return rows.length > 0;
+}
+
+async function constraintExists(db, table, constraint) {
+    const [rows] = await db.query(`
+        SELECT 1 FROM information_schema.TABLE_CONSTRAINTS
+        WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND CONSTRAINT_NAME = ? LIMIT 1
+    `, [table, constraint]);
+    return rows.length > 0;
+}
+
+// Devuelve la colonia del catálogo para un domicilio anterior y la agrega si falta. El código postal
+// manda: si ya está en el catálogo, sus municipio y estado son los del catálogo.
+async function legacyColonia(db, { codigo_postal: code, colonia, municipio, estado }) {
+    const [[postal]] = await db.execute('SELECT codigo_postal FROM codigos_postales WHERE codigo_postal = ?', [code]);
+    if (!postal) {
+        if (!municipio || !estado) return null;
+        const [state] = await db.execute(
+            'INSERT INTO estados (nombre) VALUES (?) ON DUPLICATE KEY UPDATE id = LAST_INSERT_ID(id)', [estado]);
+        const [town] = await db.execute(
+            'INSERT INTO municipios (estado_id, nombre) VALUES (?, ?) ON DUPLICATE KEY UPDATE id = LAST_INSERT_ID(id)',
+            [state.insertId, municipio]);
+        await db.execute('INSERT IGNORE INTO codigos_postales (codigo_postal, municipio_id) VALUES (?, ?)', [code, town.insertId]);
+    }
+    if (!colonia) return null;
+    const [row] = await db.execute(
+        'INSERT INTO colonias (codigo_postal, nombre) VALUES (?, ?) ON DUPLICATE KEY UPDATE id = LAST_INSERT_ID(id)',
+        [code, colonia]);
+    return row.insertId;
+}
+
+// `menores`: sin la ficha de 3 personas, con `apellidos` calculado y con el domicilio como llave a la colonia.
+export async function normalizeChildrenTable(pool) {
+    let columns = await tableColumns(pool, 'menores');
+
+    // 1. La ficha de 3 personas ya se copió a `autorizados_menor` (migración «autorizados_5_personas»).
+    const legacy = LEGACY_CHILD_COLUMNS.filter((column) => columns.has(column));
+    if (legacy.length) {
+        const [[applied]] = await pool.query(
+            "SELECT COUNT(*) AS total FROM schema_migraciones WHERE nombre = 'autorizados_5_personas'");
+        if (Number(applied.total)) {
+            await pool.query(`ALTER TABLE menores ${legacy.map((column) => `DROP COLUMN ${column}`).join(', ')}`);
+            console.log(`Ficha de 3 personas retirada de menores (${legacy.length} columnas).`);
+        }
+    }
+    if (await tableExists(pool, 'identificaciones_autorizados')) {
+        const [[pending]] = await pool.query('SELECT COUNT(*) AS total FROM identificaciones_autorizados');
+        if (!Number(pending.total)) await pool.query('DROP TABLE identificaciones_autorizados');
+    }
+
+    // 2. `apellidos` deja de guardarse: se calcula de paterno y materno.
+    const surnames = columns.get('apellidos');
+    if (surnames && !/GENERATED/i.test(surnames.extra)) {
+        await runDataMigration(pool, 'menores_apellidos_3fn', async (db) => {
+            const [rows] = await db.query(
+                "SELECT id, apellidos FROM menores WHERE apellido_paterno IS NULL OR apellido_paterno = '' FOR UPDATE");
+            for (const row of rows) {
+                const [paterno, materno] = splitLegacySurnames(row.apellidos);
+                await db.execute('UPDATE menores SET apellido_paterno = ?, apellido_materno = ? WHERE id = ?',
+                    [paterno, materno, row.id]);
+            }
+            return `${rows.length} fichas con los apellidos separados`;
+        });
+        if (await indexExists(pool, 'menores', 'menores_nombre_idx')) await pool.query('ALTER TABLE menores DROP INDEX menores_nombre_idx');
+        await pool.query('ALTER TABLE menores DROP COLUMN apellidos');
+        columns = await tableColumns(pool, 'menores');
+    }
+    if (!columns.has('apellidos')) {
+        await pool.query(`
+            ALTER TABLE menores
+            MODIFY COLUMN apellido_paterno VARCHAR(100) NOT NULL,
+            ADD COLUMN apellidos VARCHAR(201) GENERATED ALWAYS AS (${SURNAMES_SQL}) VIRTUAL AFTER apellido_materno
+        `);
+    }
+    if (!(await indexExists(pool, 'menores', 'menores_nombre_idx'))) {
+        await pool.query('ALTER TABLE menores ADD KEY menores_nombre_idx (apellidos, nombre)');
+    }
+
+    // 3. El domicilio guarda la colonia del catálogo; el código postal, el municipio y el estado salen de ella.
+    columns = await tableColumns(pool, 'menores');
+    if (!columns.has('colonia_id')) {
+        await pool.query('ALTER TABLE menores ADD COLUMN colonia_id BIGINT UNSIGNED NULL AFTER numero_interior');
+    }
+    if (columns.has('codigo_postal')) {
+        await runDataMigration(pool, 'menores_domicilio_3fn', async (db) => {
+            const [rows] = await db.query(`
+                SELECT id, codigo_postal, colonia, municipio, estado FROM menores
+                WHERE codigo_postal IS NOT NULL AND colonia_id IS NULL FOR UPDATE
+            `);
+            let linked = 0;
+            for (const row of rows) {
+                const coloniaId = await legacyColonia(db, row);
+                if (!coloniaId) continue;
+                await db.execute('UPDATE menores SET colonia_id = ? WHERE id = ?', [coloniaId, row.id]);
+                linked += 1;
+            }
+            return `${linked} de ${rows.length} domicilios ligados a su colonia`;
+        });
+        await pool.query(`ALTER TABLE menores ${['codigo_postal', 'colonia', 'municipio', 'estado']
+            .filter((column) => columns.has(column)).map((column) => `DROP COLUMN ${column}`).join(', ')}`);
+    }
+    if (!(await constraintExists(pool, 'menores', 'menores_colonia_fk'))) {
+        await pool.query(`
+            ALTER TABLE menores
+            ADD CONSTRAINT menores_colonia_fk FOREIGN KEY (colonia_id) REFERENCES colonias(id)
+        `);
+    }
+}
+
+// Listas guardadas en una sola columna → tablas hijas, y textos que se derivaban de otras columnas →
+// columnas calculadas.
+export async function normalizeListColumns(pool) {
+    const receptions = await tableColumns(pool, 'recepciones');
+    if (receptions.has('motivos_json')) {
+        await runDataMigration(pool, 'recepcion_motivos_3fn', async (db) => {
+            const [result] = await db.query(`
+                INSERT IGNORE INTO recepcion_motivos (recepcion_id, orden, motivo)
+                SELECT r.id, j.orden, j.motivo
+                FROM recepciones r,
+                     JSON_TABLE(r.motivos_json, '$[*]' COLUMNS (orden FOR ORDINALITY, motivo VARCHAR(1000) PATH '$')) j
+                WHERE j.motivo IS NOT NULL
+            `);
+            return `${result.affectedRows} motivos copiados`;
+        });
+        await pool.query('ALTER TABLE recepciones DROP COLUMN motivos_json');
+    }
+    if (receptions.has('medicamento_horario')) {
+        await runDataMigration(pool, 'recepcion_horarios_3fn', async (db) => {
+            const [rows] = await db.query(
+                'SELECT id, medicamento_horario FROM recepciones WHERE medicamento_horario IS NOT NULL FOR UPDATE');
+            let times = 0;
+            for (const row of rows) {
+                for (const time of medicationTimesFromText(row.medicamento_horario)) {
+                    await db.execute('INSERT IGNORE INTO recepcion_medicamento_horarios (recepcion_id, hora) VALUES (?, ?)', [row.id, time]);
+                    times += 1;
+                }
+            }
+            return `${times} horas de ${rows.length} recetas`;
+        });
+        await pool.query('ALTER TABLE recepciones DROP COLUMN medicamento_horario');
+    }
+    const doseColumn = receptions.get('medicamento_dosis');
+    if (doseColumn && !/GENERATED/i.test(doseColumn.extra)) {
+        await runDataMigration(pool, 'recepcion_dosis_3fn', async (db) => {
+            const [rows] = await db.query(`
+                SELECT id, medicamento_dosis, medicamento_cantidad FROM recepciones
+                WHERE (medicamento_dosis IS NOT NULL AND medicamento_dosis_cantidad IS NULL AND medicamento_dosis_unidad IS NULL)
+                   OR (medicamento_cantidad IS NOT NULL AND medicamento_cantidad_numero IS NULL AND medicamento_presentacion IS NULL)
+                FOR UPDATE
+            `);
+            for (const row of rows) {
+                const dose = parseLegacyAmount(row.medicamento_dosis, 20);
+                const amount = parseLegacyAmount(row.medicamento_cantidad, 30);
+                await db.execute(`
+                    UPDATE recepciones SET
+                        medicamento_dosis_cantidad = COALESCE(medicamento_dosis_cantidad, ?),
+                        medicamento_dosis_unidad = COALESCE(medicamento_dosis_unidad, ?),
+                        medicamento_cantidad_numero = COALESCE(medicamento_cantidad_numero, ?),
+                        medicamento_presentacion = COALESCE(medicamento_presentacion, ?)
+                    WHERE id = ?
+                `, [dose.amount, dose.unit, amount.amount, amount.unit, row.id]);
+            }
+            return `${rows.length} recetas anteriores con dosis y cantidad separadas`;
+        });
+        const stored = ['medicamento_dosis', 'medicamento_cantidad']
+            .filter((column) => receptions.has(column) && !/GENERATED/i.test(receptions.get(column).extra));
+        await pool.query(`ALTER TABLE recepciones ${stored.map((column) => `DROP COLUMN ${column}`).join(', ')}`);
+    }
+    // Se agregan aparte: si un arranque se interrumpe después de retirar las anteriores, el siguiente las crea.
+    const derived = await tableColumns(pool, 'recepciones');
+    const missingDerived = [
+        ['medicamento_dosis', `ADD COLUMN medicamento_dosis VARCHAR(100) GENERATED ALWAYS AS (${DOSE_SQL}) VIRTUAL AFTER medicamento_dosis_unidad`],
+        ['medicamento_cantidad', `ADD COLUMN medicamento_cantidad VARCHAR(100) GENERATED ALWAYS AS (${AMOUNT_SQL}) VIRTUAL AFTER medicamento_presentacion`]
+    ].filter(([column]) => !derived.has(column)).map(([, clause]) => clause);
+    if (missingDerived.length) await pool.query(`ALTER TABLE recepciones ${missingDerived.join(', ')}`);
+
+    if ((await tableColumns(pool, 'pertenencias_semana')).has('articulos')) {
+        await runDataMigration(pool, 'pertenencias_articulos_3fn', async (db) => {
+            const [result] = await db.query(`
+                INSERT IGNORE INTO pertenencias_articulos (pertenencia_id, articulo)
+                SELECT p.id, j.articulo
+                FROM pertenencias_semana p,
+                     JSON_TABLE(CONCAT('["', REPLACE(p.articulos, ',', '","'), '"]'), '$[*]' COLUMNS (articulo VARCHAR(20) PATH '$')) j
+                WHERE j.articulo IN ('cobija', 'sabana', 'ropa_cambio')
+            `);
+            return `${result.affectedRows} artículos copiados`;
+        });
+        await pool.query('ALTER TABLE pertenencias_semana DROP COLUMN articulos');
+    }
+
+    if ((await tableColumns(pool, 'entregas')).has('avisos_json')) {
+        await runDataMigration(pool, 'entrega_avisos_3fn', async (db) => {
+            const [result] = await db.query(`
+                INSERT IGNORE INTO entrega_avisos (entrega_id, orden, clave, titulo, elementos)
+                SELECT e.id, j.orden, j.clave, j.titulo, COALESCE(j.elementos, 0)
+                FROM entregas e,
+                     JSON_TABLE(e.avisos_json, '$[*]' COLUMNS (
+                         orden FOR ORDINALITY, clave VARCHAR(40) PATH '$.clave',
+                         titulo VARCHAR(120) PATH '$.titulo', elementos SMALLINT UNSIGNED PATH '$.elementos')) j
+                WHERE j.clave IS NOT NULL
+            `);
+            return `${result.affectedRows} avisos copiados`;
+        });
+        await pool.query('ALTER TABLE entregas DROP COLUMN avisos_json');
+    }
+
+    if (await tableExists(pool, 'vialidades_cache')) {
+        await runDataMigration(pool, 'vialidades_3fn', async (db) => {
+            await db.query(`
+                INSERT IGNORE INTO vialidades_municipios (cve_ent, cve_mun, consultado_at)
+                SELECT cve_ent, cve_mun, updated_at FROM vialidades_cache
+            `);
+            const [result] = await db.query(`
+                INSERT IGNORE INTO vialidades (cve_ent, cve_mun, nombre)
+                SELECT c.cve_ent, c.cve_mun, j.nombre
+                FROM vialidades_cache c,
+                     JSON_TABLE(c.nombres_json, '$[*]' COLUMNS (nombre VARCHAR(255) PATH '$')) j
+                WHERE j.nombre IS NOT NULL AND j.nombre <> ''
+            `);
+            return `${result.affectedRows} calles copiadas`;
+        });
+        await pool.query('DROP TABLE vialidades_cache');
+    }
 }

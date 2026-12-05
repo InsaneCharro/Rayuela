@@ -92,17 +92,38 @@ export function createStreetCatalog(pool, { request = fetch } = {}) {
         const key = `${codes.state}${codes.municipality}`;
         if (!pending.has(key)) {
             const task = (async () => {
+                // Una fila por calle (3FN); vialidades_municipios dice qué municipios ya se consultaron.
                 const [cached] = await pool.execute(
-                    'SELECT nombres_json FROM vialidades_cache WHERE cve_ent = ? AND cve_mun = ?',
+                    'SELECT 1 FROM vialidades_municipios WHERE cve_ent = ? AND cve_mun = ?',
                     [codes.state, codes.municipality]
                 );
-                if (cached.length) return JSON.parse(cached[0].nombres_json);
+                if (cached.length) {
+                    const [rows] = await pool.execute(
+                        'SELECT nombre FROM vialidades WHERE cve_ent = ? AND cve_mun = ?',
+                        [codes.state, codes.municipality]
+                    );
+                    // Mismo orden que streetNames (la columna es binaria y ordenaría la Á después de la Z).
+                    return rows.map((row) => row.nombre).sort((a, b) => a.localeCompare(b, 'es-MX'));
+                }
                 const names = streetNames(await getJson(`vialidades/${codes.state}/${codes.municipality}`));
-                await pool.execute(`
-                    INSERT INTO vialidades_cache (cve_ent, cve_mun, nombres_json)
-                    VALUES (?, ?, ?)
-                    ON DUPLICATE KEY UPDATE nombres_json = VALUES(nombres_json), updated_at = CURRENT_TIMESTAMP
-                `, [codes.state, codes.municipality, JSON.stringify(names)]);
+                const connection = await pool.getConnection();
+                try {
+                    await connection.beginTransaction();
+                    await connection.execute(
+                        'INSERT IGNORE INTO vialidades_municipios (cve_ent, cve_mun) VALUES (?, ?)',
+                        [codes.state, codes.municipality]
+                    );
+                    for (let offset = 0; offset < names.length; offset += 500) {
+                        await connection.query('INSERT IGNORE INTO vialidades (cve_ent, cve_mun, nombre) VALUES ?',
+                            [names.slice(offset, offset + 500).map((name) => [codes.state, codes.municipality, String(name).slice(0, 255)])]);
+                    }
+                    await connection.commit();
+                } catch (error) {
+                    await connection.rollback();
+                    throw error;
+                } finally {
+                    connection.release();
+                }
                 return names;
             })().catch((error) => {
                 pending.delete(key);

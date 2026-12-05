@@ -27,7 +27,13 @@ import createDocumentsRouter from './documents.js';
 import createCycleRouter from './cycle.js';
 import { loadChildDocuments } from '../guarderia/documents.js';
 import { loadDeliveryHistory, loadDeliveryToday, loadRestrictions } from '../guarderia/delivery.js';
-import { ADDRESS_COLUMNS, addressValues, emptyAddress, readAddress, validateAddress } from '../guarderia/address.js';
+import {
+    AddressError, STORED_ADDRESS_COLUMNS, addressJoins, addressSelect, emptyAddress, readAddress, resolveColonia,
+    storedAddressValues, validateAddress
+} from '../guarderia/address.js';
+import {
+    attachReceptionReasons, medicationScheduleSql, saveMedicationTimes, saveReceptionReasons
+} from '../guarderia/normalization.js';
 import { plural, upperText } from '../guarderia/text.js';
 import { createStreetCatalog } from '../guarderia/streets.js';
 import {
@@ -74,9 +80,10 @@ const EMPTY_CHILD = {
     nombre: '', apellido_paterno: '', apellido_materno: '', fecha_nacimiento: '',
     ...emptyAuthorizedPeople(), ...emptyAddress()
 };
+// `apellidos` es una columna calculada y el domicilio se guarda como llave a la colonia del catálogo.
 const CHILD_COLUMNS = [
-    'nombre', 'apellidos', 'apellido_paterno', 'apellido_materno', 'fecha_nacimiento',
-    ...ADDRESS_COLUMNS
+    'nombre', 'apellido_paterno', 'apellido_materno', 'fecha_nacimiento',
+    ...STORED_ADDRESS_COLUMNS
 ];
 
 function parseId(value) {
@@ -116,27 +123,23 @@ function validateChildForm(datos, today, { requireAddress = true, currentAuthori
         ? 'Ingresa una fecha de nacimiento válida que no sea futura.' : null;
 }
 
-function fullSurnames(datos) {
-    return [datos.apellido_paterno, datos.apellido_materno].filter(Boolean).join(' ');
-}
-
-function parseReasons(value) {
-    if (Array.isArray(value)) return value;
-    try {
-        const parsed = JSON.parse(value || '[]');
-        return Array.isArray(parsed) ? parsed : [];
-    } catch {
-        return [];
-    }
+async function childValues(db, datos) {
+    const coloniaId = await resolveColonia(db, datos);
+    return [
+        datos.nombre, datos.apellido_paterno, emptyToNull(datos.apellido_materno), datos.fecha_nacimiento,
+        ...storedAddressValues(datos, coloniaId)
+    ];
 }
 
 async function loadChild(db, id) {
     const [rows] = await db.execute(`
-        SELECT id, nombre, apellidos, apellido_paterno, apellido_materno,
-               DATE_FORMAT(fecha_nacimiento, '%Y-%m-%d') AS fecha_nacimiento,
-               ${ADDRESS_COLUMNS.join(', ')},
-               (foto_mime IS NOT NULL) AS tiene_foto, created_at
-        FROM menores WHERE id = ? LIMIT 1
+        SELECT m.id, m.nombre, m.apellidos, m.apellido_paterno, m.apellido_materno,
+               DATE_FORMAT(m.fecha_nacimiento, '%Y-%m-%d') AS fecha_nacimiento,
+               ${addressSelect('m')},
+               (m.foto_mime IS NOT NULL) AS tiene_foto, m.created_at
+        FROM menores m
+        ${addressJoins('m')}
+        WHERE m.id = ? LIMIT 1
     `, [id]);
     return rows[0] || null;
 }
@@ -179,7 +182,7 @@ async function loadHistory(db, id, requestedPage = 1) {
                DATE_FORMAT(fecha_revision, '%Y-%m-%d') AS fecha_revision,
                DATE_FORMAT(receta_vigente_hasta, '%Y-%m-%d') AS receta_vigente_hasta,
                autoriza_convivencia, tratamiento, medicamento_nombre, medicamento_via,
-               medicamento_dosis, medicamento_horario, medicamento_cantidad,
+               medicamento_dosis, ${medicationScheduleSql('recepciones')}, medicamento_cantidad,
                medicamento_dosis_cantidad, medicamento_dosis_unidad,
                medicamento_cantidad_numero, medicamento_presentacion,
                DATE_FORMAT(medicamento_inicio, '%Y-%m-%d') AS medicamento_inicio,
@@ -188,13 +191,13 @@ async function loadHistory(db, id, requestedPage = 1) {
                restriccion_alimenticia,
                DATE_FORMAT(restriccion_inicio, '%Y-%m-%d') AS restriccion_inicio,
                DATE_FORMAT(restriccion_fin, '%Y-%m-%d') AS restriccion_fin,
-               motivos_json, llegada_tardia, motivo_atraso,
+               llegada_tardia, motivo_atraso,
                (SELECT COUNT(*) FROM recepcion_recetas_pdf p WHERE p.recepcion_id = recepciones.id) AS tiene_pdf,
                (SELECT COUNT(*) FROM recepcion_lesiones_archivos a WHERE a.recepcion_id = recepciones.id) AS tiene_lesion_archivo
         FROM recepciones WHERE menor_id = ? ORDER BY id DESC LIMIT ? OFFSET ?
     `, [id, pageSize, (page - 1) * pageSize]);
     return {
-        items: rows.map((row) => ({ ...row, motivos: parseReasons(row.motivos_json) })),
+        items: await attachReceptionReasons(db, rows),
         page, totalPages, total: counts[0].total
     };
 }
@@ -217,7 +220,7 @@ async function loadRecentPrescription(db, id, date) {
                DATE_FORMAT(receta_vigente_hasta, '%Y-%m-%d') AS receta_vigente_hasta,
                tratamiento, medicamento_nombre, medicamento_via, medicamento_dosis,
                medicamento_dosis_cantidad, medicamento_dosis_unidad,
-               medicamento_horario, medicamento_cantidad,
+               ${medicationScheduleSql('recepciones')}, medicamento_cantidad,
                medicamento_cantidad_numero, medicamento_presentacion,
                DATE_FORMAT(medicamento_inicio, '%Y-%m-%d') AS medicamento_inicio,
                DATE_FORMAT(medicamento_fin, '%Y-%m-%d') AS medicamento_fin,
@@ -424,9 +427,13 @@ export default function createGuarderiaRouter(pool, requireCsrf, { now = () => n
         }
         try {
             const [rows] = await pool.execute(`
-                SELECT DISTINCT colonia, municipio, estado
-                FROM codigos_postales WHERE codigo_postal = ?
-                ORDER BY colonia, municipio, estado
+                SELECT c.nombre AS colonia, m.nombre AS municipio, e.nombre AS estado
+                FROM colonias c
+                JOIN codigos_postales cp ON cp.codigo_postal = c.codigo_postal
+                JOIN municipios m ON m.id = cp.municipio_id
+                JOIN estados e ON e.id = m.estado_id
+                WHERE c.codigo_postal = ?
+                ORDER BY c.nombre
             `, [codigo]);
             return res.json({ codigoPostal: codigo, opciones: rows });
         } catch (error) {
@@ -505,11 +512,7 @@ export default function createGuarderiaRouter(pool, requireCsrf, { now = () => n
             const [result] = await connection.execute(`
                 INSERT INTO menores (${CHILD_COLUMNS.join(', ')})
                 VALUES (${CHILD_COLUMNS.map(() => '?').join(', ')})
-            `, [
-                datos.nombre, fullSurnames(datos), datos.apellido_paterno,
-                emptyToNull(datos.apellido_materno), datos.fecha_nacimiento,
-                ...addressValues(datos)
-            ]);
+            `, await childValues(connection, datos));
             await applyAuthorizedChanges(connection, result.insertId,
                 planAuthorizedChanges(datos, []), req.usuario.id);
             const grupoEspera = requestId ? await enrollFromWaitlist(connection, {
@@ -523,7 +526,7 @@ export default function createGuarderiaRouter(pool, requireCsrf, { now = () => n
             return res.redirect(`/guarderia/menores/${result.insertId}`);
         } catch (dbError) {
             await connection.rollback();
-            if (dbError instanceof GroupAssignmentError) return renderError(400, dbError.message);
+            if (dbError instanceof GroupAssignmentError || dbError instanceof AddressError) return renderError(400, dbError.message);
             console.error('Error al registrar menor:', dbError);
             return renderError(500, 'No fue posible registrar al menor.');
         } finally {
@@ -580,11 +583,7 @@ export default function createGuarderiaRouter(pool, requireCsrf, { now = () => n
             await connection.execute(`
                 UPDATE menores SET ${CHILD_COLUMNS.map((column) => `${column} = ?`).join(', ')}
                 WHERE id = ?
-            `, [
-                datos.nombre, fullSurnames(datos), datos.apellido_paterno,
-                emptyToNull(datos.apellido_materno), datos.fecha_nacimiento,
-                ...addressValues(datos), id
-            ]);
+            `, [...await childValues(connection, datos), id]);
             // Quien deja la ficha o es reemplazado queda dado de baja y su identificación se elimina.
             await applyAuthorizedChanges(connection, id, planAuthorizedChanges(datos, autorizados), req.usuario.id);
             await connection.commit();
@@ -592,6 +591,14 @@ export default function createGuarderiaRouter(pool, requireCsrf, { now = () => n
             return res.redirect(`/guarderia/menores/${id}`);
         } catch (error) {
             await connection.rollback();
+            if (error instanceof AddressError) {
+                const autorizados = await loadAuthorized(pool, id);
+                return res.status(400).render('guarderia/menor-form', {
+                    title: 'Editar ficha', activePage: 'guarderia',
+                    usuarioActual: req.usuario, datos, menor: await loadChild(pool, id),
+                    error: error.message, modoEdicion: true, fechaActual, ...childFormLocals(autorizados)
+                });
+            }
             console.error('Error al actualizar ficha:', error);
             return res.status(500).send('No fue posible actualizar la ficha.');
         } finally {
@@ -1211,14 +1218,13 @@ export default function createGuarderiaRouter(pool, requireCsrf, { now = () => n
                     lesion, lesion_descripcion, lesion_origen, enfermo, receta_presentada,
                     medico_nombre, medico_cedula, fecha_revision, receta_vigente_hasta,
                     autoriza_convivencia, tratamiento, medicamento_nombre, medicamento_via,
-                    medicamento_dosis, medicamento_horario, medicamento_cantidad,
                     medicamento_dosis_cantidad, medicamento_dosis_unidad,
                     medicamento_cantidad_numero, medicamento_presentacion,
                     medicamento_inicio, medicamento_fin, medicamento_entregado,
                     dosificador_entregado, restriccion_alimenticia, restriccion_inicio,
-                    restriccion_fin, motivos_json, registrado_por,
+                    restriccion_fin, registrado_por,
                     llegada_tardia, motivo_atraso
-                ) VALUES (${Array(38).fill('?').join(', ')})
+                ) VALUES (${Array(34).fill('?').join(', ')})
             `, [
                 id, operacion.date, operacion.time,
                 decision.accepted ? 'aceptado' : 'rechazado',
@@ -1230,20 +1236,17 @@ export default function createGuarderiaRouter(pool, requireCsrf, { now = () => n
                 datos.autoriza_convivencia, emptyToNull(datos.tratamiento),
                 emptyToNull(datos.medicamento_nombre),
                 emptyToNull(datos.medicamento_via),
-                datos.medicamento_dosis_cantidad && datos.medicamento_dosis_unidad
-                    ? `${datos.medicamento_dosis_cantidad} ${datos.medicamento_dosis_unidad}` : null,
-                emptyToNull(datos.medicamento_horario),
-                datos.medicamento_cantidad_numero && datos.medicamento_presentacion
-                    ? `${datos.medicamento_cantidad_numero} ${datos.medicamento_presentacion}` : null,
                 emptyToNull(datos.medicamento_dosis_cantidad), emptyToNull(datos.medicamento_dosis_unidad),
                 emptyToNull(datos.medicamento_cantidad_numero), emptyToNull(datos.medicamento_presentacion),
                 emptyToNull(datos.medicamento_inicio), emptyToNull(datos.medicamento_fin),
                 datos.medicamento_entregado, datos.dosificador_entregado,
                 emptyToNull(datos.restriccion_alimenticia),
                 emptyToNull(datos.restriccion_inicio), emptyToNull(datos.restriccion_fin),
-                JSON.stringify(decision.reasons.map((reason) => upperText(reason))), req.usuario.id,
+                req.usuario.id,
                 llegadaTardia, llegadaTardia ? datos.motivo_atraso : null
             ]);
+            await saveReceptionReasons(connection, inserted.insertId, decision.reasons.map((reason) => upperText(reason)));
+            await saveMedicationTimes(connection, inserted.insertId, datos.medicamento_horarios || []);
             if (prescriptionFile) {
                 await connection.execute(
                     'INSERT INTO recepcion_recetas_pdf (recepcion_id, contenido) VALUES (?, ?)',

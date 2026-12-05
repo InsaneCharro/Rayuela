@@ -5,6 +5,7 @@ import {
     groupInput, roomInput, validateGroup, validateRoom
 } from '../guarderia/groups.js';
 import { upperText } from '../guarderia/text.js';
+import { medicationScheduleSql } from '../guarderia/normalization.js';
 import { selectedChildIds, validateJournalEntry } from '../guarderia/journal.js';
 import { DOSE_STATUS, doseStatus, sortDoses } from '../guarderia/medication.js';
 import { loadActiveRestrictions } from '../guarderia/diets.js';
@@ -351,7 +352,7 @@ export default function createGroupsRouter(pool, requireCsrf, now = () => new Da
             const [prescriptions] = await pool.execute(`
                 SELECT r.id AS recepcion_id, r.menor_id, r.medicamento_nombre,
                        r.medicamento_via, r.medicamento_dosis_cantidad, r.medicamento_dosis_unidad,
-                       r.medicamento_horario
+                       ${medicationScheduleSql('r')}
                 FROM recepciones r
                 JOIN inscripciones_grupo i ON i.menor_id = r.menor_id AND i.fin_at IS NULL
                 WHERE i.grupo_id = ? AND r.fecha_operativa = ? AND r.estado = 'aceptado'
@@ -848,7 +849,7 @@ export default function createGroupsRouter(pool, requireCsrf, now = () => new Da
         try {
             await db.beginTransaction();
             const [[prescription]] = await db.execute(`
-                SELECT r.id, r.menor_id, r.medicamento_horario, r.medicamento_via,
+                SELECT r.id, r.menor_id, ${medicationScheduleSql('r')}, r.medicamento_via,
                        r.medicamento_inicio, r.medicamento_fin
                 FROM recepciones r
                 JOIN grupos g ON g.id = ? AND g.responsable_id = ? AND g.activo = TRUE

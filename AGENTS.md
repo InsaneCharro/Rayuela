@@ -84,6 +84,7 @@ Los requisitos que antes tenían los agentes 1 y 2 (documentos de inscripción, 
 - **Formularios POST** con `requireCsrf` y `<input type="hidden" name="_csrf">`. Si la validación falla, se guarda un borrador en la sesión y se vuelve al formulario con un aviso en `req.session.flash`.
 - **Escrituras concurrentes** en una transacción con `SELECT … FOR UPDATE` sobre la fila del menor o del grupo.
 - **Textos en español.** Los nombres de personas se guardan en mayúsculas con `upperText` y los plurales se escriben con `plural()` (`src/guarderia/text.js`).
+- **Base en 3FN:** una lista va en una tabla hija con una fila por valor, nunca en JSON ni en texto separado por comas; lo que se calcula de otras columnas (como `menores.apellidos` o `recepciones.medicamento_dosis`) es una columna generada y no se escribe; el domicilio se guarda con `colonia_id` (`resolveColonia` en `src/guarderia/address.js`). Las lecturas y escrituras de las tablas hijas están en `src/guarderia/normalization.js`. Sólo se copian a propósito los datos de un momento: quién trajo o recogió al menor y los de una solicitud de la lista de espera.
 - **MySQL 9:** no admite `ON DELETE CASCADE` ni `SET NULL` sobre la columna base de una columna generada almacenada. Las consultas por día usan `DATE(columna) = ?` y tienen índices funcionales sobre esa expresión.
 - **Seguridad del navegador:** la política de contenido sólo admite recursos del propio servidor y prohíbe los manejadores en línea (`onclick=`). Usa `addEventListener` en un `<script>` de la vista o en `src/public/js/`. Nada de CDN.
 - **Identidad visual:**
@@ -113,7 +114,7 @@ Los requisitos que antes tenían los agentes 1 y 2 (documentos de inscripción, 
 | Reposo por enfermedad: avisos de la familia, faltas sin aviso y cita | `src/routes/sick-leave.js`, `src/guarderia/sick-leave.js`; se abre en `src/routes/nursing.js` y se cierra en la recepción o la baja |
 | Pertenencias semanales | `src/routes/belongings.js` (vista de la semana), `src/guarderia/belongings.js`, la devolución en `src/routes/groups.js` y `_pertenencias-devolucion.ejs`, `pertenencias.ejs` |
 | Bajas (inmediatas y programadas), lista de espera y cuotas | `src/routes/withdrawals.js`, `waitlist.js`, `fees.js` y sus módulos en `src/guarderia/`; `_continuidad.ejs`, `bajas.ejs` |
-| Esquema de la base | `src/guarderia/schema.js` |
+| Esquema de la base (en 3FN) y sus migraciones | `src/guarderia/schema.js`; las tablas hijas en `src/guarderia/normalization.js`; el domicilio y el catálogo postal en `src/guarderia/address.js` |
 
 ## Pendientes para terminar
 

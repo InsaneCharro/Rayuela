@@ -10,6 +10,7 @@ import {
 import { loadActiveEnrollment } from '../guarderia/groups.js';
 import { chosenReceiver, loadPickupOptions, loadRecentReceivers, usualReceiver } from '../guarderia/preload.js';
 import { formatLongDate } from '../guarderia/today.js';
+import { saveDeliveryNotices } from '../guarderia/normalization.js';
 import {
     EvidenceError, normalizeEvidence, receiveFile, uploadRestrictionDocument
 } from '../guarderia/uploads.js';
@@ -374,12 +375,12 @@ export default function createDeliveryRouter(pool, requireCsrf, now = () => new 
             }
             const toDif = data.receptor === 'dif';
             const medication = salida.reception;
-            await connection.execute(`
+            const [delivered] = await connection.execute(`
                 INSERT INTO entregas (menor_id, recepcion_id, fecha_operativa, hora_entrega, horario, motivo_anticipada,
                     receptor_tipo, autorizado_id, receptor_nombre, receptor_relacion, identidad_verificada,
-                    identificacion_en_expediente, aviso_recogida_id, recogida_tardia_id, dif_folio, avisos_json,
+                    identificacion_en_expediente, aviso_recogida_id, recogida_tardia_id, dif_folio,
                     medicamento_devuelto, dosificador_devuelto, devolucion_observacion, acuse_recibido, entregado_por)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             `, [
                 childId, medication.id, operation.date, operation.time, context.ventana,
                 context.ventana === 'anticipada' ? data.motivo_anticipada : null,
@@ -389,13 +390,13 @@ export default function createDeliveryRouter(pool, requireCsrf, now = () => new 
                 data.identidad_verificada, toDif ? false : Boolean(Number(person.tiene_identificacion)),
                 !toDif && person.tipo === 'ayudante' ? context.avisoVigente.id : null,
                 salida.late?.id || null, toDif ? data.dif_folio : null,
-                JSON.stringify(context.resumen.map((category) => ({
-                    clave: category.key, titulo: category.title, elementos: category.items.length, comunicado: true
-                }))),
                 medication.medicamento_entregado ? data.medicamento_devuelto : null,
                 medication.dosificador_entregado ? data.dosificador_devuelto : null,
                 data.devolucion_observacion || null, data.acuse_recibido, req.usuario.id
             ]);
+            await saveDeliveryNotices(connection, delivered.insertId, context.resumen.map((category) => ({
+                clave: category.key, titulo: category.title, elementos: category.items.length
+            })));
             await connection.commit();
             const receptor = toDif ? `${data.dif_funcionario} (DIF)` : person.nombre_completo;
             flash(req, 'success', `${menor.nombre} ${menor.apellidos}: entregado a ${receptor} a las ${operation.time.slice(0, 5)}. Su jornada quedó cerrada.`);

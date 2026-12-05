@@ -7,15 +7,6 @@ import { itemsLabel, loadDueBelongings } from './belongings.js';
 
 const TUTOR_PLACES = ['tutor1', 'tutor2'];
 
-function firstReason(value) {
-    try {
-        const parsed = Array.isArray(value) ? value : JSON.parse(value || '[]');
-        return Array.isArray(parsed) && parsed.length ? String(parsed[0]) : '';
-    } catch {
-        return '';
-    }
-}
-
 // Agrupa a los presentes por sala y grupo y les pega lo necesario para evacuar y entregarlos: tutores con
 // teléfono (o los ayudantes si no hay tutores), a quién no se le entrega y sus dietas.
 export function groupRoster(children, { people = [], blocked = [], diets = new Map() } = {}) {
@@ -130,7 +121,8 @@ export async function loadDayClosing(db, date, { today = date, time = '23:59:59'
         `, [date]),
         db.query(`
             SELECT r.menor_id, m.nombre, m.apellidos, TIME_FORMAT(r.hora_operativa, '%H:%i') AS hora,
-                   r.portador_nombre, r.motivos_json
+                   r.portador_nombre,
+                   (SELECT rm.motivo FROM recepcion_motivos rm WHERE rm.recepcion_id = r.id ORDER BY rm.orden LIMIT 1) AS motivo
             FROM recepciones r JOIN menores m ON m.id = r.menor_id
             WHERE r.fecha_operativa = ? AND r.estado = 'rechazado'
             ORDER BY r.hora_operativa, r.id
@@ -185,7 +177,7 @@ export async function loadDayClosing(db, date, { today = date, time = '23:59:59'
         pertenenciasPorDevolver: pertenencias.map((row) => ({ ...row, etiqueta: itemsLabel(row.articulos, row.otro) })),
         resumen, porEntregar, recogidasTardias, salidasAnticipadas, incidentes, atenciones,
         dosisNoAdministradas, medicamentoSinDevolver,
-        rechazos: rechazos.map((row) => ({ ...row, motivo: firstReason(row.motivos_json) })),
+        rechazos: rechazos.map((row) => ({ ...row, motivo: row.motivo || '' })),
         materiales: materiales.map((row) => ({ ...row, etiqueta: SUPPLY_LABELS[row.tipo] || 'Material' })),
         pagos: { lista: pagos, total: pagos.reduce((sum, row) => sum + Number(row.importe), 0) }
     };

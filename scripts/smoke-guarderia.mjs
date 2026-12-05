@@ -85,6 +85,14 @@ const database = await mysql.createConnection({
     database: process.env.DB_NAME || 'ug'
 });
 
+// Pertenencias completas de una semana: la fila de la semana y una fila por artículo (3FN).
+async function insertWeekBelongings(childId, week, receivedBy) {
+    const [inserted] = await database.execute(`INSERT INTO pertenencias_semana (menor_id, semana, traido_por, traido_relacion, recibido_por)
+        VALUES (?, ?, 'TUTOR QA', 'MAMÁ', ?)`, [childId, week, receivedBy]);
+    await database.query('INSERT INTO pertenencias_articulos (pertenencia_id, articulo) VALUES ?',
+        [['cobija', 'sabana', 'ropa_cambio'].map((item) => [inserted.insertId, item])]);
+}
+
 try {
     const registration = await request('/crear');
     assert.equal(registration.response.status, 302);
@@ -273,10 +281,15 @@ try {
     });
     assert.equal(removedPhoto.response.status, 302);
     const [surnameRows] = await database.execute(
-        `SELECT apellidos, apellido_paterno, apellido_materno,
-                calle, numero_exterior, numero_interior, codigo_postal,
-                colonia, municipio, estado
-         FROM menores WHERE id = ?`, [childId]
+        `SELECT m.apellidos, m.apellido_paterno, m.apellido_materno,
+                m.calle, m.numero_exterior, m.numero_interior, c.codigo_postal,
+                c.nombre AS colonia, mu.nombre AS municipio, e.nombre AS estado
+         FROM menores m
+         JOIN colonias c ON c.id = m.colonia_id
+         JOIN codigos_postales cp ON cp.codigo_postal = c.codigo_postal
+         JOIN municipios mu ON mu.id = cp.municipio_id
+         JOIN estados e ON e.id = mu.estado_id
+         WHERE m.id = ?`, [childId]
     );
     const [peopleRows] = await database.execute(`
         SELECT id, lugar, nombre, apellido_paterno, apellido_materno, nombre_completo, relacion, telefono
@@ -441,7 +454,7 @@ try {
     cookie = adminCookie;
 
     const [otherChild] = await database.execute(`
-        INSERT INTO menores (nombre, apellidos, fecha_nacimiento)
+        INSERT INTO menores (nombre, apellido_paterno, fecha_nacimiento)
         VALUES ('OTRO QA', 'CUPO', '2024-07-01')
     `);
     secondChildId = otherChild.insertId;
@@ -658,10 +671,14 @@ try {
 
     const retryForm = await request(`/guarderia/menores/${childId}/recepciones/nueva`);
     const lateNow = localOperationTime().time > '09:00:00';
+    // Los motivos viven en recepcion_motivos, una fila por motivo y en el orden en que se registraron (3FN).
+    const reasonsOf = async (receptionId) => (await database.execute(
+        'SELECT motivo FROM recepcion_motivos WHERE recepcion_id = ? ORDER BY orden', [receptionId]))[0].map((row) => row.motivo);
     const [[rejectedWithoutCertificate]] = await database.execute(
-        'SELECT motivos_json FROM recepciones WHERE menor_id = ? ORDER BY id DESC LIMIT 1', [childId]);
-    assert.match(JSON.stringify(rejectedWithoutCertificate.motivos_json), /JUSTIFICANTE MÉDICO O EL ALTA/);
-    assert.match(JSON.stringify(rejectedWithoutCertificate.motivos_json), /FALTAN LAS PERTENENCIAS DE LA SEMANA/);
+        'SELECT id FROM recepciones WHERE menor_id = ? ORDER BY id DESC LIMIT 1', [childId]);
+    const rejectedReasons = await reasonsOf(rejectedWithoutCertificate.id);
+    assert.ok(rejectedReasons.some((reason) => /JUSTIFICANTE MÉDICO O EL ALTA/.test(reason)));
+    assert.ok(rejectedReasons.some((reason) => /FALTAN LAS PERTENENCIAS DE LA SEMANA/.test(reason)));
     const delivered = await request(`/guarderia/menores/${childId}/recepciones`, {
         method: 'POST', fields: {
             _csrf: csrf(retryForm.html), portador_opcion: 'tutor1',
@@ -676,9 +693,9 @@ try {
     );
     assert.equal(pendingAfterReception[0].resuelto, 1, 'El material entregado debe quedar resuelto');
     const [deliveredAttempt] = await database.execute(
-        'SELECT motivos_json, estado, llegada_tardia, motivo_atraso FROM recepciones WHERE menor_id = ? ORDER BY id DESC LIMIT 1', [childId]
+        'SELECT id, estado, llegada_tardia, motivo_atraso FROM recepciones WHERE menor_id = ? ORDER BY id DESC LIMIT 1', [childId]
     );
-    assert.doesNotMatch(JSON.stringify(deliveredAttempt[0].motivos_json), /PAÑALES QA/);
+    assert.doesNotMatch((await reasonsOf(deliveredAttempt[0].id)).join(' | '), /PAÑALES QA/);
     if (lateNow) {
         assert.equal(deliveredAttempt[0].estado, 'aceptado');
         assert.equal(deliveredAttempt[0].llegada_tardia, 1);
@@ -708,8 +725,10 @@ try {
         assert.equal((await request(certificateUrl)).response.status, 403, 'Sólo administración consulta el justificante');
         await database.execute("UPDATE usuarios SET rol = 'administrador' WHERE email = ?", [email]);
         const [[weekBelongings]] = await database.execute(`
-            SELECT DATE_FORMAT(semana, '%Y-%m-%d') AS semana, recepcion_id, articulos, otro, traido_por, devuelto_at
-            FROM pertenencias_semana WHERE menor_id = ?`, [childId]);
+            SELECT DATE_FORMAT(p.semana, '%Y-%m-%d') AS semana, p.recepcion_id, p.otro, p.traido_por, p.devuelto_at,
+                   (SELECT GROUP_CONCAT(pa.articulo ORDER BY pa.articulo + 0) FROM pertenencias_articulos pa
+                    WHERE pa.pertenencia_id = p.id) AS articulos
+            FROM pertenencias_semana p WHERE p.menor_id = ?`, [childId]);
         assert.deepEqual([weekBelongings.semana, Number(weekBelongings.recepcion_id), weekBelongings.articulos, weekBelongings.otro, weekBelongings.traido_por, weekBelongings.devuelto_at],
             [mondayOf(today), Number(acceptedReception.id), 'cobija,sabana,ropa_cambio', 'PELUCHE QA', acceptedReception.portador_nombre, null]);
         const belongingsProfile = await request(`/guarderia/menores/${childId}`);
@@ -771,7 +790,9 @@ try {
     assert.match(medicalHistory.html, /Descargar receta médica/);
     const [documentRows] = await database.execute(`
         SELECT r.id, r.medicamento_dosis_cantidad, r.medicamento_dosis_unidad,
-               r.medicamento_cantidad_numero, r.medicamento_presentacion, r.medicamento_horario,
+               r.medicamento_cantidad_numero, r.medicamento_presentacion, r.medicamento_dosis, r.medicamento_cantidad,
+               (SELECT GROUP_CONCAT(DATE_FORMAT(h.hora, '%H:%i') ORDER BY h.hora SEPARATOR ', ')
+                FROM recepcion_medicamento_horarios h WHERE h.recepcion_id = r.id) AS medicamento_horario,
                EXISTS(SELECT 1 FROM recepcion_recetas_pdf p WHERE p.recepcion_id = r.id) AS pdf
         FROM recepciones r WHERE r.menor_id = ? ORDER BY r.id DESC LIMIT 1
     `, [childId]);
@@ -780,6 +801,8 @@ try {
     assert.equal(Number(documentRows[0].medicamento_cantidad_numero), 1);
     assert.equal(documentRows[0].medicamento_presentacion, 'FRASCO');
     assert.equal(documentRows[0].medicamento_horario, '08:30, 14:00');
+    assert.equal(documentRows[0].medicamento_dosis, '5 ML', 'La dosis en texto se deriva del número y la unidad');
+    assert.equal(documentRows[0].medicamento_cantidad, '1 FRASCO');
     assert.equal(documentRows[0].pdf, 1);
     const pdf = await request(`/guarderia/menores/${childId}/recepciones/${documentRows[0].id}/receta`);
     assert.equal(pdf.response.status, 200);
@@ -797,14 +820,16 @@ try {
     assert.equal(carrierRows[0].gafete_invitado, null);
 
     const filler = Array.from({ length: 20 }, () => [
-        childId, today, '08:45:00', 'rechazado', 'Persona QA', 'Prueba', '["Intento de prueba"]'
+        childId, today, '08:45:00', 'rechazado', 'Persona QA', 'Prueba'
     ]);
-    await database.execute(`
+    const [fillerInsert] = await database.execute(`
         INSERT INTO recepciones
             (menor_id, fecha_operativa, hora_operativa, estado,
-             portador_nombre, portador_relacion, motivos_json)
-        VALUES ${filler.map(() => '(?, ?, ?, ?, ?, ?, ?)').join(', ')}
+             portador_nombre, portador_relacion)
+        VALUES ${filler.map(() => '(?, ?, ?, ?, ?, ?)').join(', ')}
     `, filler.flat());
+    await database.query('INSERT INTO recepcion_motivos (recepcion_id, orden, motivo) VALUES ?',
+        [filler.map((row, index) => [fillerInsert.insertId + index, 1, 'Intento de prueba'])]);
     const secondPage = await request(`/guarderia/menores/${childId}?pagina=2`);
     assert.equal(secondPage.response.status, 200);
     assert.match(secondPage.html, /Página 2 de 2/);
@@ -812,12 +837,14 @@ try {
     // HU 17: el responsable registra una dosis indicada y no puede asentarla dos veces.
     const [doseReception] = await database.execute(`
         INSERT INTO recepciones
-            (menor_id, fecha_operativa, hora_operativa, estado, portador_nombre, portador_relacion, motivos_json,
+            (menor_id, fecha_operativa, hora_operativa, estado, portador_nombre, portador_relacion,
              medicamento_nombre, medicamento_via, medicamento_dosis_cantidad, medicamento_dosis_unidad,
-             medicamento_horario, medicamento_inicio, medicamento_fin, medicamento_entregado, dosificador_entregado)
-        VALUES (?, ?, '08:10:00', 'aceptado', 'PERSONA QA', 'PRUEBA', '[]',
-                'PARACETAMOL QA', 'ORAL', 2, 'ML', '00:00', ?, ?, TRUE, TRUE)
+             medicamento_inicio, medicamento_fin, medicamento_entregado, dosificador_entregado)
+        VALUES (?, ?, '08:10:00', 'aceptado', 'PERSONA QA', 'PRUEBA',
+                'PARACETAMOL QA', 'ORAL', 2, 'ML', ?, ?, TRUE, TRUE)
     `, [childId, today, today, today]);
+    await database.execute("INSERT INTO recepcion_medicamento_horarios (recepcion_id, hora) VALUES (?, '00:00')",
+        [doseReception.insertId]);
     // Foto de identificación visible para la responsable del grupo, no para otra.
     await database.execute("UPDATE menores SET foto_contenido = ?, foto_mime = 'image/png' WHERE id = ?", [validPhoto, childId]);
     cookie = secondStaffCookie;
@@ -1030,13 +1057,13 @@ try {
     `, [`GRUPO QA ${randomBytes(4).toString('hex')}`.toUpperCase(), babyRoomId, secondStaff.id]);
     babyGroupId = babyGroup.insertId;
     const [baby] = await database.execute(`
-        INSERT INTO menores (nombre, apellidos, fecha_nacimiento) VALUES ('BEBÉ QA', 'CUNERO', ?)
+        INSERT INTO menores (nombre, apellido_paterno, fecha_nacimiento) VALUES ('BEBÉ QA', 'CUNERO', ?)
     `, [shiftDate(-180)]);
     babyChildId = baby.insertId;
     await database.execute('INSERT INTO inscripciones_grupo (menor_id, grupo_id) VALUES (?, ?)', [babyChildId, babyGroupId]);
     await database.execute(`
-        INSERT INTO recepciones (menor_id, fecha_operativa, hora_operativa, estado, portador_nombre, portador_relacion, motivos_json)
-        VALUES (?, ?, '08:15:00', 'aceptado', 'PERSONA QA', 'PRUEBA', '[]')
+        INSERT INTO recepciones (menor_id, fecha_operativa, hora_operativa, estado, portador_nombre, portador_relacion)
+        VALUES (?, ?, '08:15:00', 'aceptado', 'PERSONA QA', 'PRUEBA')
     `, [babyChildId, today]);
     cookie = secondStaffCookie;
     const babyPage = await request(`/guarderia/mis-grupos/${babyGroupId}`);
@@ -1412,7 +1439,7 @@ try {
     const [[deliveryRow]] = await database.execute(`
         SELECT receptor_tipo, receptor_nombre, receptor_relacion, horario, motivo_anticipada, aviso_recogida_id,
                medicamento_devuelto, dosificador_devuelto, acuse_recibido, identidad_verificada,
-               identificacion_en_expediente, avisos_json, entregado_por, recogida_tardia_id
+               identificacion_en_expediente, entregado_por, recogida_tardia_id, id
         FROM entregas WHERE menor_id = ?
     `, [childId]);
     assert.equal(deliveryRow.receptor_tipo, 'ayudante');
@@ -1426,8 +1453,11 @@ try {
         deliveryRow.acuse_recibido, deliveryRow.identidad_verificada], [1, 1, 1, 1]);
     assert.equal(deliveryRow.identificacion_en_expediente, 0, 'El ayudante nuevo aún no tiene identificación en expediente');
     assert.ok(deliveryRow.entregado_por);
-    const savedNotices = typeof deliveryRow.avisos_json === 'string' ? JSON.parse(deliveryRow.avisos_json) : deliveryRow.avisos_json;
+    // Los avisos comunicados viven en entrega_avisos, una fila por aviso (3FN).
+    const [savedNotices] = await database.execute(
+        'SELECT clave, elementos FROM entrega_avisos WHERE entrega_id = ? ORDER BY orden', [deliveryRow.id]);
     assert.deepEqual(savedNotices.map((item) => item.clave).sort(), [...noticeKeys].sort());
+    assert.ok(savedNotices.every((item) => Number(item.elementos) > 0), 'Cada aviso guarda cuántos elementos se comunicaron');
     const secondExit = await deliver({ receptor: 'tutor1' });
     assert.equal(secondExit.response.status, 400);
     assert.match(secondExit.html, /ya se entregó hoy/);
@@ -1696,8 +1726,7 @@ try {
     const [movedBelongings] = await database.execute(
         'UPDATE pertenencias_semana SET semana = ? WHERE menor_id = ? AND devuelto_at IS NULL', [lastWeek, childId]);
     if (!movedBelongings.affectedRows) {
-        await database.execute(`INSERT INTO pertenencias_semana (menor_id, semana, articulos, traido_por, traido_relacion, recibido_por)
-            VALUES (?, ?, 'cobija,sabana,ropa_cambio', 'TUTOR QA', 'MAMÁ', ?)`, [childId, lastWeek, adminUser.id]);
+        await insertWeekBelongings(childId, lastWeek, adminUser.id);
     }
     const belongingsOverview = await request(`/guarderia/pertenencias?semana=${today}`);
     assert.equal(belongingsOverview.response.status, 200);
@@ -1725,8 +1754,7 @@ try {
     assert.doesNotMatch((await request(`/guarderia/mis-grupos/${secondGroupId}`)).html, new RegExp(`data-devolver-pertenencias="${childId}"`));
     cookie = adminCookie;
     // Las de esta semana siguen en la guardería: la baja exige marcarlas como devueltas al tutor del acuse.
-    await database.execute(`INSERT INTO pertenencias_semana (menor_id, semana, articulos, traido_por, traido_relacion, recibido_por)
-        VALUES (?, ?, 'cobija,sabana,ropa_cambio', 'TUTOR QA', 'MAMÁ', ?)`, [childId, mondayOf(today), adminUser.id]);
+    await insertWeekBelongings(childId, mondayOf(today), adminUser.id);
 
     // HU 29: baja con motivo y acuse; termina la inscripción, avisa al responsable sin el motivo y bloquea la recepción.
     profile7 = await request(profileUrl);
@@ -1920,7 +1948,7 @@ try {
     `, [`GRUPO QA ${randomBytes(4).toString('hex')}`.toUpperCase(), ageRoomId, staff.id]);
     ageGroupId = ageGroup.insertId;
     const [ageChild] = await database.execute(`
-        INSERT INTO menores (nombre, apellidos, apellido_paterno, fecha_nacimiento) VALUES ('EGRESO QA', 'EDAD', 'EDAD', ?)
+        INSERT INTO menores (nombre, apellido_paterno, fecha_nacimiento) VALUES ('EGRESO QA', 'EDAD', ?)
     `, [addMonths(cycleStart, -48)]);
     ageChildId = ageChild.insertId;
     await database.execute(`
